@@ -57,6 +57,7 @@ From a terminal (macOS or Linux), run the same steps by name:
 
 ```sh
 ./Dashboard.command update    # import, publish, then edit
+./Dashboard.command refresh   # import and publish without opening the editor
 ./Dashboard.command import    # select PDFs in Downloads, then update
 ./Dashboard.command import "/path/to/statement (1).pdf"
 ./Dashboard.command check "/path/to/statement.pdf"
@@ -212,7 +213,9 @@ Personal details are also kept out of commits. List them (names, account numbers
 
 ### Publishing to Cloudflare
 
-**Publish** (and **Update**) copies `data/index.html` and `deploy/_headers` into an otherwise empty `deploy/site/` folder and uploads only that folder with [Wrangler](https://developers.cloudflare.com/workers/wrangler/), using the Worker defined in `deploy/wrangler.jsonc`.
+**Publish** (also run automatically by **Update** and **Import**) copies `data/index.html` and `deploy/_headers` into an otherwise empty `deploy/site/` folder and uploads only that folder with [Wrangler](https://developers.cloudflare.com/workers/wrangler/), using the Worker defined in `deploy/wrangler.jsonc`.
+
+For unattended dashboard updates, run `./Dashboard.command refresh`. This uses the same import and publication steps as Update, reports a publishing failure with a nonzero exit code, and exits without opening the local editing server. Use it when refreshing the dashboard from an automated script or coding session.
 
 One-time setup:
 

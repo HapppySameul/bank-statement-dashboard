@@ -4,6 +4,7 @@
 # Double-click this file in Finder for a menu, or run it with a command:
 #   ./Dashboard.command update    import new statements, publish, then open the editor
 #   ./Dashboard.command import    choose downloaded PDFs (or pass their paths), then update
+#   ./Dashboard.command refresh   import and publish without opening the editor
 #   ./Dashboard.command build     import new statements and rebuild the dashboard only
 #   ./Dashboard.command publish   publish the current dashboard to Cloudflare
 #   ./Dashboard.command edit      open the dashboard with editable categories
@@ -67,23 +68,27 @@ sync() {
     if [ -n "$(git status --porcelain)" ]; then
         echo "Local code changes:"
         git status --short
-        printf "Commit and push them to GitHub? [Y/n]: "
-        read -r ANSWER
-        case "${ANSWER:-y}" in
-            [Yy]*)
-                printf "Describe the change [Update from Mac]: "
-                read -r MESSAGE
-                git add -A
-                # Belt and braces for a public repo: nothing private may be committed.
-                if git diff --cached --name-only | grep -Eq '^data/|\.pdf$|(^|/)index\.html$|\.csv$|statement_password'; then
-                    git reset -q
-                    echo "Stopped: a private file was about to be committed. Nothing was committed." >&2
-                else
-                    git commit -q -m "${MESSAGE:-Update from Mac}" && echo "Committed."
-                fi
-                ;;
-            *) echo "Left uncommitted." ;;
-        esac
+        if [ "${1:-}" = "--non-interactive" ]; then
+            echo "Using local code changes for this refresh."
+        else
+            printf "Commit and push them to GitHub? [Y/n]: "
+            read -r ANSWER
+            case "${ANSWER:-y}" in
+                [Yy]*)
+                    printf "Describe the change [Update from Mac]: "
+                    read -r MESSAGE
+                    git add -A
+                    # Belt and braces for a public repo: nothing private may be committed.
+                    if git diff --cached --name-only | grep -Eq '^data/|\.pdf$|(^|/)index\.html$|\.csv$|statement_password'; then
+                        git reset -q
+                        echo "Stopped: a private file was about to be committed. Nothing was committed." >&2
+                    else
+                        git commit -q -m "${MESSAGE:-Update from Mac}" && echo "Committed."
+                    fi
+                    ;;
+                *) echo "Left uncommitted." ;;
+            esac
+        fi
     fi
 
     if ! git fetch -q 2>/dev/null; then
@@ -241,33 +246,51 @@ edit() {
     wait "$SERVER_PID"
 }
 
-update() {
+# Rebuild and publish in one operation. Return a failing status if publishing
+# fails, so unattended refreshes cannot report success with a stale online copy.
+refresh() {
     build "$@"
-    STATUS=$?
-    if [ "$STATUS" -ne 0 ] && [ "$STATUS" -ne 3 ]; then
+    BUILD_STATUS=$?
+    if [ "$BUILD_STATUS" -ne 0 ] && [ "$BUILD_STATUS" -ne 3 ]; then
         echo
-        echo "Dashboard update failed (exit code $STATUS)."
+        echo "Dashboard update failed (exit code $BUILD_STATUS)."
         echo "Review the message above, correct the issue, and run the update again."
-        return "$STATUS"
+        return "$BUILD_STATUS"
     fi
     echo
-    if [ "$STATUS" -eq 3 ]; then
+    if [ "$BUILD_STATUS" -eq 3 ]; then
         echo "Validated statements are saved. Some files need attention; see the import report."
     else
         echo "Dashboard update completed successfully."
+    fi
+    echo "Publishing the dashboard to Cloudflare..."
+    if ! publish; then
+        echo "Publishing failed; the online dashboard was not updated." >&2
+        echo "Choose Publish from the menu to try again." >&2
+        return 4
+    fi
+    echo "Dashboard published."
+    return "$BUILD_STATUS"
+}
+
+update() {
+    refresh "$@"
+    REFRESH_STATUS=$?
+    if [ "$BUILD_STATUS" -ne 0 ] && [ "$BUILD_STATUS" -ne 3 ]; then
+        return "$BUILD_STATUS"
     fi
     if [ -f "$DATA/import_report.html" ] && command -v open >/dev/null 2>&1; then
         open "$DATA/import_report.html" || true
     fi
     # A publishing failure only affects the online copy; the local editor still opens.
-    echo "Publishing the dashboard to Cloudflare..."
-    if ! publish; then
-        echo "Publishing failed; the online dashboard was not updated."
-        echo "Choose Publish from the menu to try again."
-    fi
     echo
     echo "Starting the local dashboard server with editable categories..."
     edit
+    EDIT_STATUS=$?
+    if [ "$REFRESH_STATUS" -ne 0 ]; then
+        return "$REFRESH_STATUS"
+    fi
+    return "$EDIT_STATUS"
 }
 
 COMMAND="${1:-}"
@@ -296,16 +319,20 @@ if [ -z "$COMMAND" ]; then
     esac
 fi
 
-[ "$COMMAND" = check ] || sync
+case "$COMMAND" in
+    check) ;;
+    refresh) sync --non-interactive ;;
+    *) sync ;;
+esac
 
 case "$COMMAND" in
-    update|build|publish|edit) "$COMMAND" "$@"; STATUS=$? ;;
+    update|refresh|build|publish|edit) "$COMMAND" "$@"; STATUS=$? ;;
     import) import_pdfs "$@"; STATUS=$? ;;
     check) check_pdfs "$@"; STATUS=$? ;;
     sync) STATUS=0 ;;
     none) STATUS=2 ;;
     *)
-        echo "Usage: $0 [update|build|publish|edit|sync|import [PDF ...]|check [PDF ...]]" >&2
+        echo "Usage: $0 [update|refresh|build|publish|edit|sync|import [PDF ...]|check [PDF ...]]" >&2
         STATUS=2
         ;;
 esac
