@@ -14,6 +14,12 @@ statement_reconciliation.json
 statement_import_log.json
 merchant_categories.json
 statement_password.txt
+import_report.html
+import_report.json
+bank_transactions.lock
+.pending-statement-import/
+.completed-statement-import/
+.statement-import-*/
 index.html
 *.tmp
 *.bak

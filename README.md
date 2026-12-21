@@ -1,13 +1,15 @@
 # Bank Statement Dashboard
 
-This project parses bank statement PDFs from the supported HSBC, ING and BOQ layouts, reconciles every statement period using the totals available in each statement, categorises transactions with auditable rules, and generates an offline interactive dashboard.
+This project parses bank statement PDFs from the 31 recognised Australian retail banking brands, reconciles every statement period using the totals available in each statement, categorises transactions with auditable rules, and generates an offline interactive dashboard.
 
 ## Folder layout
 
 ```
 Dashboard.command      macOS/Linux launcher: update, publish, or edit categories
 Dashboard.bat          Windows launcher: import statements and rebuild the dashboard
-data/                  your statements, ledger and dashboard (git-ignored, created on first run)
+data/                  your private ledger and dashboard (git-ignored)
+  inbox/               incoming statement PDFs
+  archive/             original PDFs already validated and imported
 src/                   the parser, the local editing server and the dashboard page
 deploy/                Cloudflare Worker config and security headers
 tests/                 tests that run on generated sample statements
@@ -44,22 +46,27 @@ On macOS, double-click `Dashboard.command` in Finder and pick an option:
 1. **Update** imports new statements from `data/`, publishes the dashboard to Cloudflare, and opens it in your browser with editable categories.
 2. **Publish** publishes the current dashboard on its own, for example after editing categories.
 3. **Edit** opens the current dashboard with editable categories without importing anything.
+4. **Import** opens a file picker in Downloads. Select one or more statement PDFs and the launcher copies them into the inbox, validates them, publishes the refreshed dashboard and opens the editor.
+5. **Check** compares selected statement PDFs with the validated ledger and previews new transactions and duplicates, without changing the ledger, archive or dashboard.
 
 Keep the Terminal window open while editing categories; changes are saved automatically to `data/bank_transactions.csv` and `data/merchant_categories.json`. Opening `data/index.html` directly in Finder uses the browser's `file://` mode, which cannot write changes back.
 
-Every run first syncs the code with GitHub, so this Mac always has the latest version. If you changed any code locally, the launcher lists the changes and offers to commit and push them; it then pulls anything new from GitHub (for example changes merged from a pull request) and pushes local commits. `data/` is git-ignored and never synced, and the launcher refuses to commit PDFs, CSVs or `index.html` even if they appear elsewhere. If GitHub cannot be reached, it says so and carries on with the local copy.
+Update, Import and publishing runs first sync the code with GitHub, so this Mac always has the latest version. If you changed any code locally, the launcher lists the changes and offers to commit and push them; it then pulls anything new from GitHub (for example changes merged from a pull request) and pushes local commits. `data/` is git-ignored and never synced, and the launcher refuses to commit PDFs, CSVs or `index.html` even if they appear elsewhere. If GitHub cannot be reached, it says so and carries on with the local copy.
 
 From a terminal (macOS or Linux), run the same steps by name:
 
 ```sh
 ./Dashboard.command update    # import, publish, then edit
+./Dashboard.command import    # select PDFs in Downloads, then update
+./Dashboard.command import "/path/to/statement (1).pdf"
+./Dashboard.command check "/path/to/statement.pdf"
 ./Dashboard.command build     # import and rebuild data/index.html only
 ./Dashboard.command publish
 ./Dashboard.command edit
 ./Dashboard.command sync      # only sync the code with GitHub
 ```
 
-On Windows, double-click `Dashboard.bat`. It pulls the latest code from GitHub first (it never commits or pushes). It imports new statements and rebuilds `data\index.html`; open that file in a browser to view it.
+On Windows, double-click `Dashboard.bat`. It pulls the latest code from GitHub first (it never commits or pushes). It imports new statements from `data\inbox` or `data` and rebuilds `data\index.html`; open that file in a browser to view it.
 
 Each import updates:
 
@@ -72,41 +79,56 @@ The source PDF is never modified.
 
 ## Adding the next month's statement
 
-1. Download the complete statement PDF from HSBC, ING or BOQ.
-2. Put it in `data/`; there is no need to unlock or re-save it.
-3. Run **Update** (`Dashboard.command`) or double-click `Dashboard.bat`.
-4. Check the final messages in the window. A successful one-month import reports `Imported 1 new PDF(s)`, the appended transaction count, and `Validated and reconciled 1 new statement(s)`.
-5. After a successful import, archive the PDF somewhere safe or leave it in `data/`. If left there, future runs recognise and skip it.
+1. Download your statement PDFs from any of the recognised banks below.
+2. On Mac, double-click Dashboard.command and choose **Import** (option 4), then select all the PDFs at once. Alternatively, drop the files or bank-specific subfolders into `data/inbox/` (or individual files directly into `data/`) and choose **Update**.
+3. The launcher identifies each bank, account and period from the PDF contents, validates the statements, compares them against the ledger and updates the dashboard. Original downloads stay where they are. The Terminal displays progress for each file.
+4. Successfully imported PDFs and re-downloads of already validated statements move to `data/archive/`. The private `data/import_report.html` report opens with the file-by-file results, including added, already captured, partly added, and needs-attention outcomes. A failed or unrecognised PDF remains in the intake folder while other validated PDFs continue to import.
 
-The launcher treats `bank_transactions.csv` as the validated transaction ledger. Existing rows are not parsed, recategorised, reconciled, sorted, or rewritten. Only a previously unseen PDF is parsed and reconciled; after it passes, its transactions are appended to the end of the CSV and `index.html` is refreshed from the ledger.
+Names such as `Statement (1).pdf`, `Statement (2).PDF` or repeated names from different downloads are supported. Files are fingerprinted by SHA-256, and copying and archiving automatically avoid filename collisions. A regenerated PDF is also checked against the account's existing statement and transaction content, so the same activity is counted only once. If a statement spans both previously imported dates and new dates, the importer checks the overlapping transaction counts, debit/credit amounts, descriptions and account balances before adding the uncovered dates. Identical legitimate payments remain distinct through their occurrence counts.
 
-`statement_import_log.json` records a SHA-256 fingerprint for every imported PDF. Renaming an imported PDF does not make it new, and running the launcher again does not re-audit it. Every top-level `*.pdf` in `data/` is considered as a possible input, but only unrecognised file fingerprints are parsed. File names do not control the statement dates; names such as `hsbc_YYYY-MM.pdf` are recommended only because they sort clearly.
+The report records the original covered period, masked account, added transaction count, already captured transaction count, archive location and any action needed. `data/import_report.json` holds the same results for future use. The original validated transaction IDs, category edits and amounts are retained. Only ledger-validated activity appears in the dashboard, including during a partially completed bulk import.
 
-If you start from a multi-month `combined.pdf` together with an existing ledger, keep it in `data/`: on the first run it is registered as trusted history using the existing CSV and reconciliation data, and it is not parsed again. Do not merge future statements into a replacement `combined.pdf`; incremental imports make that unnecessary.
+Several accounts can share a statement period, including different BOQ or HSBC accounts. Account identifiers are derived from the account number printed on the statement, and the dashboard displays a masked account label. HSBC documents with multiple identified account sections reconcile each section independently. An unidentified historical account is handled conservatively when its statement overlaps a new account.
 
-The CSV, reconciliation file, and import log carry validated history, so back up those three files together. If the CSV or import log is deleted, the incremental workflow cannot reliably distinguish previously validated data from new input.
+The validated ledger retains existing transaction IDs and reviewed categories. The first account-aware update attaches account identities to historical transactions using previously validated PDFs where available. For older periods whose PDFs are missing, a sole identified bank account can be used to preserve the existing account history. The original validated transaction amounts are retained.
+
+The CSV, reconciliation file and import log carry validated history, so back them up together. An interrupted import can resume its staged data update on the next run. Archived PDFs remain private under `data/`; re-downloaded files are recognised even after archiving.
 
 ### What happens when an import fails
 
-The new PDF is unlocked in memory, then checked before anything is appended. If its configured password is missing or incorrect, or it is incompatible, unreconciled, or conflicts with a statement period already in the ledger, the run stops and the existing CSV remains unchanged. Correct or replace that PDF and run the launcher again.
+The new PDF is unlocked in memory, then checked before anything is appended. If its configured password is missing or incorrect, or it is incompatible, unreconciled, or conflicts with previously validated transactions or balances, the file is recorded as needing attention and stays at its intake location. The bulk launcher continues checking and saving other valid files, while preserving existing ledger rows. Correct or replace that PDF and run the launcher again. The direct Python command retains the strict batch behaviour unless `--bulk` is supplied.
 
 Editing `merchant_categories.json` directly affects future imports only. Previously validated CSV rows are intentionally left unchanged unless you edit a category through the dashboard.
 
-If the window reports `No module named ...`, repeat the one-time setup. If it reports a password error, confirm `data/statement_password.txt` exists and contains the current password. If a statement you expected to import was reported as skipped, or a PDF is rejected as incompatible, confirm that it is a complete HSBC, ING or BOQ statement that matches the requirements below. If a statement does not reconcile, nothing is appended; confirm that the PDF is complete and uses the expected layout before trying again.
+If the window reports `No module named ...`, repeat the one-time setup. If it reports a password error, confirm `data/statement_password.txt` exists and contains the current password. If a statement you expected to import was reported as skipped, or a PDF is rejected as incompatible, confirm that it is a complete statement from a supported bank that matches the requirements below. If a statement does not reconcile, nothing is appended; confirm that the PDF is complete and uses the expected layout before trying again.
 
 ## PDF requirements
 
-The parser supports the machine-generated HSBC Everyday Global statement layout, ING interim statements and BOQ savings statements. A suitable input must:
+The importer recognises 31 Australian retail banking brands, including the ten largest banks by household deposits in the October 2026 ranking. Banking brands and their parent institutions can publish different statement designs.
+
+| Validation coverage | Banks and brands |
+| --- | --- |
+| Existing bank-specific parsers | HSBC, ING, BOQ |
+| Reconciled published statement examples | ANZ, CommBank (CBA), Westpac, NAB, Macquarie, Bendigo |
+| Adaptive table parser with synthetic bank-format tests | Bankwest, St.George, Bank of Melbourne, BankSA, ubank, Up, ME, Virgin Money, Suncorp, Great Southern Bank, People First Bank, Heritage Bank, People's Choice, Bank Australia, Beyond Bank, Teachers Mutual Bank, P&N Bank, IMB Bank, Newcastle Permanent, Greater Bank, Bank of Sydney, AMP Bank |
+
+The adaptive parser reads each PDF's transaction headings, dates, account details and printed balance summary. It also handles signed amount columns, dates with different Australian formats, a shared end/start date between consecutive statements, and statement tables that print a balance only after a group of transactions. When individual running balances are absent, the independent debit and credit totals are required.
+
+The grouped Up layout requires a single transaction account with zero saver activity. Consolidated documents must identify each account unambiguously. A new bank or statement variant must pass reconciliation before its transactions are added. Credit card and loan statements, image-only scans and masked account numbers require additional processing or format support.
+
+Published layout references used during development include [the 2026 council report containing Westpac and Bendigo statements](https://www.cunderdin.wa.gov.au/council-meetings/ordinary-council-meeting/ordinary-council-meeting-25th-february-2026/20197/documents/attachment-932-bank-statements-january-2026.pdf), [NAB's statement guide](https://www.nab.com.au/content/dam/nabrwd/documents/guides/banking/nab-easy-guide-everyday-banking.pdf), [Macquarie's statement guide](https://www.macquarie.com.au/assets/bfs/applications/business-online/help/how-to-guides/AB-HTG-Access-Statements.pdf) and [ME's sample statement guide](https://www.mebank.com.au/getmedia/79d6fa71-4fcb-4e27-b366-aadd39ef8bae/215804_ETA_Statement-Guide_v6-0.pdf). The bank selection is based on [APRA's register of licensed institutions](https://www.apra.gov.au/registers/list-registered-authorised-deposit-taking-institutions) and [October 2026 household deposit rankings](https://www.savings.com.au/home-loans/who-are-the-biggest-banks-in-australia).
+
+A suitable input must:
 
 - be a complete PDF statement, including every transaction page and the statement totals;
 - contain selectable/searchable text, not photographs or scanned page images;
-- contain a supported transaction table with date, description, debit/withdrawal, credit/deposit, and balance columns in the expected positions;
-- include the printed opening and closing balances; HSBC statements must also include printed debit and credit totals, while ING statements are reconciled from opening balance + deposits - withdrawals = closing balance because ING's interim layout does not print transaction totals. BOQ statements must match their printed totals, and every row must match its printed running balance; and
+- contain a readable date, transaction description, debit/credit amounts or signed amount, and running balances where the bank prints them;
+- include the printed opening and closing balances; HSBC statements must also include printed debit and credit totals, while ING statements are reconciled from opening balance + deposits - withdrawals = closing balance because ING's interim layout does not print transaction totals. the adaptive importer checks all available running balances and printed totals, and requires both independent transaction totals when individual running balances are missing; and
 - be either unencrypted or unlockable with the password stored in `data/statement_password.txt`.
 
 Password-protected PDFs are opened directly in memory; the source PDF remains encrypted and is never modified. Keep the password only in `data/statement_password.txt`, never in a file name, the code, or this README.
 
-There is no required statement file name. Each previously unseen PDF in `data/` is checked to see whether it is an HSBC, ING or BOQ statement. A PDF that is neither (a receipt or an invoice, for example) is skipped with a `Skipped ...: not a recognised bank statement` message, and the rest of the import carries on. Skipped PDFs are not recorded in the import log, so they are checked again on the next run; move them elsewhere to silence the message. A PDF that looks like a supported statement but cannot be read or reconciled still stops the import, so a layout change is never skipped silently.
+There is no required statement file name. Each previously unseen PDF in `data/` or `data/inbox/` is checked for a supported bank and statement layout. An unrelated PDF (a receipt or an invoice, for example) is skipped with a `Skipped ...: not a recognised bank statement` message, and the rest of the import carries on. Skipped PDFs are not recorded in the import log, so they are checked again on the next run; move them elsewhere to silence the message. A PDF that looks like a supported statement but cannot be read or reconciled is reported for attention. Bulk imports continue with other valid PDFs, and the unverified file remains in the intake folder.
 
 ## Editing categories
 
@@ -160,11 +182,13 @@ An HSBC statement is marked reconciled only when all three checks pass to the ce
 
 ING interim statements do not print debit or credit totals, so an ING statement is marked reconciled when opening balance + deposits - withdrawals equals the printed closing balance to the cent.
 
+BOQ and the adaptive statement importer also verify every available printed running balance, compare opening and closing balances, and check printed debit and credit totals. Statements without individual running balances must provide both totals. A disagreement, incomplete numbered statement or unreadable printed total stops the import.
+
 The dashboard exposes reconciliation and category-review status alongside the financial breakdowns.
 
 ## Net worth
 
-The Net worth section reads your holdings from the separate Investment project, which must sit next to this folder (`~/Desktop/Investment`). The launcher passes it as `--investment-dir`. Units and their dates come from `portfolio/current_portfolio.json`, so record new trades there. Bank cash comes from the imported statements. If the Investment project's AUD cash record is a hand-kept balance of one of your bank accounts, name that account in the git-ignored `data/net_worth_settings.json`, for example `{"saver_account": "ING"}`. That account's statements then take priority, and the record is only used for dates after its last imported statement. Without the file, the record is listed as a separate saver.
+The Net worth section reads your holdings from the separate Investment project, which must sit next to this folder (`~/Desktop/Investment`). The launcher passes it as `--investment-dir`. Units and their dates come from `portfolio/current_portfolio.json`, so record new trades there. Bank cash comes from the imported statements. If the Investment project's AUD cash record is a hand-kept balance of one of your bank accounts, name that account in the git-ignored `data/net_worth_settings.json`, for example `{"saver_account": "ING"}`. If several BOQ accounts exist, a bank-only setting selects the uniquely named saver account when available. You can also specify the masked account label shown in the dashboard. That account's statements then take priority, and the record is only used for dates after its last imported statement. Without the file, the record is listed as a separate saver.
 
 BOQ shows every incoming payment as `From: ...`, so incoming payments are counted as transfers. To count an employer's payments as salary, add a pattern under `rule_patterns` → `income_salary` in `data/merchant_categories.json`, for example `"income_salary": ["\\bacme pty\\b"]`. That file is git-ignored, so the employer's name stays off GitHub.
 
@@ -199,7 +223,7 @@ One-time setup:
 
 ## Tests
 
-Run `python -m pytest -q` from the repository root. The tests in `tests/` use generated sample HSBC, ING and BOQ statements (see `tests/statement_fixtures.py`) and run anywhere, including on GitHub Actions for every push. No test reads real statements.
+Run `python -m pytest -q` from the repository root. The tests in `tests/` use generated sample statements covering all recognised issuers (see `tests/statement_fixtures.py`, `tests/test_retail_statements.py` and `tests/test_bank_profiles.py`) and run anywhere, including on GitHub Actions for every push. No test reads real statements.
 
 ## Dashboard sections
 
@@ -209,7 +233,7 @@ The dashboard is generated from `src/dashboard_template.html`; edit that file to
 - **Net worth** - bank cash plus investments in AUD: today's total, a year bridge (net worth at the start of the year, plus savings from income, plus investment returns), month-end net worth, monthly savings against investment returns, and a holdings table. See [Net worth](#net-worth) below.
 - **Income statement** - a month-by-month table of income lines, spending by category, net savings and savings rate, with totals and monthly averages. Export CSV downloads it.
 - **Spending** - category breakdown against the prior period, monthly spending by category, top merchants, and recurring payments (merchants charged in three or more months, with fixed-amount charges listed first).
-- **Accounts & reconciliation** - one card per bank, the daily balance of each account and the combined total, a register of every statement period with its opening and closing balances, warnings for statements that do not reconcile or for missing statement periods, net transfers and data-quality counts.
+- **Accounts & reconciliation** - one card per account, the daily balance of each account and the combined total, a register of every statement period with its opening and closing balances, warnings for statements that do not reconcile or for missing statement periods, net transfers and data-quality counts.
 - **Transactions** - the editable drill-down, with an Account column and Export CSV for the filtered rows.
 
 Money in counts income and cashback; money out counts spending net of refunds; transfers are left out of both. Changing a transfer's category in the Transactions table (for example a salary paid by transfer to `Income`, or rent paid by transfer to `Housing & Rent`) makes it count under that category. Print report produces a printable summary without the transaction table. The page follows the system light or dark setting.

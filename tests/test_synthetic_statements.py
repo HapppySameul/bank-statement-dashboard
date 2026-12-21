@@ -19,6 +19,7 @@ from bank_statement_dashboard import (
 from statement_fixtures import (
     write_hsbc_multi_account_statement,
     write_hsbc_statement,
+    write_boq_statement,
     write_sample_boq_statement,
     write_sample_hsbc_statement,
     write_sample_ing_statement,
@@ -201,6 +202,126 @@ def test_boq_row_with_a_wrong_running_balance_does_not_reconcile(tmp_path):
 
     assert summary["mismatched_rows"] == 1
     assert not summary["reconciled"]
+
+
+def test_account_aware_import_and_archive(tmp_path, monkeypatch):
+    period = "10 Dec 2025 - 09 Jan 2026"
+    # Same date, description and amount in two legitimate bank accounts.
+    rows = [("14-Dec", "Bonus Interest", None, "12.34")]
+    write_boq_statement(tmp_path / "statement.pdf", period, 100.0, rows,
+                        account_number="123456789")
+    write_boq_statement(tmp_path / "statement (1).PDF", period, 0.0, rows,
+                        account_name="Everyday Account", account_number="987654321", credit_x=368)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["bank_statement_dashboard.py", "--archive"])
+    bank_statement_dashboard.main()
+
+    history = pd.read_csv(tmp_path / "bank_transactions.csv")
+    assert len(history) == history.transaction_id.nunique() == history.account_id.nunique() == 2
+    summaries = json.loads((tmp_path / "statement_reconciliation.json").read_text())
+    assert len(summaries) == 2 and all(item["reconciled"] for item in summaries)
+    assert all(item["computed_credits"] == 12.34 for item in summaries)
+    assert len(list((tmp_path / "archive").iterdir())) == 2
+    assert not bank_statement_dashboard.discover_statement_files(tmp_path)
+
+    # A re-download, even with different PDF bytes/name, is deduplicated by
+    # account and validated transaction content.
+    write_boq_statement(tmp_path / "statement (2).pdf", period, 100.0, rows,
+                        account_number="123456789")
+    before = (tmp_path / "bank_transactions.csv").read_bytes()
+    bank_statement_dashboard.main()
+    assert (tmp_path / "bank_transactions.csv").read_bytes() == before
+    assert len(list((tmp_path / "archive").iterdir())) == 3
+
+
+def test_hsbc_identified_accounts_reconcile_independently(tmp_path):
+    path = write_hsbc_multi_account_statement(
+        tmp_path / "multiple.pdf", "01 Apr 2026 TO 30 Apr 2026",
+        [(100.0, [("02 Apr", "TRANSFER TO SAVINGS", "10.00", None)]),
+         (50.0, [("02 Apr", "TRANSFER FROM EVERYDAY", None, "10.00")])],
+        account_numbers=["123456789", "987654321"],
+    )
+    records, summaries = parse_statement_pdf_with_summary(path, {})
+    assert len(summaries) == 2 and all(item["reconciled"] for item in summaries)
+    assert len({row["account_id"] for row in records}) == 2
+    assert sorted(item["closing_balance"] for item in summaries) == [60, 90]
+
+
+def test_selected_downloads_with_same_filename_are_copied_and_archived(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    root.mkdir()
+    paths = []
+    for index, number in enumerate(["123456789", "987654321"]):
+        download = tmp_path / f"download-{index}"
+        download.mkdir()
+        paths.append(write_hsbc_multi_account_statement(
+            download / "Statement.pdf", "01 Apr 2026 TO 30 Apr 2026",
+            [(100.0, [("02 Apr", "SAMPLE GROCER", "10.00", None)])],
+            account_numbers=[number],
+        ))
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", ["bank_statement_dashboard.py", "--archive",
+                                     "--copy-statements", *map(str, paths)])
+    bank_statement_dashboard.main()
+    assert all(path.exists() for path in paths)
+    assert len(list((root / "archive").iterdir())) == 2
+    assert not bank_statement_dashboard.discover_statement_files(root)
+    history = pd.read_csv(root / "bank_transactions.csv")
+    assert history.account_id.nunique() == history.transaction_id.nunique() == 2
+
+
+def test_legacy_combined_account_summary_migrates_without_replacing_ids(tmp_path, monkeypatch):
+    path = write_hsbc_multi_account_statement(
+        tmp_path / "historical.pdf", "01 Apr 2026 TO 30 Apr 2026",
+        [(100.0, [("02 Apr", "SAMPLE GROCER", "10.00", None)]),
+         (100.0, [("02 Apr", "SAMPLE GROCER", "10.00", None)])],
+        account_numbers=["123456789", "987654321"],
+    )
+    records, summaries = parse_statement_pdf_with_summary(path, {})
+    for record in records:
+        record.pop("account_id")
+    bank_statement_dashboard.assign_transaction_ids(records)
+    pd.DataFrame(records).to_csv(tmp_path / "bank_transactions.csv", index=False)
+    original_ids = [row["transaction_id"] for row in records]
+    aggregate = {key: value for key, value in summaries[0].items()
+                 if key not in ("account_id", "account_label")}
+    for field in ("opening_balance", "closing_balance", "printed_debits", "printed_credits",
+                  "computed_debits", "computed_credits", "transaction_count"):
+        aggregate[field] = sum(item[field] for item in summaries)
+    bank_statement_dashboard.save_reconciliation(tmp_path / "statement_reconciliation.json", [aggregate])
+    bank_statement_dashboard.save_import_log(tmp_path / "statement_import_log.json", {
+        "version": 1, "files": {bank_statement_dashboard.file_sha256(path): {
+            "status": "validated_and_appended", "transaction_count": len(records),
+        }},
+    })
+    run_import(monkeypatch, tmp_path)
+    history = pd.read_csv(tmp_path / "bank_transactions.csv")
+    assert history.transaction_id.tolist() == original_ids
+    assert history.account_id.nunique() == 2
+    assert len(bank_statement_dashboard.load_reconciliation(tmp_path / "statement_reconciliation.json")) == 2
+
+
+def test_interrupted_import_recovers_before_archiving(tmp_path, monkeypatch):
+    statement = write_sample_boq_statement(tmp_path / "statement.pdf")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["bank_statement_dashboard.py", "--archive"])
+    copyfile = bank_statement_dashboard.shutil.copyfile
+
+    def interrupted_copy(source, destination):
+        if Path(source).name == "reconciliation.json":
+            raise OSError("simulated interruption")
+        return copyfile(source, destination)
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(bank_statement_dashboard.shutil, "copyfile", interrupted_copy)
+        with pytest.raises(OSError, match="simulated interruption"):
+            bank_statement_dashboard.main()
+    assert statement.exists()
+    assert (tmp_path / ".pending-statement-import").exists()
+    bank_statement_dashboard.main()
+    assert not statement.exists()
+    assert len(pd.read_csv(tmp_path / "bank_transactions.csv")) == 4
+    assert not (tmp_path / ".pending-statement-import").exists()
 
 
 def run_import(monkeypatch, folder: Path) -> None:

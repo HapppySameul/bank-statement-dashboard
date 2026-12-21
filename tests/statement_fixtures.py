@@ -100,6 +100,7 @@ def write_hsbc_multi_account_statement(
     path: Path,
     period: str,
     accounts: Sequence[Tuple[float, Sequence[HsbcRow]]],
+    account_numbers: Optional[Sequence[str]] = None,
 ) -> Path:
     """Write one HSBC period listing several accounts, each with its own totals.
 
@@ -114,7 +115,10 @@ def write_hsbc_multi_account_statement(
     text(500, 45, "Page 1 of 1")
     first_date = period.split(" TO ")[0][:6]
     y = 64
-    for opening_balance, rows in accounts:
+    for index, (opening_balance, rows) in enumerate(accounts):
+        if account_numbers:
+            y += 16
+            text(50, y, f"EVERYDAY GLOBAL A/C BSB No. 000000 Account {account_numbers[index]} Currency AUD")
         y += 16
         text(50, y, "Date")
         text(100, y, "Transaction Details")
@@ -207,6 +211,9 @@ def write_boq_statement(
     opening_balance: float,
     rows: Sequence[BoqRow],
     misprinted_balance_row: Optional[int] = None,
+    account_name: str = "Future Saver",
+    account_number: Optional[str] = None,
+    credit_x: int = 420,
 ) -> Path:
     """Write a BOQ savings statement. Each row is (dd-Mon, description, debit, credit).
 
@@ -219,10 +226,13 @@ def write_boq_statement(
     document = fitz.open()
     page = document.new_page(width=595, height=842)
     text = _writer(page)
-    lines = ["Future Saver Statement", "Statement period", period, "Account summary", "Opening balance",
+    lines = [f"{account_name} Statement", "Statement period", period, "Account summary", "Opening balance",
              "Total credits", "Total debits", "Closing balance", f"${_money(opening_balance)}",
              f"${_money(total_credits)}", f"$ {_money(total_debits)}", f"${_money(closing)}",
-             "Future Saver", "Account name", "Bank of Queensland Limited ABN 00 000 000 000 (BOQ)"]
+             account_name, "Account name"]
+    if account_number:
+        lines += ["Account BSB", "Account number", "000-000", account_number]
+    lines.append("Bank of Queensland Limited ABN 00 000 000 000 (BOQ)")
     for index, line in enumerate(lines):
         text(43, 60 + index * 14, line)
 
@@ -248,7 +258,7 @@ def write_boq_statement(
         if debit:
             text(320, y, f"-{debit}")
         if credit:
-            text(420, y, credit)
+            text(credit_x, y, credit)
         printed = balance + (1 if index == misprinted_balance_row else 0)
         text(500, y, _money(round(printed, 2)))
         for line in rest:

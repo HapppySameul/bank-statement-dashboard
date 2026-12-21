@@ -123,6 +123,8 @@ def test_zero_activity_hsbc_statement_does_not_create_fake_transactions(tmp_path
             "balance_difference": 0.0,
             "reconciled": True,
             "bank": "HSBC",
+            "account_id": "HSBC",
+            "account_label": "HSBC",
             "transaction_count": 0,
         }
     ]

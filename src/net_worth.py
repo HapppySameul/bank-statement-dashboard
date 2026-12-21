@@ -198,11 +198,23 @@ def month_ends(first: str, last: str) -> List[str]:
 
 def bank_balances(transactions: pd.DataFrame, statements: List[Dict[str, object]]) -> Dict[str, List[Tuple[str, float]]]:
     """Daily end-of-day balance points per bank account, rebuilt from each statement."""
-    by_period: Dict[Tuple[str, str], Dict[str, float]] = {}
+    by_period: Dict[Tuple[str, str, str], Dict[str, float]] = {}
     if not transactions.empty:
         frame = transactions.assign(signed_amount=pd.to_numeric(transactions["signed_amount"], errors="coerce").fillna(0.0))
-        for (start, end, day), amount in frame.groupby(["statement_start", "statement_end", "date"])["signed_amount"].sum().items():
-            by_period.setdefault((str(start), str(end)), {})[str(day)] = float(amount)
+        if "account" not in frame:
+            account_by_id = {str(item["account_id"]): item["account"] for item in statements if item.get("account_id")}
+            account_by_period = {}
+            for item in statements:
+                key = (str(item["statement_start"]), str(item["statement_end"]))
+                account_by_period.setdefault(key, set()).add(item["account"])
+            accounts = []
+            for row in frame.to_dict("records"):
+                account = account_by_id.get(str(row.get("account_id")))
+                candidates = account_by_period.get((str(row["statement_start"]), str(row["statement_end"])), set())
+                accounts.append(account or (next(iter(candidates)) if len(candidates) == 1 else ""))
+            frame["account"] = accounts
+        for (account, start, end, day), amount in frame.groupby(["account", "statement_start", "statement_end", "date"])["signed_amount"].sum().items():
+            by_period.setdefault((str(account), str(start), str(end)), {})[str(day)] = float(amount)
     points: Dict[str, List[Tuple[str, float]]] = {}
     for statement in sorted(statements, key=lambda item: str(item.get("statement_start"))):
         if statement.get("opening_balance") in (None, ""):
@@ -211,12 +223,14 @@ def bank_balances(transactions: pd.DataFrame, statements: List[Dict[str, object]
         balance = float(statement["opening_balance"])
         series = points.setdefault(str(statement["account"]), [])
         series.append((start, round(balance, 2)))
-        for day, amount in sorted(by_period.get((start, end), {}).items()):
+        for day, amount in sorted(by_period.get((str(statement["account"]), start, end), {}).items()):
             balance += amount
             series.append((day, round(balance, 2)))
         if statement.get("closing_balance") not in (None, ""):
             series.append((end, round(float(statement["closing_balance"]), 2)))
-    return {account: sorted(series) for account, series in points.items()}
+    # Keep the insertion order for equal dates: the final daily/closing
+    # balance comes after the opening balance on a statement boundary.
+    return {account: sorted(series, key=lambda point: point[0]) for account, series in points.items()}
 
 
 def _balance_at(series: List[Tuple[str, float]], day: str) -> Optional[float]:

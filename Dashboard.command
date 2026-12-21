@@ -3,6 +3,7 @@
 #
 # Double-click this file in Finder for a menu, or run it with a command:
 #   ./Dashboard.command update    import new statements, publish, then open the editor
+#   ./Dashboard.command import    choose downloaded PDFs (or pass their paths), then update
 #   ./Dashboard.command build     import new statements and rebuild the dashboard only
 #   ./Dashboard.command publish   publish the current dashboard to Cloudflare
 #   ./Dashboard.command edit      open the dashboard with editable categories
@@ -117,11 +118,12 @@ sync() {
 }
 
 build() {
-    mkdir -p "$DATA"
+    mkdir -p "$DATA/inbox"
     echo "Updating bank statement dashboard..."
     echo
     "$PYTHON" src/bank_statement_dashboard.py \
         --statement-dir "$DATA" \
+        --archive --bulk \
         --history-file "$DATA/bank_transactions.csv" \
         --categories-file "$DATA/merchant_categories.json" \
         --reconciliation-file "$DATA/statement_reconciliation.json" \
@@ -129,7 +131,56 @@ build() {
         --output-html "$DATA/index.html" \
         --investment-dir "$INVESTMENT" \
         --price-cache-file "$DATA/price_history.json" \
-        --net-worth-settings "$DATA/net_worth_settings.json"
+        --net-worth-settings "$DATA/net_worth_settings.json" "$@"
+}
+
+select_pdfs() {
+    osascript <<'APPLESCRIPT'
+set selectedFiles to choose file with prompt "Select your downloaded bank statement PDFs" of type {"com.adobe.pdf"} default location (path to downloads folder) with multiple selections allowed
+set filePaths to {}
+repeat with selectedFile in selectedFiles
+    set end of filePaths to POSIX path of selectedFile
+end repeat
+set text item delimiters of AppleScript to linefeed
+return filePaths as text
+APPLESCRIPT
+}
+
+import_pdfs() {
+    if [ "$#" -eq 0 ]; then
+        if [ "$(uname -s)" != Darwin ]; then
+            echo "Drop PDF statements into data/inbox, then run Update."
+            return 0
+        fi
+        SELECTED=$(select_pdfs) || return 0
+        while IFS= read -r FILE; do
+            [ -n "$FILE" ] && set -- "$@" "$FILE"
+        done <<EOF
+$SELECTED
+EOF
+    fi
+    [ "$#" -gt 0 ] || return 0
+    update --copy-statements "$@"
+}
+
+check_pdfs() {
+    if [ "$#" -eq 0 ] && [ "$(uname -s)" = Darwin ]; then
+        SELECTED=$(select_pdfs) || return 0
+        while IFS= read -r FILE; do
+            [ -n "$FILE" ] && set -- "$@" "$FILE"
+        done <<EOF
+$SELECTED
+EOF
+        [ "$#" -gt 0 ] || return 0
+    fi
+    if [ "$#" -gt 0 ]; then
+        set -- --statement-file "$@"
+    fi
+    "$PYTHON" src/bank_statement_dashboard.py --check --statement-dir "$DATA" \
+        --categories-file "$DATA/merchant_categories.json" \
+        --history-file "$DATA/bank_transactions.csv" \
+        --reconciliation-file "$DATA/statement_reconciliation.json" \
+        --import-log-file "$DATA/statement_import_log.json" "$@"
 }
 
 # Upload data/index.html to Cloudflare. The dashboard embeds every transaction,
@@ -191,16 +242,23 @@ edit() {
 }
 
 update() {
-    build
+    build "$@"
     STATUS=$?
-    if [ "$STATUS" -ne 0 ]; then
+    if [ "$STATUS" -ne 0 ] && [ "$STATUS" -ne 3 ]; then
         echo
         echo "Dashboard update failed (exit code $STATUS)."
         echo "Review the message above, correct the issue, and run the update again."
         return "$STATUS"
     fi
     echo
-    echo "Dashboard update completed successfully."
+    if [ "$STATUS" -eq 3 ]; then
+        echo "Validated statements are saved. Some files need attention; see the import report."
+    else
+        echo "Dashboard update completed successfully."
+    fi
+    if [ -f "$DATA/import_report.html" ] && command -v open >/dev/null 2>&1; then
+        open "$DATA/import_report.html" || true
+    fi
     # A publishing failure only affects the online copy; the local editor still opens.
     echo "Publishing the dashboard to Cloudflare..."
     if ! publish; then
@@ -213,8 +271,8 @@ update() {
 }
 
 COMMAND="${1:-}"
+[ "$#" -eq 0 ] || shift
 PAUSE=0
-sync
 if [ -z "$COMMAND" ]; then
     # Started by double-clicking: offer a menu and keep the window open at the end.
     PAUSE=1
@@ -223,23 +281,31 @@ if [ -z "$COMMAND" ]; then
     echo "  1) Update   import new statements, publish, and open the editor"
     echo "  2) Publish  publish the current dashboard to Cloudflare"
     echo "  3) Edit     open the dashboard with editable categories"
+    echo "  4) Import   select downloaded statement PDFs and update"
+    echo "  5) Check    verify PDFs without importing them"
     echo
-    printf "Choose 1, 2 or 3 [1]: "
+    printf "Choose 1, 2, 3, 4 or 5 [1]: "
     read -r CHOICE
     case "${CHOICE:-1}" in
         1) COMMAND=update ;;
         2) COMMAND=publish ;;
         3) COMMAND=edit ;;
+        4) COMMAND=import ;;
+        5) COMMAND=check ;;
         *) echo "Unknown choice: $CHOICE"; COMMAND=none ;;
     esac
 fi
 
+[ "$COMMAND" = check ] || sync
+
 case "$COMMAND" in
-    update|build|publish|edit) "$COMMAND"; STATUS=$? ;;
+    update|build|publish|edit) "$COMMAND" "$@"; STATUS=$? ;;
+    import) import_pdfs "$@"; STATUS=$? ;;
+    check) check_pdfs "$@"; STATUS=$? ;;
     sync) STATUS=0 ;;
     none) STATUS=2 ;;
     *)
-        echo "Usage: $0 [update|build|publish|edit|sync]" >&2
+        echo "Usage: $0 [update|build|publish|edit|sync|import [PDF ...]|check [PDF ...]]" >&2
         STATUS=2
         ;;
 esac

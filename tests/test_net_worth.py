@@ -87,6 +87,24 @@ def test_bank_cash_counts_as_savings():
     assert result["months"][-1]["savings"] == pytest.approx(500.0)
 
 
+def test_same_period_accounts_keep_separate_daily_balances():
+    statements = [
+        {"account": "Account A", "account_id": "a", "statement_start": "2026-01-01",
+         "statement_end": "2026-01-31", "opening_balance": 100, "closing_balance": 90},
+        {"account": "Account B", "account_id": "b", "statement_start": "2026-01-01",
+         "statement_end": "2026-01-31", "opening_balance": 200, "closing_balance": 210},
+    ]
+    rows = pd.DataFrame([
+        {"account_id": "a", "statement_start": "2026-01-01", "statement_end": "2026-01-31",
+         "date": "2026-01-15", "signed_amount": -10},
+        {"account_id": "b", "statement_start": "2026-01-01", "statement_end": "2026-01-31",
+         "date": "2026-01-15", "signed_amount": 10},
+    ])
+    balances = bank_balances(rows, statements)
+    assert ("2026-01-15", 90) in balances["Account A"]
+    assert ("2026-01-15", 210) in balances["Account B"]
+
+
 def test_failed_fetch_falls_back_to_cached_prices(tmp_path):
     cache = tmp_path / "price_history.json"
     load_prices(["ABC"], cache, fetch=lambda symbol, start: {"closes": {"2026-01-02": 5.0}, "splits": {}})
