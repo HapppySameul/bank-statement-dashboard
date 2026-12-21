@@ -431,3 +431,17 @@ def test_dashboard_labels_each_statement_and_transaction_with_its_account(tmp_pa
     embedded = dashboard.split("const transactions = ", 1)[1].split(";\n", 1)[0]
     accounts = Counter(item["account"] for item in json.loads(embedded))
     assert accounts == {"HSBC": len(hsbc_records), "ING": len(ing_records)}
+
+
+@pytest.mark.parametrize("blank_rows,reconciled", [((0,), True), ((0, 1), False)])
+def test_boq_blank_running_balance_only_valid_at_zero(tmp_path, blank_rows, reconciled):
+    path = write_boq_statement(
+        tmp_path / "statement.pdf", "01 Jan 2026 - 31 Jan 2026", 20,
+        [("03-Jan", "Sample debit", "20.00", None),
+         ("04-Jan", "Sample credit", None, "10.00")],
+        blank_balance_rows=blank_rows,
+    )
+    rows, (summary,) = parse_statement_pdf_with_summary(path, {})
+    assert len(rows) == 2
+    assert summary["blank_zero_balances"] == 1
+    assert summary["reconciled"] is reconciled

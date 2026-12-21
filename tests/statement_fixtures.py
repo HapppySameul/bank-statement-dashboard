@@ -214,6 +214,7 @@ def write_boq_statement(
     account_name: str = "Future Saver",
     account_number: Optional[str] = None,
     credit_x: int = 420,
+    blank_balance_rows: Sequence[int] = (),
 ) -> Path:
     """Write a BOQ savings statement. Each row is (dd-Mon, description, debit, credit).
 
@@ -260,7 +261,8 @@ def write_boq_statement(
         if credit:
             text(credit_x, y, credit)
         printed = balance + (1 if index == misprinted_balance_row else 0)
-        text(500, y, _money(round(printed, 2)))
+        if index not in blank_balance_rows:
+            text(500, y, _money(round(printed, 2)))
         for line in rest:
             y += 11
             text(180, y, line)

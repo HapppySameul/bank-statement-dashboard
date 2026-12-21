@@ -79,7 +79,7 @@ The source PDF is never modified.
 
 ## Adding the next month's statement
 
-1. Download your statement PDFs from any of the recognised banks below.
+1. Download your statement PDFs from any of the recognised banks or supported investment brokers below.
 2. On Mac, double-click Dashboard.command and choose **Import** (option 4), then select all the PDFs at once. Alternatively, drop the files or bank-specific subfolders into `data/inbox/` (or individual files directly into `data/`) and choose **Update**.
 3. The launcher identifies each bank, account and period from the PDF contents, validates the statements, compares them against the ledger and updates the dashboard. Original downloads stay where they are. The Terminal displays progress for each file.
 4. Successfully imported PDFs and re-downloads of already validated statements move to `data/archive/`. The private `data/import_report.html` report opens with the file-by-file results, including added, already captured, partly added, and needs-attention outcomes. A failed or unrecognised PDF remains in the intake folder while other validated PDFs continue to import.
@@ -93,6 +93,12 @@ Several accounts can share a statement period, including different BOQ or HSBC a
 The validated ledger retains existing transaction IDs and reviewed categories. The first account-aware update attaches account identities to historical transactions using previously validated PDFs where available. For older periods whose PDFs are missing, a sole identified bank account can be used to preserve the existing account history. The original validated transaction amounts are retained.
 
 The CSV, reconciliation file and import log carry validated history, so back them up together. An interrupted import can resume its staged data update on the next run. Archived PDFs remain private under `data/`; re-downloaded files are recognised even after archiving.
+
+### Investment statements
+
+The same Import, Check and Update options support Betashares Direct annual and periodic statements (including quarterly statements) and Interactive Brokers (IBKR) consolidated USD Mark-to-Market (MTM) Summary PDFs. Use the complete original PDF with all account summaries, holdings and transaction or NAV tables. File names and statement dates are discovered from the contents, so new periods and re-downloads can be mixed with bank PDFs.
+
+The importer reconciles the broker's printed closing value against the balance movements and positions, checks Betashares transaction totals, and records each verified account and period in the private import log. New snapshots are shown as **Investment captured** in the import report and in the Net Worth section. A matching snapshot downloaded again is marked **Already captured**. Broker snapshots are historical evidence, and the Investment project's holdings continue to determine the live portfolio valuation. Other IBKR report formats or currencies may require additional layout support.
 
 ### What happens when an import fails
 

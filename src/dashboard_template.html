@@ -560,6 +560,10 @@
           <div class="card-head"><div><h2>Holdings</h2><p id="holdingsNote"></p></div></div>
           <div class="table-wrap"><table><thead><tr><th>Holding</th><th>Account</th><th class="num">Units</th><th class="num">Price</th><th>Price date</th><th class="num">Value</th><th class="num">Share</th></tr></thead><tbody id="holdingsBody"></tbody></table></div>
         </div>
+        <div class="card section" id="investmentStatementCard" hidden>
+          <div class="card-head"><div><h2>Verified investment statements</h2><p>Broker-reported historical snapshots in their original currencies. The live portfolio valuation uses the Investment project.</p></div></div>
+          <div class="table-wrap"><table><thead><tr><th>Broker account</th><th>Statement period</th><th class="num">Closing value</th><th class="num">Holdings</th><th>Verification</th></tr></thead><tbody id="investmentStatementBody"></tbody></table></div>
+        </div>
         <p class="footnote">Investment returns are the change in value of the units held, from price moves and exchange rates, using Yahoo daily closes. Buying shares moves money from cash to investments, so it counts as neither savings nor returns. Savings is the rest of the change in net worth: what you kept from income after spending. Dividends paid into a broker's cash are not tracked yet. An account that first appears in a month counts as that month's savings.</p>
       </section>
 
@@ -1259,6 +1263,9 @@
     }
 
     function renderNetWorth() {
+      const statements = netWorth.investmentStatements || [];
+      byId('investmentStatementCard').hidden = !statements.length;
+      byId('investmentStatementBody').innerHTML = statements.map(row => `<tr><td>${esc(row.account_label)}</td><td>${esc(row.statement_start)} – ${esc(row.statement_end)}</td><td class="num">${esc(row.currency)} ${row.closing_value.toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td class="num">${integer.format(row.holding_count)}</td><td>${esc(row.checks.join(' · '))}</td></tr>`).join('');
       const alerts=(netWorth.problems||[]).map(text=>`<div class="alert warn">${esc(text)}</div>`);
       if (!netWorth.available) {
         byId('netWorthAlerts').innerHTML=alerts.join('') || '<div class="alert warn">No investment holdings were found. Keep the Investment folder next to this one on the Desktop and run Dashboard.command again.</div>';

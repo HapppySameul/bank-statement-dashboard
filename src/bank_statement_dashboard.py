@@ -20,6 +20,7 @@ from plotly.offline import get_plotlyjs
 from net_worth import net_worth_for_dashboard
 from retail_statement import detect_retail_bank, read_statement as read_retail_statement
 from bank_profiles import BANK_PROFILES
+from investment_statements import detect_investment_statement, parse_investment_statement
 
 
 MONTHS = {
@@ -741,7 +742,7 @@ def _parse_boq_open_statement_document(
     }
     transactions: List[Dict[str, object]] = []
     descriptions: List[List[str]] = []
-    row_balances: List[float] = []
+    row_balances: List[Optional[float]] = []
     last_row: Optional[Tuple[int, float]] = None  # (page, y) of the last description line
 
     for page_index, page in enumerate(document):
@@ -749,14 +750,16 @@ def _parse_boq_open_statement_document(
             date_cell = _row_text(items, 40, 95)
             date_match = re.fullmatch(r"(\d{1,2})-([A-Za-z]{3})", date_cell)
             balance = _ing_column_money(items, 470, 580)
-            if date_match and balance is not None:
+            debit_cell = _ing_column_money(items, 280, 360)
+            credit_cell = _ing_column_money(items, 360, 470)
+            if date_match and any(value is not None for value in (balance, debit_cell, credit_cell)):
                 transaction_date = _date_within_statement(
                     int(date_match.group(1)), date_match.group(2), period_start, period_end
                 )
                 # BOQ's Everyday Account prints credits left-aligned around
                 # x=368; Future Saver credits may sit further to the right.
-                debit = abs(_ing_column_money(items, 280, 360) or 0.0)
-                credit = abs(_ing_column_money(items, 360, 470) or 0.0)
+                debit = abs(debit_cell or 0.0)
+                credit = abs(credit_cell or 0.0)
                 transactions.append(
                     {
                         "source_file": path.name,
@@ -787,9 +790,14 @@ def _parse_boq_open_statement_document(
 
     running = opening
     mismatched_rows = 0
+    blank_zero_balances = 0
     for record, lines, printed_balance in zip(transactions, descriptions, row_balances):
         running = round(running + record["credit"] - record["debit"], 2)
-        if abs(running - printed_balance) > 0.01:
+        # Some BOQ Everyday Account statements leave the running balance
+        # blank when a transaction brings the account to exactly zero.
+        if printed_balance is None and running == 0:
+            blank_zero_balances += 1
+        elif printed_balance is None or abs(running - printed_balance) > 0.01:
             mismatched_rows += 1
         raw_description = re.sub(r"\s+", " ", " ".join(lines)).strip()
         debit, credit = record["debit"], record["credit"]
@@ -834,6 +842,7 @@ def _parse_boq_open_statement_document(
     summary["credit_difference"] = round(summary["computed_credits"] - summary["printed_credits"], 2)
     summary["balance_difference"] = round(running - closing, 2)
     summary["mismatched_rows"] = mismatched_rows
+    summary["blank_zero_balances"] = blank_zero_balances
     summary["reconciled"] = (
         mismatched_rows == 0
         and all(abs(summary[field]) <= 0.01 for field in ("debit_difference", "credit_difference", "balance_difference"))
@@ -1733,10 +1742,10 @@ def import_report(root: Path, outcomes: List[Dict[str, object]], before: int, af
     _write_text_atomically(root / "import_report.json", json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     escape = lambda value: html.escape(str(value if value is not None else "—"))
     labels = {"added": "Added", "mixed": "Partly added", "captured": "Already captured",
-              "review": "Needs attention", "unrecognised": "Unrecognised PDF"}
+              "review": "Needs attention", "unrecognised": "Unrecognised PDF", "investment": "Investment captured"}
     cards = [
         ("PDFs checked", len(outcomes)), ("PDFs with additions", counts["added"] + counts["mixed"]),
-        ("New transactions", after - before),
+        ("New transactions", after - before), ("Investment PDFs captured", counts["investment"]),
         ("Already captured PDFs", counts["captured"]), ("Needs attention", counts["review"] + counts["unrecognised"]),
     ]
     cards_html = "".join(f'<div class="card"><strong>{value}</strong><span>{label}</span></div>' for label, value in cards)
@@ -1772,7 +1781,7 @@ h1{{font-size:1.8rem;margin-bottom:6px}} p{{line-height:1.5}}
 .table{{overflow-x:auto}} table{{border-collapse:collapse;width:100%;font-size:.9rem}}
 th,td{{text-align:left;padding:12px 10px;border-bottom:1px solid #8885;vertical-align:top}}
 th{{font-size:.8rem}} .num{{text-align:right;font-variant-numeric:tabular-nums}}
-.badge{{font-weight:600;white-space:nowrap}} .added,.mixed{{color:#16834a}} .captured{{color:#5793d0}} .review,.unrecognised{{color:#c98219}}
+.badge{{font-weight:600;white-space:nowrap}} .added,.mixed,.investment{{color:#16834a}} .captured{{color:#5793d0}} .review,.unrecognised{{color:#c98219}}
 </style>
 <body><h1>Statement import report</h1><small>{escape(report["completed_at"])}</small>
 <p>Ledger: {before:,} → {after:,} transactions. {captured:,} matching transactions identified in the supplied PDFs.</p>
@@ -1780,7 +1789,7 @@ th{{font-size:.8rem}} .num{{text-align:right;font-variant-numeric:tabular-nums}}
 <div class="table"><table><thead><tr><th>PDF</th><th>Outcome</th><th>Account / period</th>
 <th class="num">Added</th><th class="num">Captured</th><th>Details / archive</th></tr></thead>
 <tbody>{"".join(rows)}</tbody></table></div>
-<p>Only validated activity is included in the dashboard. PDFs needing attention stay in the intake folder.</p>
+<p>Bank transaction counts cover the bank ledger. Verified investment statements are recorded separately. PDFs needing attention stay in the intake folder.</p>
 </body></html>"""
     path = root / "import_report.html"
     _write_text_atomically(path, document)
@@ -2119,6 +2128,40 @@ def load_net_worth_settings(path: Optional[str]) -> Dict[str, object]:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def investment_key(statement: dict) -> tuple:
+    return (statement["account_id"], statement["statement_start"], statement["statement_end"])
+
+
+def investment_snapshots(logged_files: dict) -> dict:
+    snapshots = {}
+    for entry in logged_files.values():
+        statement = entry.get("investment_statement")
+        if statement:
+            snapshots[investment_key(statement)] = statement
+    return snapshots
+
+
+def check_investment_snapshot(statement: dict, snapshots: dict) -> bool:
+    previous = snapshots.get(investment_key(statement))
+    if previous is not None and previous != statement:
+        raise ValueError("Investment statement differs from the verified snapshot for the same account and period")
+    return previous is not None
+
+
+def describe_investment(statement: dict) -> dict:
+    return {
+        "accounts": statement["account_label"],
+        "periods": f"{statement['statement_start']} to {statement['statement_end']}",
+        "investment": {key: statement[key] for key in ("provider", "currency", "closing_value", "checks")},
+        "captured": 0,
+        "detail": (
+            f"Verified {len(statement['holdings'])} holdings and {len(statement['transactions'])} itemised activities. "
+            f"Closing value {statement['currency']} {statement['closing_value']:,.2f}. "
+            + "; ".join(statement["checks"])
+        ),
+    }
+
+
 def check_statements(args: argparse.Namespace) -> bool:
     """Preview the same ledger comparison as an import, without writing data."""
     root = Path(args.statement_dir).resolve()
@@ -2137,6 +2180,7 @@ def check_statements(args: argparse.Namespace) -> bool:
         existing_rows[statement_key(row)][row_signature(row)] += 1
     existing_ids = set(history["transaction_id"].dropna().astype(str)) if not history.empty else set()
     seen = set(log["files"])
+    snapshots = investment_snapshots(log["files"])
     ready = 0
     for path in paths:
         try:
@@ -2147,6 +2191,15 @@ def check_statements(args: argparse.Namespace) -> bool:
                 continue
             document = _open_statement_pdf(path, root)
             try:
+                provider = detect_investment_statement(document[0].get_text()) if len(document) else None
+                if provider:
+                    snapshot = parse_investment_statement(document, provider)
+                    duplicate = check_investment_snapshot(snapshot, snapshots)
+                    snapshots[investment_key(snapshot)] = snapshot
+                    seen.add(digest)
+                    ready += 1
+                    print(f"{'Already captured' if duplicate else 'Ready'}: {path.name} — verified {provider} investment statement")
+                    continue
                 bank = _detect_open_document_bank(document)
                 if bank is None:
                     if not any(page.get_text().strip() for page in document):
@@ -2248,7 +2301,7 @@ def run_import(args: argparse.Namespace) -> bool:
     else:
         statement_files = discover_statement_files(root)
 
-    if not statement_files and history.empty and not reconciliation:
+    if not statement_files and history.empty and not reconciliation and not investment_snapshots(import_log["files"]):
         raise FileNotFoundError("No PDF statements or existing transaction history were found")
 
     logged_files = import_log.setdefault("files", {})
@@ -2263,7 +2316,8 @@ def run_import(args: argparse.Namespace) -> bool:
     outcomes = []
     outcome_by_path = {}
     digest_by_path = {}
-    imported_pdf_count = skipped_files = unrelated_files = 0
+    imported_pdf_count = skipped_files = unrelated_files = investment_pdf_count = 0
+    snapshots = investment_snapshots(logged_files)
 
     def describe_periods(summaries: List[Dict[str, object]]) -> Tuple[str, str]:
         accounts = ", ".join(sorted({statement_account(item) for item in summaries}))
@@ -2284,6 +2338,11 @@ def run_import(args: argparse.Namespace) -> bool:
             digest_by_path[statement_file] = digest
             if digest in logged_files:
                 entry = logged_files[digest]
+                if entry.get("investment_statement"):
+                    outcome.update(describe_investment(entry["investment_statement"]))
+                    outcome.update(status="captured", detail="Identical verified investment PDF already in the import log")
+                    skipped_files += 1
+                    continue
                 known_periods = entry.get("statement_periods", [])
                 matched = []
                 for old in known_periods:
@@ -2313,6 +2372,30 @@ def run_import(args: argparse.Namespace) -> bool:
             # Open each previously unseen file once. Filename and download
             # suffix are irrelevant to account/period identification.
             with _open_statement_pdf(statement_file, root) as document:
+                provider = detect_investment_statement(document[0].get_text()) if len(document) else None
+                if provider:
+                    snapshot = parse_investment_statement(document, provider)
+                    if file_sha256(statement_file) != digest:
+                        raise ValueError("The PDF changed while it was being read; try importing it again")
+                    duplicate = check_investment_snapshot(snapshot, snapshots)
+                    snapshots[investment_key(snapshot)] = snapshot
+                    logged_files[digest] = {
+                        "source_file": statement_file.name,
+                        "status": "validated_investment_statement",
+                        "imported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                        "transaction_count": 0,
+                        "investment_statement": snapshot,
+                    }
+                    import_log_changed = True
+                    outcome.update(describe_investment(snapshot))
+                    if duplicate:
+                        outcome.update(status="captured", detail="Matching verified investment snapshot already captured")
+                        skipped_files += 1
+                    else:
+                        outcome.update(status="investment")
+                        investment_pdf_count += 1
+                    print(f"  {'Already captured' if duplicate else 'Verified'} — {provider} investment statement", flush=True)
+                    continue
                 bank = _detect_open_document_bank(document)
                 if bank is None:
                     if sum(len(page.get_text().strip()) for page in document) < 25:
@@ -2432,6 +2515,15 @@ def run_import(args: argparse.Namespace) -> bool:
         )
         for problem in net_worth.get("problems", []):
             print(f"Net worth: {problem}")
+    if snapshots:
+        if net_worth is None:
+            net_worth = {"available": False, "problems": []}
+        net_worth["investmentStatements"] = [
+            {**{key: item[key] for key in (
+                "provider", "account_label", "statement_start", "statement_end", "currency", "closing_value", "checks"
+            )}, "holding_count": len(item["holdings"])}
+            for item in sorted(snapshots.values(), key=lambda item: item["statement_end"], reverse=True)
+        ]
     build_dashboard(dashboard_frame, output_path, summaries, net_worth)
     if args.archive:
         archived = 0
@@ -2465,6 +2557,8 @@ def run_import(args: argparse.Namespace) -> bool:
         print(f"Validated and reconciled {len(new_summaries)} new statement(s)")
     else:
         print("No new statements found; transaction CSV left unchanged")
+    if investment_pdf_count:
+        print(f"Captured {investment_pdf_count} verified investment PDF(s)")
     print(f"Skipped {skipped_files} previously imported PDF(s)")
     if unrelated_files:
         print(f"Skipped {unrelated_files} PDF(s) that are not bank statements")
