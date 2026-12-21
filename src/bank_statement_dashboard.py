@@ -9,6 +9,7 @@ import tempfile
 import unicodedata
 from collections import Counter, defaultdict
 from contextlib import contextmanager
+from functools import lru_cache
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -68,10 +69,10 @@ CATEGORY_RULES = [
     ("groceries_fresh_food", "Groceries", "Fresh food", [r"\bbutcher\b", r"\bfish market\b", r"\bseafoods?\b", r"\bfruit\b", r"\bvegies?\b", r"\bvegetables?\b", r"\bpoultry\b"]),
     ("groceries_specialty", "Groceries", "Specialty grocery", [r"\basian super\b", r"\basian g\b", r"\bfood store\b", r"\bsmallgoods\b"]),
     ("dining_delivery", "Dining & Takeaway", "Food delivery", [r"\beasi(?: au)?\b", r"\bdoordash\b"]),
-    ("dining_fast_food", "Dining & Takeaway", "Fast food", [r"\bmcdonalds?\b", r"\bkfc\b", r"\bhungry jacks?\b", r"\bhjs\b", r"\bkebabs?\b", r"\bpizza\b"]),
-    ("dining_restaurant", "Dining & Takeaway", "Restaurant", [r"\brestaurant\b", r"\bbbq\b", r"\bsushi\b", r"\bnoodle\b", r"\bkitchen\b", r"\bbuffe(?:t)?\b", r"\bpizzeria\b", r"\bgrill\b", r"\bfood republic\b", r"\bhaidi(?:lao)?\b", r"\bjapanese\b", r"\bsichuan\b", r"\byunnan\b", r"\bramen\b", r"\bdumpling\b", r"\bpho\b", r"\bpepperlunch\b"]),
+    ("dining_fast_food", "Dining & Takeaway", "Fast food", [r"\bmcdonalds?\b", r"\bkfc\b", r"\bhungry jacks?\b", r"\bhjs\b", r"\bkebabs?\b", r"\bpizza\b", r"\bfried chick(?:en)?\b"]),
+    ("dining_restaurant", "Dining & Takeaway", "Restaurant", [r"\brestaurant\b", r"\bbbq\b", r"\bsushi\b", r"\bnoodle\b", r"\bkitchen\b", r"\bbuffe(?:t)?\b", r"\bpizzeria\b", r"\bgrill\b", r"\bfood republic\b", r"\bhaidi(?:lao)?\b", r"\bjapanese\b", r"\bsichuan\b", r"\byunnan\b", r"\bramen\b", r"\bdumpling\b", r"\bpho\b", r"\bpepperlunch\b", r"\bhot pot\b", r"\broast ch(?:icken)?\b", r"\bpancakes?\b"]),
     ("dining_named_eatery", "Dining & Takeaway", "Restaurant and takeaway", [r"\broast(?:ed)? chicken\b", r"\bcrepes\b", r"\bsatay\b", r"\bsoul origin\b", r"\bdominos\b"]),
-    ("cafes_drinks", "Cafes & Drinks", "Cafe and drinks", [r"\bcafe\b", r"\bcoffee\b", r"\btea\b", r"\bbakery\b", r"\bbreadtop\b", r"\bdessert\b", r"\byo chi\b", r"\bmocha\b"]),
+    ("cafes_drinks", "Cafes & Drinks", "Cafe and drinks", [r"\bcafe\b", r"\bcoffee\b", r"\btea\b", r"\bbakery\b", r"\bbreadtop\b", r"\bdessert\b", r"\byo chi\b", r"\bmocha\b", r"\bcroissanterie\b", r"\broasters?\b"]),
     ("cafes_sweets", "Cafes & Drinks", "Dessert and drinks", [r"\bhokkaido baked chees\b", r"\bkoko black\b", r"\bmessina\b", r"\bcoca cola\b", r"\bcocacola\b"]),
     ("transport_public", "Transport", "Public transport", [r"\bmyki\b", r"\bdepartment of transport\b", r"\bpublic transport\b", r"\btram\b", r"\btrain\b"]),
     ("transport_parking", "Transport", "Parking", [r"\bparking\b"]),
@@ -91,8 +92,8 @@ CATEGORY_RULES = [
     ("entertainment", "Entertainment", "Cinema and recreation", [r"\bhoyts\b", r"\bcinema\b", r"\bmovie\b", r"\bnetflix\b", r"\bspotify\b", r"\bgaming\b", r"\bboard game\b", r"\bkaraoke\b", r"\bmuseums? board\b"]),
     ("housing_rent", "Housing & Rent", "Rent", [r"\brent\b", r"\breal es(?:tate)?\b"]),
     ("utilities", "Utilities", "Household utilities", [r"\belectricity\b", r"\bgas\b", r"\bwater\b", r"\binternet\b", r"\btelstra\b", r"\boptus\b"]),
-    ("government_fees", "Government & Fees", "Government and council", [r"\bcouncil\b", r"\baustralia post\b", r"\bpost melb\b"]),
-    ("cash_atm", "Cash & ATM", "Cash withdrawal", [r"\batm\b", r"\bcash withdrawal\b"]),
+    ("government_fees", "Government & Fees", "Government and council", [r"\bcouncil\b", r"\baustralia post\b", r"\bpost melb\b", r"\baust(?:ralian)? federal police\b"]),
+    ("cash_atm", "Cash & ATM", "Cash withdrawal", [r"\batm\b", r"\bcash withdrawal\b", r"\babm (?:cash )?withdrawal\b"]),
 ]
 
 STATEMENT_PASSWORD_FILE = "statement_password.txt"
@@ -255,6 +256,40 @@ def _date_within_statement(day: int, month_name: str, period_start: date, period
     return valid[0]
 
 
+CARD_SUFFIX = re.compile(
+    r"\s*[\\]?\s+(?:(?:eftpos|visa|mastercard|debit|card)\s+)?"
+    r"purchase\s*[-–]?\s*card\s+[*xX\d]+\s*$", re.I,
+)
+PROCESSOR_PREFIX = re.compile(r"^(?:SQ|SQUARE|KPAY|PAYPAL|SP|ZLR)\s*\*\s*", re.I)
+ABN_PATTERN = re.compile(r"\bABN\s*[:#-]?\s*(\d{2}\s?\d{3}\s?\d{3}\s?\d{3})(?!\d)", re.I)
+
+
+def _merchant_display(text: str) -> str:
+    """Remove bank metadata and explicit processor prefixes from a merchant name."""
+    body = CARD_SUFFIX.sub("", str(text).strip()).strip(" \\-")
+    if re.match(r"^PAYPAL\s*\*", body, re.I):
+        body = re.sub(r"\s+CWA[A-Z0-9]{4}$", "", body, flags=re.I)
+    body = PROCESSOR_PREFIX.sub("", body)
+    body = ABN_PATTERN.sub("", body).strip(" -")
+    return body or "Unknown merchant"
+
+
+def _merchant_identity(text: str) -> str:
+    key = normalize_merchant(_merchant_display(text))
+    return key if key not in {"unknown merchant", "unknown", "nan", "none", "bank transfer", "paypal", "square", "eftpos", "card purchase"} else ""
+
+
+def _explicit_abn(text: str) -> str:
+    numbers = {re.sub(r"\s", "", number) for number in ABN_PATTERN.findall(text)}
+    if len(numbers) != 1:
+        return ""
+    number = numbers.pop()
+    digits = [int(digit) for digit in number]
+    digits[0] -= 1
+    weights = (10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19)
+    return number if sum(digit * weight for digit, weight in zip(digits, weights)) % 89 == 0 else ""
+
+
 def _clean_merchant(raw_description: str) -> str:
     raw = re.sub(r"\s+", " ", raw_description).strip()
     lower = raw.lower()
@@ -272,6 +307,7 @@ def _clean_merchant(raw_description: str) -> str:
     if raw.upper().startswith(("TRANSFER TO", "TRANSFER FROM")):
         return "Bank transfer"
 
+    raw = ABN_PATTERN.sub("", raw).strip()
     if re.match(r"^EFTPOS\s+VISA\s+AUD\s+", raw, re.I):
         body = re.sub(r"^EFTPOS\s+VISA\s+AUD\s+", "", raw, flags=re.I)
         tokens = body.split()
@@ -290,7 +326,7 @@ def _clean_merchant(raw_description: str) -> str:
 
 
 def _looks_like_named_transfer(raw_description: str) -> bool:
-    if raw_description.upper().startswith("EFTPOS"):
+    if re.match(r"^(?:EFTPOS|ATM|ABM|CASH WITHDRAWAL)\b", raw_description, re.I) or ABN_PATTERN.search(raw_description):
         return False
     return bool(
         re.fullmatch(r"[A-Za-z][A-Za-z .'-]+\s+\d{6,}(?:\s+.*)?", raw_description.strip())
@@ -320,7 +356,7 @@ def _infer_kind(raw_description: str, debit: float, credit: float, known_map: Op
     if credit > 0:
         if "cashback" in lower:
             return "cashback"
-        if raw_description.upper().startswith("EFTPOS"):
+        if re.match(r"^(?:EFTPOS|ATM|ABM|CASH WITHDRAWAL)\b", raw_description, re.I) or ABN_PATTERN.search(raw_description):
             return "refund"
         if is_transfer:
             return "incoming_transfer"
@@ -348,9 +384,158 @@ def _infer_ing_kind(raw_description: str, debit: float, credit: float) -> str:
     return "unknown"
 
 
-def _phrase_matches(normalized_text: str, phrase: str) -> bool:
-    normalized_phrase = normalize_merchant(phrase)
-    return bool(re.search(rf"(?:^|\s){re.escape(normalized_phrase)}(?:$|\s)", normalized_text))
+# Public, widely used brands and their common statement abbreviations.
+BUILTIN_MERCHANTS = [
+    ("Opal", "Transport", "Public transport", ("tfnsw opal fare", "opal fare")),
+    ("Chemist Warehouse", "Health", "Pharmacy", ("chemist warehouse", "chemistwareho use", "chemistwh")),
+    ("Bunnings", "General Retail", "Home and hardware", ("bunningsgro", "bunnings warehouse")),
+    ("JB Hi-Fi", "General Retail", "Electronics", ("jb hi fi", "jbhifi")),
+    ("Amazon", "General Retail", "Online shopping", ("amazon reta", "amazon au", "amazon marketplace")),
+    ("Bupa", "Health", "Health insurance", ("bupa hi", "bupa health insurance")),
+    ("T2", "Groceries", "Specialty grocery", ("t2 tea",)),
+    ("Uber Eats", "Dining & Takeaway", "Food delivery", ("uber eats", "ubereats")),
+    ("Snap Fitness", "Health", "Fitness", ("snap fitness",)),
+    ("Aunt Betty", "Travel", "Travel booking", ("auntbetty", "aunt betty")),
+]
+
+
+def _category_result(merchant, category, subcategory, source, rule_id, confidence, status):
+    return dict(merchant=merchant, category=category, subcategory=subcategory,
+                category_source=source, rule_id=rule_id, confidence=confidence, review_status=status)
+
+
+class CategoryMatcher(dict):
+    """Index one configuration for an entire import, including repeated descriptors."""
+
+    def __init__(self, known_map):
+        super().__init__(known_map)
+        self.manual = {}
+        self.manual_identities = {}
+        self.alias_identities = {}
+        self.abns = {}
+        manual = self.get("manual_overrides", {})
+        if isinstance(manual, dict):
+            for name, value in manual.items():
+                if isinstance(value, str):
+                    value = {"category": value}
+                if not isinstance(value, dict):
+                    continue
+                self.manual[normalize_merchant(name)] = value
+                for identity in {_merchant_identity(name), _merchant_identity(str(value.get("canonical_merchant") or name))} - {""}:
+                    self._add_identity(identity, value)
+        abns = self.get("abn_overrides", {})
+        if isinstance(abns, dict):
+            for number, value in abns.items():
+                valid = _explicit_abn(f"ABN {number}")
+                if valid and isinstance(value, dict):
+                    self.abns[valid] = value
+
+        self.aliases = defaultdict(list)
+        aliases = self.get("aliases", [])
+        if isinstance(aliases, list):
+            for position, alias in enumerate(aliases):
+                if not isinstance(alias, dict) or not alias.get("match"):
+                    continue
+                phrase = normalize_merchant(alias["match"])
+                if phrase:
+                    alias = dict(alias, id=alias.get("id") or f"alias_{phrase.replace(' ', '_')}")
+                    required = alias.get("requires", [])
+                    qualifiers = tuple(normalize_merchant(value) for value in required) if isinstance(required, list) else ()
+                    self.aliases[phrase.split()[0]].append((position, phrase, alias, qualifiers))
+                    canonical = alias.get("canonical_merchant")
+                    if canonical and not qualifiers:
+                        self._add_identity(_merchant_identity(str(canonical)), alias, "merchant_alias")
+
+        self.brands = defaultdict(list)
+        for name, category, subcategory, phrases in BUILTIN_MERCHANTS:
+            for phrase in phrases:
+                self.brands[phrase.split()[0]].append((phrase, name, category, subcategory))
+
+        self.rules = []
+        for rule_id, category, subcategory, patterns in CATEGORY_RULES:
+            compiled = []
+            if patterns:
+                compiled.append(re.compile("|".join(f"(?:{pattern})" for pattern in patterns), re.I))
+            compiled.extend(re.compile(pattern, re.I) for pattern in _rule_patterns(self, rule_id, []))
+            self.rules.append((rule_id, category, subcategory, compiled))
+        self.match = lru_cache(maxsize=16384)(self._match)
+
+    def _add_identity(self, key, value, source="manual_override"):
+        if not key:
+            return
+        identities = self.manual_identities if source == "manual_override" else self.alias_identities
+        if key not in identities:
+            identities[key] = value
+        else:
+            existing = identities[key]
+            if existing is None or existing.get("category") != value.get("category"):
+                identities[key] = None
+
+    def _override(self, merchant, override, source):
+        canonical = str(override.get("canonical_merchant") or merchant)
+        if source != "manual_override":
+            manual = self.manual.get(normalize_merchant(canonical))
+            if manual is not None and _merchant_identity(canonical):
+                return self._override(canonical, manual, "manual_override")
+        default_subcategory = "Manual override" if source != "merchant_alias" else "Other"
+        rule = source if source != "merchant_alias" else str(override.get("id") or "merchant_alias")
+        return _category_result(canonical,
+                                str(override.get("category") or "Uncategorised"),
+                                str(override.get("subcategory") or default_subcategory),
+                                source, rule, float(override.get("confidence", 0.98)) if source == "merchant_alias" else 1.0,
+                                str(override.get("review_status") or "auto") if source == "merchant_alias" else "reviewed")
+
+    def _match(self, merchant, raw_text):
+        display = _merchant_display(merchant)
+        identity = _merchant_identity(display)
+        override = self.manual.get(normalize_merchant(merchant))
+        if override is not None and identity:
+            return self._override(display, override, "manual_override")
+
+        exact = self.manual_identities.get(identity)
+        if exact is not None:
+            return self._override(display, exact, "manual_override")
+
+        if self.abns:
+            abn = _explicit_abn(raw_text)
+            if abn in self.abns:
+                return self._override(display, self.abns[abn], "abn_override")
+
+        if re.match(r"^(?:ATM|ABM)\s+(?:CASH\s+)?WITHDRAWAL\b|^CASH WITHDRAWAL\b", raw_text, re.I):
+            return _category_result(display, "Cash & ATM", "Cash withdrawal", "category_rule", "cash_atm", 0.98, "auto")
+
+        normalized = normalize_merchant(f"{merchant} {raw_text}")
+        padded = f" {normalized} "
+        words = set(normalized.split())
+        # Keep configured alias precedence while only testing phrases whose
+        # first word actually occurs in this description.
+        candidates = (entry for word in words for entry in self.aliases.get(word, ()))
+        matched = min(
+            (entry for entry in candidates if f" {entry[1]} " in padded
+             and all(f" {qualifier} " in padded for qualifier in entry[3])),
+            key=lambda entry: entry[0], default=None,
+        )
+        if matched:
+            return self._override(display, matched[2], "merchant_alias")
+        exact = self.alias_identities.get(identity)
+        if exact is not None:
+            return self._override(display, exact, "merchant_alias")
+
+        brand_text = identity or normalized
+        for word in brand_text.split():
+            for phrase, name, category, subcategory in self.brands.get(word, ()):
+                if f" {phrase} " in f" {brand_text} ":
+                    manual = self.manual.get(normalize_merchant(name))
+                    if manual is not None:
+                        return self._override(name, manual, "manual_override")
+                    return _category_result(name, category, subcategory, "builtin_merchant",
+                                            "brand_" + normalize_merchant(name).replace(" ", "_"), 0.98, "auto")
+
+        for rule_id, category, subcategory, patterns in self.rules:
+            if any(pattern.search(normalized) for pattern in patterns):
+                return _category_result(display, category, subcategory, "category_rule", rule_id, 0.9, "auto")
+
+        return _category_result(display, "Uncategorised", "Needs review", "unmatched", "unmatched", 0.0, "review")
 
 
 def infer_category(
@@ -392,59 +577,9 @@ def infer_category(
             "review_status": "review",
         }
 
-    merchant_key = normalize_merchant(merchant)
-    manual = known_map.get("manual_overrides", {}) if isinstance(known_map, dict) else {}
-    override = manual.get(merchant_key) if isinstance(manual, dict) else None
-    if isinstance(override, str):
-        override = {"category": override}
-    if isinstance(override, dict):
-        return {
-            "merchant": str(override.get("canonical_merchant") or merchant),
-            "category": str(override.get("category") or "Uncategorised"),
-            "subcategory": str(override.get("subcategory") or "Manual override"),
-            "category_source": "manual_override",
-            "rule_id": "manual_override",
-            "confidence": 1.0,
-            "review_status": "reviewed",
-        }
-
-    aliases = known_map.get("aliases", []) if isinstance(known_map, dict) else []
-    normalized_raw = normalize_merchant(f"{merchant} {raw_text}")
-    for alias in aliases if isinstance(aliases, list) else []:
-        if not isinstance(alias, dict) or not alias.get("match"):
-            continue
-        if _phrase_matches(normalized_raw, str(alias["match"])):
-            return {
-                "merchant": str(alias.get("canonical_merchant") or merchant),
-                "category": str(alias.get("category") or "Uncategorised"),
-                "subcategory": str(alias.get("subcategory") or "Other"),
-                "category_source": "merchant_alias",
-                "rule_id": str(alias.get("id") or f"alias_{normalize_merchant(str(alias['match'])).replace(' ', '_')}"),
-                "confidence": float(alias.get("confidence", 0.98)),
-                "review_status": str(alias.get("review_status") or "auto"),
-            }
-
-    for rule_id, category, subcategory, patterns in CATEGORY_RULES:
-        if any(re.search(pattern, normalized_raw, re.I) for pattern in _rule_patterns(known_map, rule_id, patterns)):
-            return {
-                "merchant": merchant,
-                "category": category,
-                "subcategory": subcategory,
-                "category_source": "category_rule",
-                "rule_id": rule_id,
-                "confidence": 0.9,
-                "review_status": "auto",
-            }
-
-    return {
-        "merchant": merchant,
-        "category": "Uncategorised",
-        "subcategory": "Needs review",
-        "category_source": "unmatched",
-        "rule_id": "unmatched",
-        "confidence": 0.0,
-        "review_status": "review",
-    }
+    matcher = known_map if isinstance(known_map, CategoryMatcher) else CategoryMatcher(known_map or {})
+    # The result is copied so parser-specific overrides cannot mutate the cache.
+    return matcher.match(merchant, raw_text).copy()
 
 
 def _new_transaction_id(record: Dict[str, object], occurrence: int) -> str:
@@ -966,6 +1101,8 @@ def _parse_open_statement_document(
     known_map: Dict[str, object],
     document: fitz.Document,
 ) -> Tuple[List[Dict[str, object]], List[Dict[str, object]]]:
+    if not isinstance(known_map, CategoryMatcher):
+        known_map = CategoryMatcher(known_map)
     bank = _detect_open_document_bank(document)
     if bank and bank.upper() in BANK_PROFILES:
         return _parse_retail_open_statement_document(path, known_map, document, bank.upper())
@@ -1204,6 +1341,33 @@ def load_history(path: Path) -> pd.DataFrame:
     return df.reindex(columns=EXPECTED_COLUMNS)
 
 
+def recategorise_unmatched(history: pd.DataFrame, known_map: Dict[str, object]) -> int:
+    """Retry only unresolved purchase categories, preserving transaction identity."""
+    matcher = CategoryMatcher(known_map)
+    unresolved = history.index[
+        history["category"].eq("Uncategorised")
+        & history["category_source"].eq("unmatched")
+        & history["review_status"].eq("review")
+        & history["kind"].isin(["expense", "refund"])
+    ]
+    updated = 0
+    for index in unresolved:
+        row = history.loc[index]
+        result = infer_category(str(row["merchant"]), float(row["amount"]),
+                                str(row["raw_description"]), matcher, str(row["kind"]))
+        if result["category"] == "Uncategorised":
+            continue
+        for field, value in result.items():
+            history.at[index, field] = value
+        if result["review_status"] != "review":
+            flags = [] if pd.isna(row["quality_flag"]) else str(row["quality_flag"]).split(";")
+            history.at[index, "quality_flag"] = ";".join(
+                flag for flag in flags if flag and flag != "needs_category_review"
+            )
+        updated += 1
+    return updated
+
+
 def append_history(path: Path, df: pd.DataFrame) -> None:
     if df.empty:
         return
@@ -1222,6 +1386,7 @@ def dashboard_category_options(df: pd.DataFrame) -> List[str]:
         if str(value).strip() and str(value).lower() != "nan"
     }
     options.update(category for _, category, _, _ in CATEGORY_RULES)
+    options.update(category for _, category, _, _ in BUILTIN_MERCHANTS)
     options.update({"Gifts", "Income", "Transfers", "Uncategorised"})
     return sorted(options)
 
@@ -1316,6 +1481,17 @@ def save_import_bundle(
     recover_import(history_path, reconciliation_path, import_log_path)
 
 
+def _previous_net_worth(output_path: Path):
+    if output_path.is_file():
+        previous = output_path.read_text(encoding="utf-8")
+        if "const netWorth = " in previous:
+            try:
+                return json.JSONDecoder().raw_decode(previous.split("const netWorth = ", 1)[1])[0]
+            except json.JSONDecodeError:
+                pass
+    return None
+
+
 def update_transaction_category(
     history_path: Path,
     categories_path: Path,
@@ -1359,7 +1535,7 @@ def _update_transaction_category(
         merchant_value = ""
     kind_value = str(history.at[row_index, "kind"])
     merchant_key = normalize_merchant(merchant_value)
-    if apply_to_merchant and not merchant_key:
+    if apply_to_merchant and not _merchant_identity(merchant_value):
         raise ValueError("Cannot apply a category to a merchant with no name")
     affected = (
         history.index[history["merchant"].fillna("").map(normalize_merchant).eq(merchant_key)]
@@ -1382,7 +1558,7 @@ def _update_transaction_category(
 
     # Saving one transaction is the default. Add a merchant override only when
     # the user explicitly opts in to applying this category to future imports.
-    future_rule_saved = bool(apply_to_future and merchant_key and kind_value == "expense")
+    future_rule_saved = bool(apply_to_future and _merchant_identity(merchant_value) and kind_value == "expense")
     if future_rule_saved:
         category_config = load_known_categories(categories_path)
         manual_overrides = category_config.setdefault("manual_overrides", {})
@@ -1398,14 +1574,7 @@ def _update_transaction_category(
 
     reconciliation = load_reconciliation(reconciliation_path)
     # Category edits do not change balances or investment valuations.
-    net_worth = None
-    if output_path.is_file():
-        previous = output_path.read_text(encoding="utf-8")
-        if "const netWorth = " in previous:
-            try:
-                net_worth = json.JSONDecoder().raw_decode(previous.split("const netWorth = ", 1)[1])[0]
-            except json.JSONDecodeError:
-                pass
+    net_worth = _previous_net_worth(output_path)
     build_dashboard(history, output_path, reconciliation, net_worth)
     return {
         "transaction_id": transaction_key,
@@ -2169,7 +2338,7 @@ def check_statements(args: argparse.Namespace) -> bool:
     if not paths:
         print("No statement PDFs selected.")
         return True
-    known_map = load_known_categories(Path(args.categories_file).resolve())
+    known_map = CategoryMatcher(load_known_categories(Path(args.categories_file).resolve()))
     history = load_history(Path(args.history_file).resolve())
     reconciliation = load_reconciliation(Path(args.reconciliation_file).resolve())
     log = load_import_log(Path(args.import_log_file).resolve())
@@ -2235,7 +2404,9 @@ def main() -> None:
     parser.add_argument("--copy-statements", nargs="+", help="Copy selected PDFs into the inbox before importing")
     parser.add_argument("--archive", action="store_true", help="Archive validated PDFs from the data folder and inbox")
     parser.add_argument("--bulk", action="store_true", help="Import every valid PDF and report files that need attention individually")
-    parser.add_argument("--check", action="store_true", help="Identify and reconcile PDFs without changing any data")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="Identify and reconcile PDFs without changing any data")
+    modes.add_argument("--recategorise-unmatched", action="store_true", help="Retry unresolved ledger categories and rebuild the local dashboard")
     parser.add_argument("--statement-dir", default=".", help="Folder scanned for PDFs when statement files are omitted")
     parser.add_argument("--history-file", default="bank_transactions.csv", help="CSV transaction history")
     parser.add_argument("--categories-file", default="merchant_categories.json", help="Reviewed merchant aliases and overrides")
@@ -2246,6 +2417,8 @@ def main() -> None:
     parser.add_argument("--price-cache-file", default=None, help="Where the last good Yahoo prices are kept for offline builds")
     parser.add_argument("--net-worth-settings", default=None, help="Local JSON settings for the Net worth section, e.g. {\"saver_account\": \"<bank>\"}")
     args = parser.parse_args()
+    if args.recategorise_unmatched and (args.copy_statements or args.statement_file or args.archive):
+        parser.error("--recategorise-unmatched operates on the existing ledger")
     if args.check:
         if args.copy_statements:
             parser.error("--check uses --statement-file to select PDFs")
@@ -2256,6 +2429,18 @@ def main() -> None:
     history_path = Path(args.history_file).resolve()
     history_path.parent.mkdir(parents=True, exist_ok=True)
     with ledger_lock(history_path):
+        if args.recategorise_unmatched:
+            if (history_path.parent / ".pending-statement-import").exists():
+                raise ValueError("An import was interrupted. Run Update before recategorising.")
+            history = load_history(history_path)
+            count = recategorise_unmatched(history, load_known_categories(Path(args.categories_file)))
+            if count:
+                _save_history_atomically(history_path, history)
+            output_path = Path(args.output_html)
+            build_dashboard(history, output_path, load_reconciliation(Path(args.reconciliation_file)),
+                            _previous_net_worth(output_path))
+            print(f"Categorised {count} previously unmatched transactions.")
+            return
         complete = run_import(args)
     if not complete:
         raise SystemExit(3)
@@ -2272,7 +2457,7 @@ def run_import(args: argparse.Namespace) -> bool:
     output_path = Path(args.output_html).resolve()
 
     recover_import(history_path, reconciliation_path, import_log_path)
-    category_config = load_known_categories(categories_path)
+    category_config = CategoryMatcher(load_known_categories(categories_path))
     history = load_history(history_path)
     reconciliation = load_reconciliation(reconciliation_path)
     import_log = load_import_log(import_log_path)

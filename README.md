@@ -105,7 +105,7 @@ The importer reconciles the broker's printed closing value against the balance m
 
 The new PDF is unlocked in memory, then checked before anything is appended. If its configured password is missing or incorrect, or it is incompatible, unreconciled, or conflicts with previously validated transactions or balances, the file is recorded as needing attention and stays at its intake location. The bulk launcher continues checking and saving other valid files, while preserving existing ledger rows. Correct or replace that PDF and run the launcher again. The direct Python command retains the strict batch behaviour unless `--bulk` is supplied.
 
-Editing `merchant_categories.json` directly affects future imports only. Previously validated CSV rows are intentionally left unchanged unless you edit a category through the dashboard.
+Editing `merchant_categories.json` directly affects future imports. You can also retry previously unmatched categories with the command in Categorisation methodology.
 
 If the window reports `No module named ...`, repeat the one-time setup. If it reports a password error, confirm `data/statement_password.txt` exists and contains the current password. If a statement you expected to import was reported as skipped, or a PDF is rejected as incompatible, confirm that it is a complete statement from a supported bank that matches the requirements below. If a statement does not reconcile, nothing is appended; confirm that the PDF is complete and uses the expected layout before trying again.
 
@@ -146,10 +146,27 @@ The Transaction drill-down headers sort all matching rows before pagination. Cli
 ## Categorisation methodology
 
 1. Debit and credit columns determine transaction direction.
-2. Manual overrides in `merchant_categories.json` have highest priority.
-3. Reviewed merchant aliases canonicalise known merchants and assign categories.
-4. Bounded regular-expression rules classify broader merchant patterns.
-5. Unmatched transactions remain `Uncategorised` with `review_status=review`.
+2. Manual overrides in `merchant_categories.json` have highest priority for purchases, including overrides saved against a canonical merchant name.
+3. An explicitly printed, checksum-valid ABN can match a local `abn_overrides` entry.
+4. Reviewed merchant aliases and common Australian merchant abbreviations canonicalise known merchants and assign categories. Card references and explicit payment processor prefixes are removed from display names.
+5. Bounded, precompiled regular-expression rules classify broader merchant patterns.
+6. Unmatched transactions remain `Uncategorised` with `review_status=review`.
+
+The importer builds a merchant index once per update and caches repeated transaction descriptions in memory. Imports run offline. Public business information can be researched using [ABN Lookup](https://abr.business.gov.au/) and merchant websites, then saved to the local category file with an optional `evidence_url`. A merchant alias can also specify a `requires` list of phrases, such as a suburb, when an abbreviated name is ambiguous. An ABN identifies a registered business, so a category still requires evidence of what that business sells.
+
+For a verified business with an ABN, use an `abn_overrides` map with the same fields as a manual override, keyed by the 11-digit ABN. The matcher only uses explicitly labelled ABNs that pass the checksum.
+
+To retry purchases that were previously marked unmatched, run from the project root:
+
+```sh
+.venv/bin/python src/bank_statement_dashboard.py --recategorise-unmatched \
+  --history-file data/bank_transactions.csv \
+  --categories-file data/merchant_categories.json \
+  --reconciliation-file data/statement_reconciliation.json \
+  --output-html data/index.html
+```
+
+This refreshes the local dashboard and retains the amounts, transaction IDs, other quality flags, and manually reviewed categories.
 
 Where a merchant's activity strongly suggests a category but its legal name is opaque, the alias can use a lower confidence and `review_status=review`. This gives the dashboard a useful provisional breakdown without presenting the classification as confirmed.
 

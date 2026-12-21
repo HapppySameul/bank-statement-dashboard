@@ -354,3 +354,80 @@ def test_local_rule_patterns_extend_built_in_category_rules():
     rent = "TEN123456 ACME PROPERTY 12345678 RENT REF"
     assert _infer_kind(rent.replace(" RENT REF", ""), 500.0, 0.0, config) == "expense"
     assert _infer_kind(rent.replace(" RENT REF", ""), 500.0, 0.0) == "outgoing_transfer"
+
+
+def test_category_matcher_normalises_processors_and_respects_manual_rules():
+    from bank_statement_dashboard import CategoryMatcher
+
+    config = CategoryMatcher({
+        "manual_overrides": {
+            "example studio": {"category": "Services", "canonical_merchant": "Example Studio"},
+            "chemist warehouse": {"category": "Gifts"},
+        },
+        "aliases": [
+            {"match": "example bakery", "canonical_merchant": "Example Bakery", "category": "Cafes & Drinks"},
+            {"match": "ambiguous shop", "canonical_merchant": "Ambiguous Shop", "category": "Groceries",
+             "requires": ["Melbourne"]},
+        ],
+    })
+    purchase = "SQ *Example Studio Eftpos Purchase - Card 1234"
+    result = infer_category(purchase, 20, purchase, config)
+    assert result["merchant"] == "Example Studio"
+    assert result["category"] == "Services"
+    result["category"] = "Uncategorised"
+    assert infer_category(purchase, 20, purchase, config)["category"] == "Services"
+
+    purchase = "PAYPAL *CHEMISTWH CWAU9CL Visa Purchase - Card 1234"
+    assert infer_category(purchase, 20, purchase, config)["category"] == "Gifts"
+    bakery = "KPAY*Example Bakery"
+    assert infer_category(bakery, 20, bakery, config)["rule_id"] == "alias_example_bakery"
+    assert infer_category("Unidentified Pty Ltd", 20, "Unidentified Pty Ltd", config)["category"] == "Uncategorised"
+    assert infer_category("Ambiguous Shop", 20, "Ambiguous Shop Sydney", config)["category"] == "Uncategorised"
+    assert infer_category("Ambiguous Shop", 20, "Ambiguous Shop Melbourne", config)["category"] == "Groceries"
+    assert infer_category(bakery, 20, bakery, config, "outgoing_transfer")["category"] == "Transfers"
+
+
+def test_category_matcher_requires_explicit_valid_abn_and_handles_cash():
+    from bank_statement_dashboard import CategoryMatcher
+
+    config = CategoryMatcher({
+        "abn_overrides": {
+            "18123456789": {"category": "Health", "canonical_merchant": "Example Health"},
+        },
+    })
+    for text in ("ABN 18 123 456 789", "Unknown merchant ABN:18123456789"):
+        result = infer_category("Unknown merchant", 15, text, config)
+        assert result["merchant"] == "Example Health"
+        assert result["category_source"] == "abn_override"
+        assert result["category"] == "Health"
+
+    for text in ("Reference 18123456789", "ABN 18 123 456 788", "ABN 18 123 456 789 ABN 19 123 456 789"):
+        assert infer_category("Unknown merchant", 15, text, config)["category"] == "Uncategorised"
+
+    description = "ABM CASH WITHDRAWAL 123456"
+    assert _infer_kind(description, 50, 0) == "expense"
+    assert infer_category(description, 50, description, config)["category"] == "Cash & ATM"
+
+
+def test_recategorise_unmatched_preserves_reviewed_transactions_and_other_flags():
+    from bank_statement_dashboard import recategorise_unmatched
+
+    rows = pd.DataFrame([
+        dict(transaction_id="old", merchant="TFNSW OPAL FARE", raw_description="TFNSW OPAL FARE",
+             category="Uncategorised", subcategory="Needs review", category_source="unmatched",
+             rule_id="unmatched", confidence=0.0, review_status="review", kind="expense",
+             amount=4.0, quality_flag="needs_category_review;check_amount"),
+        dict(transaction_id="manual", merchant="TFNSW OPAL FARE", raw_description="TFNSW OPAL FARE",
+             category="Uncategorised", subcategory="Manual selection", category_source="dashboard_manual",
+             rule_id="dashboard_manual", confidence=1.0, review_status="reviewed", kind="expense",
+             amount=8.0, quality_flag=""),
+    ])
+    assert recategorise_unmatched(rows, {}) == 1
+    assert rows.loc[0, "category"] == "Transport"
+    assert rows.loc[0, "merchant"] == "Opal"
+    assert rows.loc[0, "quality_flag"] == "check_amount"
+    assert rows.loc[1, "category_source"] == "dashboard_manual"
+    assert rows.loc[1, "category"] == "Uncategorised"
+    assert list(rows["transaction_id"]) == ["old", "manual"]
+    assert list(rows["amount"]) == [4.0, 8.0]
+    assert recategorise_unmatched(rows, {}) == 0
