@@ -1,6 +1,7 @@
 import SwiftUI
 
-struct CurrencyBar: View {
+struct CurrencyPicker: View {
+    @Environment(\.dismiss) private var dismiss
     @Binding var code: String
     @Binding var table: DisplayRates?
     @State private var fetching = false
@@ -15,38 +16,48 @@ struct CurrencyBar: View {
     }
 
     var body: some View {
-        HStack {
-            Menu {
-                Picker("Display currency", selection: $code) {
-                    ForEach(DisplayRates.codes, id: \.self) { item in
-                        Text(item + " · " + (Locale.current.localizedString(forCurrencyCode: item) ?? item)).tag(item)
+        NavigationStack {
+            List {
+                Section {
+                    Button { Task { await refresh() } } label: {
+                        Label(fetching ? "Refreshing…" : "Refresh public exchange rates", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(fetching)
+                } footer: {
+                    if failed { Text("Refresh failed. Saved rates are unchanged.") }
+                    if let table {
+                        Text("Frankfurter · " + table.date + " · one rate for all periods")
+                        if (table.age(Date()) ?? 5) > 4 { Text("These exchange rates may be stale.") }
+                    } else {
+                        Text("Rates unavailable. Showing original AUD totals.")
                     }
                 }
-            } label: {
-                Label(code, systemImage: "chevron.up.chevron.down").frame(minHeight: 44)
-            }
-            .accessibilityLabel("Display currency " + code)
-            .accessibilityIdentifier("displayCurrency")
-            TimelineView(.periodic(from: Date(), by: 3600)) { context in
-                VStack(alignment: .leading) {
-                    if failed { Text("Refresh failed").foregroundStyle(.orange) }
-                    if code == "AUD" {
-                        Text("Original AUD totals")
-                    } else if let table, table.ratio(code) != nil {
-                        if (table.age(context.date) ?? 5) > 4 { Text("Stale rate").foregroundStyle(.orange) }
-                        Text("Frankfurter · " + table.date + " · all periods")
-                    } else {
-                        Text("Rate missing · showing AUD").foregroundStyle(.orange)
+                Section("Display only · saved amounts stay in AUD") {
+                    ForEach(DisplayRates.codes, id: \.self) { item in
+                        Button {
+                            code = item
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Text(item).bold()
+                                Text(Locale.current.localizedString(forCurrencyCode: item) ?? item)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                if code == item { Image(systemName: "checkmark").accessibilityHidden(true) }
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .foregroundStyle(.primary)
+                        .accessibilityAddTraits(code == item ? .isSelected : [])
+                        .disabled(item != "AUD" && table?.ratio(item) == nil)
                     }
-                }.font(.caption)
+                }
             }
-            Spacer()
-            Button { Task { await refresh() } } label: {
-                Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Refresh public exchange rates")
-            .disabled(fetching)
-        }.padding(.leading)
+            .navigationTitle("Display currency")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
     }
 
     @MainActor private func refresh() async {
@@ -70,10 +81,4 @@ struct CurrencyBar: View {
 
 extension EnvironmentValues {
     @Entry var displayMoney = DisplayMoney(code: "AUD", table: nil)
-}
-
-extension CategoryReview.Item {
-    var sourceAmount: Decimal {
-        Decimal(string: String(amount), locale: Locale(identifier: "en_US_POSIX")) ?? Decimal(amount)
-    }
 }

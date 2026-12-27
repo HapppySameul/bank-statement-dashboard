@@ -51,6 +51,41 @@ struct ReviewRound: Codable, Equatable, Sendable {
         }).count
     }
 
+    struct ReviewTotals {
+        var count = 0
+        var amounts: [String: Decimal] = [:]
+
+        init(_ items: [CategoryReview.Item], spending: Bool = false) {
+            var seen = Set<String>()
+            for item in items where seen.insert(item.id).inserted {
+                guard let amount = Decimal(string: String(item.amount), locale: Locale(identifier: "en_US_POSIX")) else { continue }
+                count += 1
+                let code = item.sourceCurrency.isEmpty ? "AUD" : item.sourceCurrency
+                amounts[code, default: 0] += spending ? -amount : amount
+            }
+        }
+
+        func lines(using money: DisplayMoney) -> [String] {
+            let currencies = amounts.isEmpty ? ["AUD"] : amounts.keys.sorted()
+            return currencies.map { code in
+                let amount = amounts[code, default: 0]
+                guard code == "AUD" else {
+                    return amount.formatted(.currency(code: code).presentation(.isoCode))
+                }
+                let missing = money.code != "AUD" && money.table?.ratio(money.code) == nil
+                return money.text(amount) + (missing ? " · Rate unavailable" : "")
+            }
+        }
+    }
+
+    // Receipts are keyed by transaction, including split payments. Undo restores the prior round.
+    func expenseRecap(in review: CategoryReview) -> ReviewTotals {
+        ReviewTotals(review.items.filter {
+            $0.tier == .confirmed && receipts[$0.id]?.category == $0.category && $0.isExpense &&
+                !["Transfers", "Investments", "Income"].contains($0.category)
+        }, spending: true)
+    }
+
     var resolved: Int { receipts.count }
     var filled: Int { receipts.values.filter(\.wasMissing).count }
     var active: Bool { !receipts.isEmpty || !skipped.isEmpty }

@@ -4,10 +4,6 @@ picker.hidden=false;
 picker.innerHTML='<select aria-label="Display currency" id="fxCode"></select>';
 const fx=byId('fxCode');
 for (const code of Object.keys(rates)) fx.add(new Option(code,code));
-const banner=document.createElement('div');
-banner.className='review-bar';
-byId('coverageReminder').before(banner);
-banner.innerHTML='<div><strong id="editMode">Read-only snapshot</strong><p id="rateDate"></p></div><div id="roundStatus"></div>';
 const stale=Date.now()-Date.parse(displayTable.date)>=5*86400000;
 byId('rateDate').textContent=displayTable.date ?
   'Frankfurter · '+displayTable.date+(stale?' · Stale rate':'')+' · one rate for all dates · CSV in AUD' :
@@ -26,6 +22,7 @@ if (location.protocol==='http:' && ['localhost','127.0.0.1'].includes(location.h
   fetch('/api/editor',{cache:'no-store',redirect:'error'}).then(async response=>{
     if (!response.ok || !(await response.json()).ok) return;
     webEditor=true;
+    enableIntake();
     byId('editMode').textContent='Local editor · all accounts';
     rules.forEach(input=>input.parentElement.style.display='');
     rules[0].nextSibling.textContent=' Also update matching unreviewed transactions across accounts';
@@ -33,6 +30,67 @@ if (location.protocol==='http:' && ['localhost','127.0.0.1'].includes(location.h
     await enableReview();
     render();
   }).catch(()=>{ if (webEditor) setSaveStatus('Review unavailable. Reload the editor.','error'); });
+}
+
+function enableIntake() {
+  const panel=byId('intake');
+  panel.hidden=false;
+  panel.className='card';
+  panel.innerHTML=`<h2>Import statements</h2>
+    <p>Selected PDFs stay in the local inbox. Only reconciled additions enter your ledger. No publishing.</p>
+    <div class="round-actions">
+      <input id="pdfFiles" type="file" multiple accept="application/pdf,.pdf" hidden>
+      <input id="pdfFolder" type="file" multiple webkitdirectory hidden>
+      <button id="pickFiles" class="secondary">Choose PDFs</button>
+      <button id="pickFolder" class="secondary">Choose folder</button>
+      <button id="importSelected" disabled>Import selected</button>
+    </div><p id="importState" role="status">Up to 50 PDFs · 25 MB total</p>
+    <button id="showAccounts" class="secondary">View accounts and reconciliation</button>`;
+  byId('showAccounts').onclick=()=>window.selectLedgerPage('accounts');
+  const status=byId('importState'), submit=byId('importSelected');
+  let selected=[];
+  for(const [button,input] of [['pickFiles','pdfFiles'],['pickFolder','pdfFolder']]) {
+    const picker=byId(input);
+    byId(button).onclick=()=>{ picker.value=''; picker.click(); };
+    picker.onchange=()=>{
+      selected=Array.from(picker.files).filter(file=>/\.pdf$/i.test(file.name));
+      submit.disabled=!selected.length || selected.length>50 || selected.reduce((n,f)=>n+f.size,0)>25*1024**2;
+      status.textContent=submit.disabled ? 'Choose 1–50 PDFs up to 25 MB total.' :
+        selected.length+' selected · '+selected.map(f=>f.name).join(', ');
+    };
+  }
+  const read=file=>new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve({name:file.name,content:reader.result.split(',')[1]});
+    reader.onerror=()=>reject(Error('Could not read the selected PDFs.'));
+    reader.readAsDataURL(file);
+  });
+  submit.onclick=async()=>{
+    const controls=panel.querySelectorAll('button');
+    controls.forEach(button=>button.disabled=true);
+    status.textContent='Checking statements…';
+    try {
+      const response=await fetch('/api/import-statements',{method:'POST',redirect:'error',
+        headers:{'Content-Type':'application/json','X-Ledger-Import':'selected-pdfs'},
+        body:JSON.stringify(await Promise.all(selected.map(read)))});
+      const result=await response.json();
+      if(!response.ok || !result.ok) throw Error(result.error || 'Check the import report.');
+      const text='Import results · '+result.added+' transactions added · '+
+        Object.entries(result.counts).map(([key,count])=>count+' '+key).join(' · ');
+      try { sessionStorage.setItem('ledgerImportResult',text); } catch {
+        status.textContent=text+' · Reload to see changes.';
+        return;
+      }
+      location.reload();
+    } catch(error) {
+      status.textContent=error.message+' Check the local report before trying again.';
+      controls.forEach(button=>button.disabled=false);
+    }
+  };
+  try {
+    const result=sessionStorage.getItem('ledgerImportResult');
+    if(result) { status.textContent=result; sessionStorage.removeItem('ledgerImportResult'); }
+  } catch {}
 }
 
 async function enableReview() {
@@ -51,11 +109,32 @@ async function enableReview() {
   }
   const categories=categoryOptions.filter(c=>!['Income','Transfers','Uncategorised'].includes(c));
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(transactions.map(id).sort())));
-  const storageKey='review-v1-'+Array.from(new Uint8Array(digest)).join('.');
-  const fresh=mode=>({mode,done:0,count:0,filled:0,run:0,skip:[]});
-  let state=fresh('merchant'), undo=null, sound=true, context, busy=false;
+  const storageKey='review-v2-'+Array.from(new Uint8Array(digest)).join('.');
+  const fresh=mode=>({mode,done:0,count:0,filled:0,run:0,skip:[],receipts:[]});
+  // Persist positions in the sorted ledger only, never private merchant text or amounts.
+  const ordered=[...transactions].sort((a,b)=>id(a)<id(b)?-1:id(a)>id(b)?1:0);
+  const index=new Map(ordered.map((row,i)=>[row,i]));
+  let state=fresh('merchant'), undo=null, sound=true, context, playing, busy=false, earned=false;
+  let audioGeneration=0;
+  const clips=new Map();
+  const reviewed=()=>[...new Set(state.receipts)].map(i=>ordered[i]).filter(row=>row?.review_status==='reviewed');
+  const expenses=()=>reviewed().filter(row=>row.flow==='expense' && row.signed_amount<0);
+  function values(rows) {
+    const totals=new Map();
+    for(const row of rows) {
+      const code=row.currency || 'AUD';
+      totals.set(code,addSource(totals.get(code)||0,-row.signed_amount));
+    }
+    if(!totals.size) totals.set('AUD',0);
+    return [...totals].map(([code,value])=>{
+      if(code==='AUD') return displayCurrency==='AUD' ? 'AUD '+currency.format(value) :
+        displayCurrency+' '+currency.format(value)+' · AUD '+moneyFormat('AUD').format(value);
+      return /^[A-Z]{3}$/.test(code) ? code+' '+moneyFormat(code).format(value) : 'Currency unavailable';
+    }).join(' · ');
+  }
   try {
     state=JSON.parse(sessionStorage.getItem(storageKey))||state;
+    if(!Array.isArray(state.receipts) || reviewed().length!==state.count) state=fresh('merchant');
     sound=localStorage.getItem('reviewSound')!=='off';
   } catch {}
   const persist=()=>{ try { sessionStorage.setItem(storageKey,JSON.stringify(state)); } catch {} };
@@ -77,38 +156,66 @@ async function enableReview() {
   const lock=value=>{ busy=value; controls().forEach(node=>node.disabled=value); byId('undoRound').disabled=value||!undo; };
   dlg.oncancel=e=>{ if (busy) e.preventDefault(); };
   byId('pauseRound').onclick=()=>dlg.close();
+  function finish() {
+    if(busy) return;
+    if(earned && reviewed().length) {
+      earned=false;
+      if(undo) undo.earned=false;
+      reward('complete');
+    }
+    card(true);
+  }
   const soundButton=byId('soundRound');
-  function soundLabel(){ soundButton.textContent=sound?'Sound on':'Sound off'; }
+  function soundLabel(){ soundButton.textContent=sound?'Sound on':'Sound off'; soundButton.setAttribute('aria-pressed',String(sound)); }
   soundLabel();
   soundButton.onclick=()=>{
     sound=!sound; soundLabel();
+    if (!sound) { audioGeneration++; playing?.stop(); }
     try { localStorage.setItem('reviewSound',sound?'on':'off'); } catch {}
   };
-  function pop(){
-    if (!sound || !context) return;
-    const buffer=context.createBuffer(1,Math.floor(context.sampleRate*.075),context.sampleRate);
-    const samples=buffer.getChannelData(0);
-    for(let i=0;i<samples.length;i++) samples[i]=(Math.random()-.5)*.25*Math.exp(-6*i/samples.length);
-    const source=context.createBufferSource();
-    source.buffer=buffer; source.connect(context.destination); source.start();
+  function prepareAudio() {
+    if (!sound || !window.AudioContext) return;
+    try {
+      context??=new AudioContext();
+      void context.resume().catch(()=>{});
+      for(const cue of ['milestone','complete']) if(!clips.has(cue)) {
+        clips.set(cue,fetch('/api/reward/'+cue,{redirect:'error'})
+          .then(r=>r.arrayBuffer()).then(buffer=>context.decodeAudioData(buffer)).catch(()=>null));
+      }
+    } catch {}
+  }
+  async function reward(cue) {
+    if(!sound) return;
+    prepareAudio();
+    const generation=++audioGeneration;
+    const clip=await clips.get(cue);
+    if(!clip || !sound || generation!==audioGeneration) return;
+    playing?.stop();
+    playing=context.createBufferSource();
+    playing.buffer=clip;
+    playing.connect(context.destination);
+    playing.start();
   }
   const recap=()=>`${state.done} groups · ${state.count} payments · ${state.filled} missing categories filled`;
   const launch=`<button class="manualRound"></button> <button class="aiRound secondary">Start AI Review</button>`;
-  const entry=document.createElement('div');
-  entry.className='review-bar';
-  entry.innerHTML=launch;
-  byId('transactionSummary').after(entry);
+  byId('roundStatus').hidden=false;
   refreshRound=()=>{
+    if(reviewed().length!==state.count) {
+      state=fresh(state.mode); undo=null; earned=false; persist();
+    }
     const queue=groups(state.mode);
+    const outstanding=new Set(queue.map(rows=>identity(rows[0],state.mode)));
+    const finished=new Set(reviewed().map(row=>identity(row,state.mode)));
+    state.done=[...finished].filter(key=>!outstanding.has(key)).length;
     const left=queue.length;
     const missing=queue.flat().filter(row=>!row.category || row.category==='Uncategorised').length;
     byId('roundStatus').innerHTML=`<p>${state.count?esc(recap())+' · ':''}${left} pending groups · ${missing} missing categories</p>${launch}`;
     document.querySelectorAll('.manualRound').forEach(button=>{
       button.textContent=state.count||state.skip.length?'Resume manual review':'Manual review';
-      button.onclick=()=>{ message.textContent=''; card(); dlg.showModal(); };
+      button.onclick=()=>{ prepareAudio(); message.textContent=''; card(); dlg.showModal(); };
     });
     document.querySelectorAll('.aiRound').forEach(button=>button.onclick=()=>{
-      message.textContent=''; research(); dlg.showModal();
+      prepareAudio(); byId('pauseRound').textContent='Close'; message.textContent=''; research(); dlg.showModal();
     });
   };
   async function post(path,data) {
@@ -126,8 +233,8 @@ async function enableReview() {
         const row=transactions.find(item=>id(item)===id(restored));
         Object.assign(row,restored); prepare(row);
       }
-      state=undo.state; undo=null; persist(); render();
-      message.textContent='Last choice undone.'; card();
+      state=undo.state; earned=undo.earned; undo=null; persist(); render();
+      message.textContent='Last choice undone.'; card(false,-1);
     } catch(error) { message.textContent=error.message; }
     finally { lock(false); }
   };
@@ -139,43 +246,59 @@ async function enableReview() {
     if (busy || !choices.length) return;
     lock(true);
     try {
-      if (sound) { context??=new AudioContext(); void context.resume(); }
+      prepareAudio();
     } catch {}
     try {
       const result=await post('update-category',choices.length===1?choices[0]:{groups:choices});
-      undo={token:result.undo_token,state:structuredClone(state)};
+      undo={token:result.undo_token,state:structuredClone(state),earned};
       const saved=new Map(choices.flatMap(choice=>choice.selected_expenses.map(key=>[key,choice.category])));
       const before=groups(state.mode).length;
       for (const row of transactions.filter(row=>saved.has(id(row)))) {
         if (!row.category || row.category==='Uncategorised') state.filled++;
+        state.receipts.push(index.get(row));
         updateLocalCategory(row,saved.get(id(row)));
       }
       const done=before-groups(state.mode).length;
-      state.done+=done; state.run+=done; state.count+=saved.size;
+      state.done+=done; state.run+=done; state.count=reviewed().length; earned=true;
       persist(); render();
       const milestone=Math.floor(state.done/10)>Math.floor(undo.state.done/10) ||
         Math.floor(state.count/100)>Math.floor(undo.state.count/100);
       message.textContent=(milestone?'★ Milestone · ':'✓ ')+saved.size+' saved · '+state.run+' groups in a row';
       card();
       if (!reducedMotion.matches) message.animate([{transform:'scale(.94)',opacity:.3},{transform:'none',opacity:1}],{duration:350});
-      try { pop(); } catch {}
+      if(milestone && groups(state.mode).length) reward('milestone');
     } catch(error) { message.textContent=error.message; }
     finally { lock(false); }
   }
-  const index=new Map([...transactions].sort((a,b)=>id(a).localeCompare(id(b))).map((row,i)=>[row,i]));
   const groupIndex=rows=>rows.reduce((first,row)=>Math.min(first,index.get(row)),Infinity);
-  function card(results=false) {
+  function card(results=false,direction=1) {
+    byId('pauseRound').textContent='Close';
     const queue=groups(state.mode);
     const rows=queue.find(group=>!state.skip.includes(groupIndex(group)));
     byId('undoRound').disabled=!undo;
     dlg.scrollTop=0;
     if (!rows || results) {
-      body.innerHTML=`<h2>Round summary</h2><p>${esc(recap())}</p><p>${queue.length} groups remaining</p>
-        <button id="again">${queue.length?'Revisit pending groups':'Finish round'}</button>`;
-      byId('again').onclick=()=>{
-        if (queue.length) { state.skip=[]; card(); } else { state=fresh(state.mode); undo=null; dlg.close(); }
-        persist(); refreshRound();
+      const selected=expenses();
+      const merchants=new Set(reviewed().map(row=>identity(row,'merchant'))).size;
+      const remaining=transactions.filter(row=>row.review_status==='review').length;
+      message.textContent='';
+      body.innerHTML=`<h2 tabindex="-1">${queue.length?'Session paused':'All cards reviewed'}</h2>
+        <div class="hero-recap"><strong>${selected.length}</strong>Expenses reviewed this session
+        <b>${esc(values(selected))}</b></div>
+        <progress aria-label="Group progress" max="${Math.max(1,state.done+queue.length)}" value="${state.done}"></progress>
+        <p>${merchants} merchants reviewed · ${remaining} uncertain transactions left</p>
+        <p>${esc(recap())}</p><div class="recap-actions">
+        ${earned?'<button id="finishRound">Finish Review</button>':''}
+        <button id="homeRound">⌂ Back to Dashboard</button>
+        ${queue.length?'<button class="secondary" id="again">▶ Continue Review</button>':''}</div>`;
+      byId('homeRound').onclick=()=>{ dlg.close(); window.selectLedgerPage('overview'); };
+      if(byId('finishRound')) byId('finishRound').onclick=finish;
+      if(queue.length) byId('again').onclick=()=>{
+        state.skip=[]; persist(); refreshRound(); card();
       };
+      body.querySelector('h2').focus({preventScroll:true});
+      if(!reducedMotion.matches) body.querySelector('.hero-recap').animate(
+        [{transform:'scale(.96)',opacity:.6},{transform:'none',opacity:1}],motionOptions);
       return;
     }
     const suggestions=new Set(rows.map(row=>row.suggested_category||row.category).filter(c=>categories.includes(c)));
@@ -186,15 +309,15 @@ async function enableReview() {
       <progress max="${queue.length+state.done}" value="${state.done}"></progress>
       <label>Group by <select id="groupMode"><option value="merchant">Merchant</option><option value="abn">ABN</option></select></label>
       <article><h2>${esc([...new Set(rows.map(row=>row.merchant))].join(' / '))}</h2>
-      <p>${esc(rows[0].abn?'ABN '+rows[0].abn+' · ':'')}${rows.length} payments · ${currency.format(sumBy(rows,row=>-row.signed_amount))}</p>
+      <p>${esc(rows[0].abn?'ABN '+rows[0].abn+' · ':'')}${rows.length} payments · ${esc(values(rows))}</p>
       <p>${fmtDay(dates[0])} – ${fmtDay(dates.at(-1))}</p>
       <select id="scope" aria-label="Payments to change"><option value="">All payments</option>
-      ${rows.map((row,i)=>`<option value="${i}">${esc(row.date+' · '+row.account+' · '+row.raw_description+' · '+currency.format(row.signed_amount)+' · '+(row.suggested_category||row.category))}</option>`).join('')}</select></article>
+      ${rows.map((row,i)=>`<option value="${i}">${esc(row.date+' · '+row.account+' · '+row.raw_description+' · '+values([row])+' · '+(row.suggested_category||row.category))}</option>`).join('')}</select></article>
       <label id="rememberScope"><input id="rememberChoice" type="checkbox" checked> Remember future expenses for this ${state.mode==='abn'&&rows[0].abn?'ABN':'merchant'} on ${esc([...new Set(rows.map(row=>row.account))].join(', '))}</label>
       <p>${suggestions.size>1?'Mixed suggestions · check individual payments':'Tap a category to save'}</p>
       <div class="tiles">${top.map(c=>`<button data-choice="${esc(c)}">${esc(c)}${suggestions.has(c)?'<br><small>Suggested</small>':''}</button>`).join('')}</div>
       <select id="moreChoices" aria-label="All categories"><option value="">More categories…</option>${categories.map(c=>`<option>${esc(c)}</option>`).join('')}</select>
-      <div class="round-actions"><button id="skip" class="secondary">Skip</button><button id="results" class="secondary">Results</button></div>`;
+      <div class="round-actions"><button id="skip" class="secondary">Skip</button><button id="results">Finish Review</button></div>`;
     const mode=byId('groupMode'), scope=byId('scope');
     mode.value=state.mode;
     mode.onchange=()=>{ state.mode=mode.value; state.skip=[]; state.run=0; persist(); refreshRound(); card(); };
@@ -205,8 +328,8 @@ async function enableReview() {
     body.querySelectorAll('[data-choice]').forEach(button=>button.onclick=()=>commit(button.dataset.choice));
     byId('moreChoices').onchange=e=>{ if(e.target.value) commit(e.target.value); };
     byId('skip').onclick=()=>{ state.skip.push(groupIndex(rows)); state.run=0; message.textContent='Skipped · still pending'; persist(); refreshRound(); card(); };
-    byId('results').onclick=()=>card(true);
-    if (!reducedMotion.matches) settle(body,40);
+    byId('results').onclick=finish;
+    if (!reducedMotion.matches) settle(body,direction*54);
   }
 
   // Only published taxonomy labels can leave the report. Custom labels can be private.

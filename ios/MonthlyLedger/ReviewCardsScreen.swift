@@ -15,7 +15,7 @@ struct ReviewCardsScreen: View {
     @State private var review: CategoryReview
     @State private var round: ReviewRound
     @State private var groups: [CategoryReview.Group]
-    @State private var previous: (DashboardEdits, CategoryReview, ReviewRound)?
+    @State private var previous: (DashboardEdits, CategoryReview, ReviewRound, Bool)?
     @State private var selectedID: String?
     @State private var remember = true
     @State private var assisted: String?
@@ -24,11 +24,12 @@ struct ReviewCardsScreen: View {
     @State private var saving = false
     @State private var reward: ReviewRound.Reward?
     @State private var finished = false
+    @State private var uncelebrated = false
     @State private var pulse = 0
 
     @State private var reversing = false
     @State private var celebration = 0
-    private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.26) }
+    private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.34) }
 
     private enum Panel: String, Identifiable {
         case inspect, more, research
@@ -70,8 +71,17 @@ struct ReviewCardsScreen: View {
                 }
                 ToolbarItemGroup(placement: .confirmationAction) {
                     feedback.control
-                    if progress.card != nil && !finished {
-                        Button("Finish") { withAnimation(motion) { finished = true } }.disabled(saving)
+                    if !finished && (progress.card != nil || uncelebrated) {
+                        Button("Finish Review") {
+                            guard !saving, !finished else { return }
+                            let earned = uncelebrated && round.resolved > 0
+                            feedback.advance(earned ? .finish : .skip) {
+                                if earned { celebration += 1 }
+                                previous?.3 = false
+                                uncelebrated = false
+                                finished = true
+                            }
+                        }.disabled(saving)
                     }
                 }
             }
@@ -136,7 +146,7 @@ struct ReviewCardsScreen: View {
             .transition(reduceMotion ? .identity : .push(from: reversing ? .leading : .trailing))
             .scrollIndicators(.hidden)
             HStack {
-                undoButton
+                undoControl()
                 Spacer()
                 Button {
                     var next = round
@@ -188,7 +198,7 @@ struct ReviewCardsScreen: View {
 
     private func merchant(_ group: CategoryReview.Group, rows: [CategoryReview.Item]) -> some View {
         let first = rows[0]
-        let amount = rows.reduce(Decimal.zero) { $0 - $1.sourceAmount }
+        let amount = ReviewRound.ReviewTotals(rows, spending: true).lines(using: displayMoney).joined(separator: " · ")
         let calendar = Calendar(identifier: .gregorian)
         let dates = [rows.last?.date, first.date].compactMap { day -> Date? in
             guard let day else { return nil }
@@ -229,7 +239,7 @@ struct ReviewCardsScreen: View {
                     .lineLimit(3).minimumScaleFactor(0.8)
                 if mixed { Text("Multiple trading names").font(.footnote.bold()) }
                 if let number = first.abn { Text("ABN " + number).font(.footnote) }
-                Text("\(rows.count) transaction\(rows.count == 1 ? "" : "s") · " + displayMoney.text(amount))
+                Text("\(rows.count) transaction\(rows.count == 1 ? "" : "s") · " + amount)
                     .font(.headline.monospacedDigit())
                 Text(range).font(.footnote).foregroundStyle(mint)
             }
@@ -266,13 +276,14 @@ struct ReviewCardsScreen: View {
 }
 
 private extension ReviewCardsScreen {
-    var undoButton: some View {
+    func undoControl(expanded: Bool = false) -> some View {
         Button { undoLast() } label: {
-            Label("Undo", systemImage: "arrow.uturn.backward").frame(minHeight: 44)
+            Label("Undo", systemImage: "arrow.uturn.backward").frame(maxWidth: expanded ? .infinity : nil, minHeight: 44)
         }.disabled(previous == nil || saving).accessibilityIdentifier("review.undo")
     }
 
     func results(_ progress: ReviewRound.Progress) -> some View {
+        let recap = round.expenseRecap(in: review)
         let merchants = round.reviewedMerchants(in: review)
         let allPending = review.items.filter { $0.tier == .manual || $0.tier == .check }.count
         return ScrollView {
@@ -281,13 +292,25 @@ private extension ReviewCardsScreen {
                     Circle().fill(mint).frame(width: 94, height: 94)
                     Image(systemName: round.resolved > 0 ? "checkmark.seal.fill" : "rectangle.stack")
                         .font(.system(size: 48)).foregroundStyle(night)
-                        .symbolEffect(.bounce, value: reduceMotion ? 0 : pulse)
+                        .symbolEffect(.bounce, value: reduceMotion ? 0 : celebration)
                 }.accessibilityHidden(true)
                 Text(progress.remaining == 0 ? "All cards reviewed" : "Session paused")
                     .font(.system(.largeTitle, design: .serif, weight: .semibold))
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($focused)
+                VStack(spacing: 6) {
+                    Text(recap.count, format: .number)
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    Text("Expenses reviewed this session").font(.subheadline)
+                    ForEach(recap.lines(using: displayMoney), id: \.self) { amount in
+                        Text(amount).font(.title2.bold().monospacedDigit()).foregroundStyle(mint)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white).padding(18).frame(maxWidth: .infinity)
+                .background(night, in: RoundedRectangle(cornerRadius: 22))
+                .accessibilityElement(children: .combine)
                 Button(action: dashboard) {
                     Label("Back to Dashboard", systemImage: "house.fill")
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -313,15 +336,21 @@ private extension ReviewCardsScreen {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if progress.card != nil {
-                    Button("Continue review") { withAnimation(motion) { finished = false } }.buttonStyle(.bordered)
+                    Button { withAnimation(motion) { finished = false } } label: {
+                        Label("Continue Review", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }.buttonStyle(.bordered).tint(.primary)
                 } else if progress.deferred > 0 {
-                    Button("Revisit skipped groups (\(progress.deferred))") {
+                    Button {
                         var next = round
                         next.revisit()
                         bookmark(next)
+                    } label: {
+                        Label("Revisit skipped groups (\(progress.deferred))", systemImage: "arrow.clockwise")
+                            .frame(maxWidth: .infinity, minHeight: 44)
                     }.buttonStyle(.bordered)
                 }
-                undoButton
+                undoControl(expanded: true).buttonStyle(.bordered).tint(.primary)
             }
             .padding(24).frame(maxWidth: 570).frame(maxWidth: .infinity)
         }
@@ -366,7 +395,7 @@ private extension ReviewCardsScreen {
     }
 
     func undoLast() {
-        guard let (prior, oldReview, session) = previous, !saving else { return }
+        guard let (prior, oldReview, session, pendingReward) = previous, !saving else { return }
         do {
             try save(edits, prior, oldReview)
             edits = prior
@@ -375,6 +404,7 @@ private extension ReviewCardsScreen {
             withAnimation(motion) {
                 round = session
                 groups = oldReview.cards(in: session.order)
+                uncelebrated = pendingReward
                 previous = nil
                 clearCard()
             }
@@ -396,18 +426,19 @@ private extension ReviewCardsScreen {
                 }.value
                 guard let updated = next.cardRound else { throw DashboardError.missingTransaction }
                 try save(prior, next, latest)
-                previous = (prior, review, session)
+                previous = (prior, review, session, uncelebrated)
                 edits = next
                 reversing = false
                 review = latest
                 let nextCards = latest.cards(in: session.order)
                 let complete = nextCards.isEmpty
-                feedback.advance(complete ? .complete : .confirm) {
+                feedback.advance(!complete && earned.milestone != nil ? .milestone : .confirm) {
                     round = updated
                     groups = nextCards
                     clearCard()
                     reward = earned
-                    if complete || earned.milestone != nil { celebration += 1 }
+                    uncelebrated = true
+                    if !complete && earned.milestone != nil { celebration += 1 }
                     pulse += 1
                 }
             } catch {
@@ -514,7 +545,7 @@ private struct PaymentPreview: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(item.description).font(.headline).textSelection(.enabled)
                             Text(item.date + " · " + item.account)
-                            Text(displayMoney.text(item.sourceAmount)).monospacedDigit()
+                            Text(ReviewRound.ReviewTotals([item]).lines(using: displayMoney).joined()).monospacedDigit()
                             Text(item.reason).font(.footnote).foregroundStyle(.secondary)
                             if let suggested = item.suggestion {
                                 Text("Suggested: " + suggested).font(.footnote.bold())

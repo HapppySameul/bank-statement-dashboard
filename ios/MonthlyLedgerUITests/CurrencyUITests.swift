@@ -4,14 +4,17 @@ final class CurrencyUITests: XCTestCase {
     @MainActor func testSwitch() {
         let app = XCUIApplication()
         app.launchArguments = ["-GroupedReviewFixture"]
+        let picker = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Display currency '")).firstMatch
         func open() {
             app.launch()
             app.buttons["Explore sample"].tap()
-            XCTAssertTrue(app.buttons["displayCurrency"].waitForExistence(timeout: 20))
+            XCTAssertTrue(picker.waitForExistence(timeout: 20))
         }
         func select(_ code: String) {
-            app.buttons["displayCurrency"].tap()
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", code)).firstMatch.tap()
+            picker.tap()
+            let option = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", code)).firstMatch
+            if !option.isHittable { app.swipeUp() }
+            option.tap()
         }
         func verify(_ expected: String) {
             let value = app.webViews.descendants(matching: .any)
@@ -25,7 +28,7 @@ final class CurrencyUITests: XCTestCase {
         verify("981.96")
         app.terminate()
         open()
-        XCTAssertTrue(app.buttons["displayCurrency"].label.contains("USD"))
+        XCTAssertTrue(picker.label.contains("USD"))
         verify("981.96")
         select("JPY")
         verify("159,033")

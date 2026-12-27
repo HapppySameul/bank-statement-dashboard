@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from bank_statement_dashboard import build_dashboard
+from statement_fixtures import write_boq_statement
 
 
 
@@ -29,13 +30,17 @@ def main(root):
     frame.to_csv(root / "bank_transactions.csv", index=False)
     (root / "statement_reconciliation.json").write_text(json.dumps(reports))
     build_dashboard(frame, root / "index.html", reports)
+    folder = root / "samples"
+    folder.mkdir()
+    write_boq_statement(folder / "test.pdf", "01 Jan 2026 - 31 Jan 2026", 100,
+                        [("05-Jan", "SAMPLE CAFE", "10.00", None)], account_number="123456789")
     with subprocess.Popen([sys.executable, "-u", "src/dashboard_server.py", "--directory", str(root),
                            "--port", "0"], stdout=subprocess.PIPE, text=True) as server:
         try:
             url = next(line.split()[-1] for line in server.stdout if line.startswith("Dashboard available at "))
             assert url.startswith("http://127.0.0.1:") and url.endswith("/index.html")
             subprocess.run(["node", Path(__file__).with_suffix(".cjs"), url,
-                            (root / "index.html").as_uri()], check=True)
+                            (root / "index.html").as_uri(), str(folder)], check=True)
         finally:
             server.terminate()
 

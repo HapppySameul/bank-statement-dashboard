@@ -20,6 +20,35 @@ final class ReviewRoundTests: XCTestCase {
         try JSONDecoder().decode(DashboardEdits.self, from: JSONEncoder().encode(edits))
     }
 
+    func testReceiptTotalsUndoReReviewAndCurrency() throws {
+        let payload = try sample(["Amber Ridge", "Amber Ridge", "Wren Field"], cents: [-901, -302, -55])
+        let initial = DashboardEdits()
+        let review = try CategoryReview(payload, edits: initial)
+        let round = ReviewRound(order: .merchant)
+        let group = try XCTUnwrap(review.cards(in: .merchant).first)
+        let id = try XCTUnwrap(group.items.first { $0.amount == -9.01 }).id
+        let (saved, next, _) = try initial.choosing("Travel", in: group, selection: id,
+            remember: false, round: round, payload: payload)
+        let partial = try XCTUnwrap(saved.cardRound)
+        XCTAssertEqual(partial.expenseRecap(in: next).amounts, ["AUD": 9.01])
+        XCTAssertEqual(round.expenseRecap(in: review).count, 0)
+        let (again, current, _) = try initial.choosing("Shopping", in: group, selection: nil,
+            remember: false, round: round, payload: payload)
+        let completed = try XCTUnwrap(again.cardRound)
+        let recap = completed.expenseRecap(in: current)
+        XCTAssertEqual(recap.amounts, ["AUD": 12.03])
+        XCTAssertEqual(recap.count, 2)
+        XCTAssertTrue(recap.lines(using: DisplayMoney(code: "JPY", table: nil))[0].contains("Rate unavailable"))
+        var rows = try payload.transactionRows()
+        for i in rows.indices where rows[i]["transaction_id"] as? String == id { rows[i]["currency"] = "USD" }
+        rows += rows
+        let mixed = try CategoryReview(rawRows: rows, names: payload.categoryNames(), edits: again)
+        XCTAssertEqual(completed.expenseRecap(in: mixed).amounts, ["AUD": 3.02, "USD": 9.01])
+        let (transfer, moved, _) = try initial.choosing("Transfers", in: group, selection: nil,
+            remember: false, round: round, payload: payload)
+        XCTAssertEqual(transfer.cardRound?.expenseRecap(in: moved).count, 0)
+    }
+
     func testLargestPendingTotalFirstAfterSplitAndResume() throws {
         let data = try sample(["Amber Ridge", "Wren Field", "Wren Field", "Birch Hill"],
                               cents: [-900, -600, -500, -500])

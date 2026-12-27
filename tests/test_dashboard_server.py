@@ -106,3 +106,50 @@ def test_cross_site_category_edit_is_rejected(server):
     assert response.status == 415
     assert request(port, "OPTIONS", "/api/update-category")[0].status == 405
     assert pd.read_csv(root / "bank_transactions.csv").loc[0, "category"] == "Uncategorised"
+
+
+def test_local_import_is_scoped_and_duplicate_safe(tmp_path):
+    import base64
+    from statement_fixtures import write_boq_statement
+
+    root = tmp_path / "editor"
+    root.mkdir()
+    pdf = write_boq_statement(tmp_path / "sample.pdf", "01 Jan 2026 - 31 Jan 2026", 100,
+                              [("05-Jan", "SAMPLE CAFE", "10.00", None)], account_number="123456789")
+    data = base64.b64encode(pdf.read_bytes()).decode("ascii")
+    httpd = make_server(root, 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = httpd.server_port
+        headers = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json",
+                   "X-Ledger-Import": "selected-pdfs"}
+
+        def submit(name, **changes):
+            return request(port, "POST", "/api/import-statements", headers={**headers, **changes},
+                           body=json.dumps([{"name": name, "content": data}]))
+
+        assert submit("test.pdf", Origin="https://outside.invalid")[0].status == 403
+        assert submit("test.pdf", **{"X-Ledger-Import": ""})[0].status == 403
+        assert submit("../test.pdf")[0].status == 400
+        assert not (root / "inbox").exists()
+        output = root / "index.html"
+        output.write_text("invalid report")
+        assert submit("test.pdf")[0].status == 409
+        assert not (root / "inbox").exists()
+        portfolio = {"available": True, "months": [{"cash": 100, "netWorth": 150}]}
+        output.write_text("const netWorth = " + json.dumps(portfolio) + ";")
+        for added in (1, 0):
+            response, payload = submit("test.pdf")
+            assert response.status == 200, payload
+            assert json.loads(payload)["added"] == added
+        from bank_statement_dashboard import _previous_net_worth
+        assert _previous_net_worth(output) == {**portfolio, "cachedBeforeImport": True}
+        history = pd.read_csv(root / "bank_transactions.csv")
+        assert len(history) == 1 and history.debit.sum() == 10
+        assert json.loads((root / "statement_reconciliation.json").read_text())[0]["reconciled"]
+        assert request(port, "GET", "/api/reward/complete")[1][:4] == b"RIFF"
+        assert request(port, "GET", "/api/reward/milestone")[1][:4] == b"RIFF"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

@@ -2497,7 +2497,7 @@ def build_dashboard(
     reconciliation: Optional[List[Dict[str, object]]] = None,
     net_worth: Optional[Dict[str, object]] = None,
 ) -> None:
-    output_path.write_text(_render_dashboard(df, output_path, reconciliation, net_worth), encoding="utf-8")
+    _write_text_atomically(output_path, _render_dashboard(df, output_path, reconciliation, net_worth))
 
 
 def _render_dashboard(df, output_path, reconciliation, net_worth):
@@ -2534,6 +2534,7 @@ def _render_dashboard(df, output_path, reconciliation, net_worth):
         "CATEGORY_OPTIONS_JSON": _safe_json(category_options),
         "NET_WORTH_JSON": _safe_json(net_worth or {"available": False, "problems": []}),
         "PLOTLY_JS": get_plotlyjs(),
+        "BALANCE_SVG": DASHBOARD_TEMPLATE_PATH.with_name("03-Balance.svg").read_text(encoding="utf-8"),
         "WEB_TOOLS": DASHBOARD_TEMPLATE_PATH.with_name("web_tools.js").read_text(encoding="utf-8"),
         "DISPLAY_RATES": _safe_json(read_rates()),
     }
@@ -2701,7 +2702,7 @@ def main() -> None:
         raise SystemExit(3)
 
 
-def run_import(args: argparse.Namespace) -> bool:
+def run_import(args: argparse.Namespace, *, previous_portfolio=None) -> bool:
     root = Path(args.statement_dir).resolve()
     if args.copy_statements:
         copy_statement_files(root, args.copy_statements)
@@ -2938,7 +2939,7 @@ def run_import(args: argparse.Namespace) -> bool:
         dashboard_frame = dashboard_frame.sort_values(
             ["date", "source_page", "transaction_id"], kind="stable"
         )
-    net_worth = None
+    net_worth = previous_portfolio
     if args.investment_dir:
         dashboard_frame["account"] = transaction_accounts(dashboard_frame, summaries)
         saver_account = load_net_worth_settings(args.net_worth_settings).get("saver_account")

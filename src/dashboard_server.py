@@ -2,6 +2,8 @@
 """Serve the offline dashboard and persist its category edits locally."""
 
 import argparse
+import base64
+import tempfile
 import json
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -10,7 +12,8 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from bank_statement_dashboard import (
-    DASHBOARD_SECURITY_HEADERS, ledger_lock, recover_category_edit, render_editor, update_transaction_category,
+    DASHBOARD_SECURITY_HEADERS, _previous_net_worth, ledger_lock, recover_category_edit, render_editor,
+    run_import, update_transaction_category,
 )
 
 
@@ -51,6 +54,20 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if not self._host_is_allowed():
+            return
+        cues = {"/api/reward/complete": "ReviewComplete.wav", "/api/reward/milestone": "ReviewMilestone.wav"}
+        cue = cues.get(urlsplit(self.path).path)
+        if cue:
+            path = Path(__file__).resolve().parents[1] / "ios" / "MonthlyLedger" / cue
+            if not path.is_file():
+                self.send_error(404)
+                return
+            body = path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if urlsplit(self.path).path == "/api/editor":
             self._send_json(200, {"ok": True})
@@ -95,10 +112,79 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
         # preflights are refused rather than answered with CORS headers.
         self.send_error(405)
 
+    def _import_pdfs(self) -> None:
+        # Only a local editor page may submit selected files. Never accept paths or CLI options.
+        if (not self._is_same_origin_request() or not self.headers.get("Origin")
+                or self.headers.get("X-Ledger-Import") != "selected-pdfs"):
+            self._send_json(403, {"error": "Open the local editor to import."})
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 35 * 1024**2 or self.headers.get_content_type() != "application/json":
+                raise ValueError
+            files = json.loads(self.rfile.read(size))
+            if not isinstance(files, list) or not 1 <= len(files) <= 50:
+                raise ValueError
+            selected = []
+            total = 0
+            for item in files:
+                name = item["name"]
+                if (not isinstance(name, str) or not name.lower().endswith(".pdf")
+                        or len(name.encode()) > 220 or any(c in name for c in "/\\:")
+                        or not name.isprintable() or name.startswith(".")):
+                    raise ValueError
+                data = base64.b64decode(item["content"], validate=True)
+                total += len(data)
+                if total > 25 * 1024**2 or not data.startswith(b"%PDF-"):
+                    raise ValueError
+                selected.append((name, data))
+        except (ValueError, TypeError, KeyError, RecursionError):
+            self._send_json(400, {"error": "Select up to 50 PDF statements (25 MB total)."})
+            return
+
+        root = self.history_path.parent
+        try:
+            with self.update_lock, ledger_lock(self.history_path):
+                portfolio = _previous_net_worth(self.output_path)
+                if self.output_path.exists() and portfolio is None:
+                    self._send_json(409, {"error": "Cannot verify the saved portfolio. Rebuild the dashboard before importing."})
+                    return
+                if portfolio and portfolio.get("available"):
+                    portfolio["cachedBeforeImport"] = True
+                inbox = root / "inbox"
+                if inbox.is_symlink():
+                    raise ValueError
+                inbox.mkdir(mode=0o700, exist_ok=True)
+                batch = Path(tempfile.mkdtemp(prefix="local-", dir=inbox))
+                paths = []
+                for i, (name, data) in enumerate(selected):
+                    folder = batch / str(i)
+                    folder.mkdir()
+                    path = folder / name
+                    path.write_bytes(data)
+                    paths.append(path)
+                # Keep the cached portfolio. Never refresh online prices or publish from the editor.
+                self.undo.clear()
+                run_import(argparse.Namespace(
+                    statement_dir=root, statement_file=paths, bulk=True, archive=False,
+                    copy_statements=None, history_file=self.history_path, categories_file=self.categories_path,
+                    reconciliation_file=self.reconciliation_path, import_log_file=root / "statement_import_log.json",
+                    output_html=self.output_path, investment_dir=None,
+                ), previous_portfolio=portfolio)
+                report = json.loads((root / "import_report.json").read_text(encoding="utf-8"))
+                result = {"ok": True, "added": report["transactions_added"], "counts": report["counts"]}
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            self._send_json(500, {"error": "Import interrupted. Check the local inbox and report before retrying."})
+            return
+        self._send_json(200, result)
+
     def do_POST(self) -> None:
         if not self._host_is_allowed():
             return
         endpoint = urlsplit(self.path).path
+        if endpoint == "/api/import-statements":
+            self._import_pdfs()
+            return
         if endpoint not in {"/api/update-category", "/api/undo-category"}:
             self.send_error(404)
             return

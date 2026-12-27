@@ -36,13 +36,34 @@ struct DashboardScreen: View {
     @State private var isImporting = false
     @State private var problem: String?
     @AppStorage("ledger.displayCurrency") private var displayCode = "AUD"
-    @State private var rates = CurrencyBar.cached()
+    @State private var rates = CurrencyPicker.cached()
+    @State private var showingCurrency = false
+    @State private var page = ReportPage.overview
+    @State private var panel: Panel?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum ReportPage: String {
+        case overview, accounts
+        case income = "income-statement"
+        case transactions = "transactionSection"
+    }
+
+    private enum Panel { case settings, statements }
+
+    private var activeCode: String {
+        DisplayRates.codes.contains(displayCode) ? displayCode : "AUD"
+    }
 
     private var currencyScript: String {
-        guard displayCode != "AUD", let (quote, aud) = rates?.ratio(displayCode) else {
-            return "setLedgerCurrency('AUD', 1n, 1n)"
+        guard activeCode != "AUD" else {
+            return "setDisplayLabel('AUD',''); setLedgerCurrency('AUD', 1n, 1n)"
         }
-        return "setLedgerCurrency('\(displayCode)', \(quote)n, \(aud)n)"
+        guard let rates, let (quote, aud) = rates.ratio(activeCode) else {
+            return "setDisplayLabel('AUD','Rate unavailable · showing AUD'); setLedgerCurrency('AUD', 1n, 1n)"
+        }
+        let stale = (rates.age(Date()) ?? 5) > 4 ? "Stale rate · " : ""
+        let message = stale + "Frankfurter · " + rates.date + " · all periods"
+        return "setDisplayLabel('\(activeCode)','\(message)'); setLedgerCurrency('\(activeCode)', \(quote)n, \(aud)n)"
     }
 
     @State private var sampleEdits = DashboardEdits()
@@ -73,7 +94,7 @@ struct DashboardScreen: View {
         Group {
             Button { isPickingFiles = true } label: {
                 Label("Import PDFs", systemImage: "doc.badge.plus")
-            }
+            }.accessibilityIdentifier("statements.pdf")
             Button { isPickingFolder = true } label: {
                 Label("Import folder", systemImage: "folder.badge.plus")
             }
@@ -82,129 +103,228 @@ struct DashboardScreen: View {
         Button { isChoosingFile = true } label: {
             Label("Import Desktop Dashboard", systemImage: "square.and.arrow.down")
         }
-        if source == .device && store.sample == nil {
-            if store.dashboard.desktop != nil, let report, report.key == reportKey, !report.isDesktop {
-                Button { previewChoices(in: report) } label: {
-                    Label("Copy reviewed categories", systemImage: "checklist.checked")
-                }
-            }
-            Button { isPickingRules = true } label: {
-                Label("Import merchant rules", systemImage: "list.bullet.rectangle")
-            }
-            if store.dashboard.merchantLibrary != nil {
-                Button("Remove imported rules", role: .destructive) { confirmingRemoval = true }
-            }
-        }
         Button { store.presentingResults = true } label: {
             Label("Import results", systemImage: "checklist")
+        }
+    }
+
+    private var settings: some View {
+        List {
+            Section("Dashboard") {
+                if store.dashboard.desktop != nil {
+                    Picker("Report source", selection: $source) {
+                        ForEach(Source.allCases) { source in Text(source.rawValue).tag(source) }
+                    }
+                }
+                if source == .device && !(store.sample ?? store.ledger).statements.isEmpty {
+                    Button { showingReview = true } label: {
+                        Label("Monthly review", systemImage: "calendar")
+                    }
+                }
+                Button { showingCurrency = true } label: {
+                    Label("Display currency · " + activeCode, systemImage: "globe")
+                }
+                if !usdDates.isEmpty {
+                    Button { isEditingRates = true } label: {
+                        Label("USD Exchange Rates", systemImage: "arrow.left.arrow.right")
+                    }
+                }
+                if store.sample != nil {
+                    Button("Exit sample") {
+                        store.hideSample()
+                        select(.overview)
+                    }
+                }
+            }
+            Section("Privacy") {
+                Button { managingPasswords = true } label: {
+                    Label("Saved PDF passwords", systemImage: "key")
+                }
+            }
+            if source == .device && store.sample == nil {
+                Section("Merchant rules") {
+                    if store.dashboard.desktop != nil, let report, report.key == reportKey, !report.isDesktop {
+                        Button { previewChoices(in: report) } label: {
+                            Label("Copy reviewed categories", systemImage: "checklist.checked")
+                        }
+                    }
+                    Button { isPickingRules = true } label: {
+                        Label("Import merchant rules", systemImage: "list.bullet.rectangle")
+                    }
+                    if store.dashboard.merchantLibrary != nil {
+                        Button("Remove imported rules", role: .destructive) { confirmingRemoval = true }
+                    }
+                }
+            }
+        }
+    }
+
+    private var statements: some View {
+        List {
+            Section("Import") { importActions }
+            if report?.key == reportKey {
+                Section("Reports") {
+                    Button { select(.income) } label: {
+                        Label("Income statement", systemImage: "doc.text")
+                    }
+                    Button { select(.transactions) } label: {
+                        Label("Transactions", systemImage: "list.bullet.rectangle")
+                    }
+                    Button { select(.accounts) } label: {
+                        Label("Accounts & reconciliation", systemImage: "checkmark.seal")
+                    }
+                }
+            }
+        }
+        .disabled(isImporting)
+    }
+
+    private func select(_ destination: ReportPage) {
+        page = destination
+        panel = nil
+    }
+
+    private var navigation: some View {
+        HStack(spacing: 0) {
+            destination("Overview", "chart.bar.fill", panel == nil && page == .overview) {
+                select(.overview)
+            }
+            destination("Accounts", "building.columns.fill", panel == nil && page == .accounts) {
+                select(.accounts)
+            }.disabled(report?.key != reportKey)
+            destination("Statements", "doc.on.doc.fill",
+                        panel == .statements || (panel == nil && [.income, .transactions].contains(page))) {
+                panel = .statements
+            }
+            destination("Review", "checklist", categorising) {
+                categorising = true
+            }.disabled(report?.key != reportKey)
+            destination("Settings", "gearshape.fill", panel == .settings) {
+                panel = .settings
+            }
+        }
+        .padding(.vertical, 4)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) { Divider() }
+        .disabled(isImporting)
+    }
+
+    private func destination(_ name: String, _ icon: String, _ selected: Bool,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 18, weight: .medium))
+                Text(name).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.74)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.large)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .foregroundStyle(selected ? Color(uiColor: .label) : .secondary)
+            .background(selected ? Color.mint.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer { Label(name, systemImage: icon) }
+        .buttonStyle(.borderless)
+    }
+
+    @ViewBuilder private var dashboard: some View {
+        if reportKey == .empty {
+            ContentUnavailableView {
+                Label("Monthly Ledger", systemImage: "chart.bar.xaxis")
+            } description: {
+                Text("Import bank or brokerage statements to see your spending, balances and investments.")
+            } actions: {
+                Button("Import PDFs") { isPickingFiles = true }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(store.isImporting || store.storageError != nil)
+                Button("Explore sample") { store.showSample() }
+            }
+        } else if let report, report.key == reportKey {
+            DashboardWebView(html: report.html, currencyScript: currencyScript,
+                             page: page.rawValue, showCurrency: { showingCurrency = true },
+                             didNavigate: { id in
+                                 if let destination = ReportPage(rawValue: id) { page = destination }
+                             },
+                             pickStatements: report.isDesktop || store.sample != nil ? nil : { isPickingFiles = true }) { ids, category, merchant, future in
+                if store.sample != nil && !report.isDesktop {
+                    if ids.count > 1 {
+                        return try sampleEdits.reviewExpenses(category, ids: ids, in: report.payload)
+                    }
+                    return try sampleEdits.save(category, for: ids[0], in: report.payload,
+                                                allFromMerchant: merchant, forFuture: future)
+                }
+                return try store.saveDashboardCategory(category, for: ids, in: report.payload,
+                                                       desktop: report.isDesktop, merchant: merchant, future: future)
+            }
+            .id(source)
+        } else if problem != nil {
+            ContentUnavailableView("Dashboard unavailable", systemImage: "chart.bar.xaxis",
+                                   description: Text("Try opening the dashboard again."))
+        } else {
+            ProgressView("Preparing dashboard…").frame(maxHeight: .infinity)
         }
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if store.dashboard.desktop != nil {
-                    Picker("Report source", selection: $source) {
-                        ForEach(Source.allCases) { source in Text(source.rawValue).tag(source) }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                }
                 if let error = store.storageError ?? store.dashboardStorageError {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
                         .padding()
                 }
-                if reportKey == .empty {
-                    ContentUnavailableView {
-                        Label("Monthly Ledger", systemImage: "chart.bar.xaxis")
-                    } description: {
-                        Text("Import bank or brokerage statements to see your spending, balances and investments.")
-                    } actions: {
-                        Button("Import PDFs") { isPickingFiles = true }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(store.isImporting || store.storageError != nil)
-                        Button("Explore sample") { store.showSample() }
+                ZStack {
+                    if panel == nil || reportKey != .empty {
+                        dashboard
+                            .opacity(panel == nil ? 1 : 0)
+                            .accessibilityHidden(panel != nil)
+                            .allowsHitTesting(panel == nil)
                     }
-                } else if let report, report.key == reportKey {
-                    Button { categorising = true } label: {
-                        Label("Review categories", systemImage: "checklist")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .background(.thinMaterial)
-                    .sheet(isPresented: $categorising, onDismiss: {
-                        if changedCategories {
-                            changedCategories = false
-                            Task { await load(source) }
-                        }
-                    }) {
-                        let isSample = report.key == .sample
-                        let edits = report.isDesktop ? store.dashboard.desktopEdits :
-                            isSample ? sampleEdits : store.dashboard.deviceEdits
-                        CategoryReviewScreen(payload: report.payload, initial: edits) { expected, updated in
-                            let current = report.isDesktop ? store.dashboard.desktopEdits :
-                                isSample ? sampleEdits : store.dashboard.deviceEdits
-                            guard expected == current, !report.isDesktop || report.payload.generatedAt == store.dashboard.desktop?.generatedAt else { throw DashboardError.missingTransaction }
-                            guard report.key == reportKey else { throw DashboardError.missingTransaction }
-                            if isSample { sampleEdits = updated }
-                            else { try store.saveCategoryReview(updated, desktop: report.isDesktop) }
-                            changedCategories = true
-                        }
-                        .environment(\.displayMoney, DisplayMoney(code: displayCode, table: rates))
-                    }
-                    CurrencyBar(code: $displayCode, table: $rates)
-                    DashboardWebView(html: report.html, currencyScript: currencyScript,
-                                     pickStatements: report.isDesktop || store.sample != nil ? nil : { isPickingFiles = true }) { ids, category, merchant, future in
-                        if store.sample != nil && !report.isDesktop {
-                            if ids.count > 1 {
-                                return try sampleEdits.reviewExpenses(category, ids: ids, in: report.payload)
+                    if let panel {
+                        VStack(spacing: 0) {
+                            Text(panel == .settings ? "Settings" : "Statements")
+                                .font(.largeTitle.bold())
+                                .accessibilityAddTraits(.isHeader)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 20).padding(.top, 12)
+                            switch panel {
+                            case .settings: settings
+                            case .statements: statements
                             }
-                            return try sampleEdits.save(category, for: ids[0], in: report.payload,
-                                                        allFromMerchant: merchant, forFuture: future)
                         }
-                        return try store.saveDashboardCategory(category, for: ids, in: report.payload,
-                                                               desktop: report.isDesktop, merchant: merchant, future: future)
+                        .background(Color(uiColor: .systemGroupedBackground))
+                        .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
                     }
-                    .id(source)
-                } else if problem != nil {
-                    ContentUnavailableView("Dashboard unavailable", systemImage: "chart.bar.xaxis",
-                                           description: Text("Try opening the dashboard again."))
-                } else {
-                    ProgressView("Preparing dashboard…").frame(maxHeight: .infinity)
                 }
+                .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: panel)
+                navigation
             }
-            .navigationTitle(store.sample != nil && source == .device ? "Sample dashboard" : "Dashboard")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        if source == .device && !(store.sample ?? store.ledger).statements.isEmpty {
-                            Button { showingReview = true } label: {
-                                Label("Monthly review", systemImage: "calendar")
-                            }
-                        }
-                        if !usdDates.isEmpty {
-                            Button { isEditingRates = true } label: {
-                                Label("USD Exchange Rates", systemImage: "arrow.left.arrow.right")
-                            }
-                        }
-                        Button { managingPasswords = true } label: {
-                            Label("Saved PDF passwords", systemImage: "key")
-                        }
-                        if store.sample != nil {
-                            Button("Exit sample") { store.hideSample() }
-                        }
-                    } label: {
-                        Label("More", systemImage: "ellipsis.circle")
-                    }
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showingCurrency) {
+                CurrencyPicker(code: $displayCode, table: $rates)
+            }
+            .sheet(isPresented: $categorising, onDismiss: {
+                if changedCategories {
+                    select(.overview)
+                    changedCategories = false
+                    Task { await load(source) }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu { importActions } label: {
-                        Text("Import")
+            }) {
+                if let report, report.key == reportKey {
+                    let isSample = report.key == .sample
+                    let edits = report.isDesktop ? store.dashboard.desktopEdits :
+                        isSample ? sampleEdits : store.dashboard.deviceEdits
+                    CategoryReviewScreen(payload: report.payload, initial: edits, onDashboard: { select(.overview) }) { expected, updated in
+                        let current = report.isDesktop ? store.dashboard.desktopEdits :
+                            isSample ? sampleEdits : store.dashboard.deviceEdits
+                        guard expected == current, !report.isDesktop || report.payload.generatedAt == store.dashboard.desktop?.generatedAt else { throw DashboardError.missingTransaction }
+                        guard report.key == reportKey else { throw DashboardError.missingTransaction }
+                        if isSample { sampleEdits = updated }
+                        else { try store.saveCategoryReview(updated, desktop: report.isDesktop) }
+                        changedCategories = true
                     }
-                    .disabled(isImporting)
+                    .environment(\.displayMoney, DisplayMoney(code: displayCode, table: rates))
                 }
             }
             .overlay {
@@ -217,9 +337,11 @@ struct DashboardScreen: View {
             .task(id: reportKey) {
                 // Avoid rebuilding the web report for each PDF in a batch.
                 if reportKey == .importing { return }
+                page = .overview
                 report = nil
                 if reportKey != .empty { await load(source) }
             }
+            .onChange(of: source) { _, _ in select(.overview) }
             .onChange(of: store.ledgerRevision) { _, _ in source = .device }
             .onChange(of: store.sample != nil) { _, _ in sampleEdits = DashboardEdits() }
             .sheet(isPresented: $showingReview) {
@@ -300,6 +422,7 @@ struct DashboardScreen: View {
                         try await store.importDesktopDashboard(result.get())
                         if source == .desktop { await load(.desktop) }
                         else { source = .desktop }
+                        select(.overview)
                     } catch { problem = error.localizedDescription }
                 }
             }
@@ -373,6 +496,9 @@ struct DashboardScreen: View {
 private struct DashboardWebView: UIViewRepresentable {
     let html: String
     let currencyScript: String
+    let page: String
+    let showCurrency: () -> Void
+    let didNavigate: (String) -> Void
     let pickStatements: (() -> Void)?
     let save: ([String], String, Bool, Bool) throws -> DashboardEdits.Change
 
@@ -393,11 +519,16 @@ private struct DashboardWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
+        context.coordinator.showCurrency = showCurrency
+        context.coordinator.didNavigate = didNavigate
+        let moved = context.coordinator.page != page
+        context.coordinator.page = page
         context.coordinator.pickStatements = pickStatements
         context.coordinator.save = save
         let changed = context.coordinator.script != currencyScript
         context.coordinator.script = currencyScript
         guard context.coordinator.currentHTML != html else {
+            if moved && !web.isLoading { web.evaluateJavaScript(context.coordinator.pageScript) }
             if changed && !web.isLoading { web.evaluateJavaScript(currencyScript) }
             return
         }
@@ -420,9 +551,13 @@ private struct DashboardWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         var pickStatements: (() -> Void)?
         var save: ([String], String, Bool, Bool) throws -> DashboardEdits.Change
+        var showCurrency: (() -> Void)?
+        var didNavigate: ((String) -> Void)?
+        var page = "overview"
+        var pageScript: String { "selectLedgerPage('\(page)')" }
         var script = ""
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            webView.evaluateJavaScript(script)
+            webView.evaluateJavaScript(script + "; " + pageScript)
         }
         var currentHTML: String?
         weak var web: WKWebView?
@@ -446,6 +581,12 @@ private struct DashboardWebView: UIViewRepresentable {
             }
             do {
                 switch action {
+                case "displayCurrency":
+                    showCurrency?()
+                    replyHandler(true, nil)
+                case "section":
+                    if let id = message["id"] as? String { didNavigate?(id) }
+                    replyHandler(true, nil)
                 case "category":
                     guard let id = message["transaction_id"] as? String, let category = message["category"] as? String else {
                         throw DashboardError.missingTransaction

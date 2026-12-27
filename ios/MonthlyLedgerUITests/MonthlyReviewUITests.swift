@@ -11,7 +11,7 @@ final class MonthlyReviewUITests: XCTestCase {
         }
         app.launch()
         app.buttons["Explore sample"].tap()
-        let entry = app.buttons["Review categories"]
+        let entry = app.buttons["Review"]
         XCTAssertTrue(entry.waitForExistence(timeout: 20))
         entry.tap()
         XCTAssertTrue(app.buttons["Manual Review"].waitForExistence(timeout: 10))
@@ -30,7 +30,7 @@ final class MonthlyReviewUITests: XCTestCase {
     @MainActor
     func testPauseDashboardResumeAndFinish() {
         let app = launchDeck()
-        let entry = app.buttons["Review categories"]
+        let entry = app.buttons["Review"]
         let home = app.buttons["Back to Dashboard"]
         func check(_ name: String, _ count: Int) {
             let row = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label ENDSWITH %@", name, String(count)))
@@ -38,7 +38,7 @@ final class MonthlyReviewUITests: XCTestCase {
         }
         app.buttons["card.category.Groceries"].tap()
         XCTAssertTrue(app.staticTexts["Yarra Studio"].waitForExistence(timeout: 6))
-        app.buttons["Finish"].tap()
+        app.buttons["Finish Review"].tap()
         check("Merchants reviewed", 1)
         check("Transactions reviewed", 18)
         check("Uncertain transactions left", 4)
@@ -66,15 +66,16 @@ final class MonthlyReviewUITests: XCTestCase {
         app.launch()
         app.buttons["Explore sample"].tap()
         let web = app.webViews.firstMatch
-        let next = web.buttons["Next section: Spending"]
-        XCTAssertTrue(next.waitForExistence(timeout: 20))
-        let right = next.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let left = right.withOffset(CGVector(dx: -220, dy: 0))
-        right.press(forDuration: 0.05, thenDragTo: left)
-        XCTAssertTrue(web.buttons["Next section: Net worth"].waitForExistence(timeout: 4))
-        let destination = web.buttons["Next section: Net worth"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        destination.withOffset(CGVector(dx: -220, dy: 0)).press(forDuration: 0.05, thenDragTo: destination)
-        XCTAssertTrue(next.waitForExistence(timeout: 4))
+        let title = web.staticTexts["Bank Statement Dashboard"]
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        // Start on headings, outside the search field, charts and horizontally scrollable tables.
+        let right = title.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        right.press(forDuration: 0.05, thenDragTo: right.withOffset(CGVector(dx: -120, dy: 0)))
+        let accounts = web.staticTexts["Accounts & reconciliation"]
+        XCTAssertTrue(accounts.waitForExistence(timeout: 5))
+        let left = accounts.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        left.press(forDuration: 0.05, thenDragTo: left.withOffset(CGVector(dx: 120, dy: 0)))
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -154,7 +155,7 @@ final class MonthlyReviewUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         app.buttons["Explore sample"].tap()
-        let queue = app.buttons["Review categories"]
+        let queue = app.buttons["Review"]
         XCTAssertTrue(queue.waitForExistence(timeout: 15))
         queue.tap()
         XCTAssertTrue(app.buttons["Manual Review"].waitForExistence(timeout: 10))
@@ -181,7 +182,7 @@ final class MonthlyReviewUITests: XCTestCase {
         reviewed.tap()
         XCTAssertTrue(app.staticTexts["Health"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
-        app.buttons["More"].tap()
+        app.buttons["Settings"].tap()
         app.buttons["Exit sample"].tap()
     }
 
@@ -194,8 +195,8 @@ final class MonthlyReviewUITests: XCTestCase {
         XCTAssertTrue(sample.waitForExistence(timeout: 10))
         sample.tap()
 
-        XCTAssertTrue(app.links["Worth"].waitForExistence(timeout: 20))
-        app.buttons["More"].tap()
+        XCTAssertTrue(app.staticTexts["Bank Statement Dashboard"].waitForExistence(timeout: 20))
+        app.buttons["Settings"].tap()
         app.buttons["Monthly review"].tap()
         XCTAssertTrue(app.staticTexts["March 2026"].waitForExistence(timeout: 10))
         for amount in [185, 750] {
@@ -210,14 +211,16 @@ final class MonthlyReviewUITests: XCTestCase {
         add(preview)
 
         app.buttons["Done"].tap()
-        app.buttons["More"].tap()
         app.buttons["Exit sample"].tap()
         XCTAssertTrue(sample.waitForExistence(timeout: 5))
-        app.buttons["Import"].tap()
+        app.buttons["Statements"].tap()
         XCTAssertTrue(app.buttons["Import folder"].exists)
         XCTAssertTrue(app.buttons["Import Desktop Dashboard"].exists)
         XCTAssertTrue(app.buttons["Import results"].exists)
-        app.buttons["Import PDFs"].firstMatch.tap()
+        app.buttons["Import results"].tap()
+        XCTAssertTrue(app.navigationBars["Import results"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        app.buttons["statements.pdf"].tap()
         // Files exposes Cancel as an accessibility container on newer runtimes.
         let cancel = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Cancel")).firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 10) || app.buttons["Open"].exists)
@@ -258,13 +261,12 @@ final class MonthlyReviewUITests: XCTestCase {
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         web.buttons["Close"].firstMatch.tap()
 
-        for name in ["Spending", "Net worth", "Accounts & reconciliation", "Income statement", "Transactions"] {
-            let next = web.buttons["Next section: \(name)"]
-            XCTAssertTrue(next.waitForExistence(timeout: 5))
-            next.tap()
-        }
-        XCTAssertTrue(web.buttons["Next section"].waitForExistence(timeout: 5))
-        XCTAssertFalse(web.buttons["Next section"].isEnabled)
+        XCTAssertTrue(web.staticTexts["Category breakdown"].waitForExistence(timeout: 5))
+        app.buttons["Statements"].tap()
+        app.buttons["Income statement"].tap()
+        XCTAssertTrue(web.staticTexts["Income statement"].waitForExistence(timeout: 5))
+        app.buttons["Overview"].tap()
+        XCTAssertTrue(hint.waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -276,12 +278,12 @@ final class MonthlyReviewUITests: XCTestCase {
         guard app.staticTexts["Bank Statement Dashboard"].waitForExistence(timeout: 20) else {
             return XCTFail("The dashboard title did not appear.")
         }
-        XCTAssertTrue(app.links["Worth"].exists)
-        XCTAssertTrue(app.links["Statement"].exists)
-        XCTAssertTrue(app.links["Spending"].exists)
-        XCTAssertTrue(app.links["Accounts"].exists)
-
-        app.links["Worth"].tap()
+        for name in ["Overview", "Accounts", "Statements", "Review", "Settings"] {
+            XCTAssertTrue(app.buttons[name].isHittable)
+        }
+        XCTAssertFalse(app.buttons["More"].exists)
+        XCTAssertFalse(app.buttons["Review categories"].exists)
+        app.buttons["Accounts"].tap()
         // The dashboard exposes each holding as a drill-down button.
         let fund = app.webViews.buttons.matching(NSPredicate(
             format: "label CONTAINS %@ AND label CONTAINS %@", "DEMO", "Sample index fund"
@@ -302,7 +304,8 @@ final class MonthlyReviewUITests: XCTestCase {
         preview.lifetime = .keepAlways
         add(preview)
 
-        let history = app.links["History"]
+        app.buttons["Statements"].tap()
+        let history = app.buttons["Transactions"]
         XCTAssertTrue(history.exists)
         history.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "3 matching transactions")).firstMatch.waitForExistence(timeout: 10))
@@ -328,7 +331,7 @@ extension MonthlyReviewUITests {
         app.launchArguments = ["-GroupedReviewFixture"]
         app.launch()
         app.buttons["Explore sample"].tap()
-        let review = app.buttons["Review categories"]
+        let review = app.buttons["Review"]
         XCTAssertTrue(review.waitForExistence(timeout: 20))
         review.tap()
         let ai = app.buttons["Start AI Review"]

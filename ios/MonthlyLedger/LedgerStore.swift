@@ -75,11 +75,13 @@ final class LedgerStore: ObservableObject {
             if ProcessInfo.processInfo.arguments.contains("-GroupedReviewFixture") {
                 // Sample-only queue for regression testing mixed and repeated expenses.
                 var balance: Int64 = 200_000
-                let rows = (1...22).map { day in
-                    let merchant = day <= 18 ? "Woolworths" : day <= 21 ? "Yarra Studio" : "Zephyr Books"
-                    let cents = -Int64(850 + day * 121)
+                let milestone = ProcessInfo.processInfo.arguments.contains("-MilestoneFixture")
+                let rows = (1...(milestone ? 101 : 22)).map { day in
+                    let merchant = milestone ? (day <= 100 ? "Woolworths" : "Yarra Studio") :
+                        (day <= 18 ? "Woolworths" : day <= 21 ? "Yarra Studio" : "Zephyr Books")
+                    let cents = -Int64(milestone ? 500 + day : 850 + day * 121)
                     balance += cents
-                    return Transaction(date: String(format: "2026-03-%02d", day), description: merchant,
+                    return Transaction(date: String(format: "2026-03-%02d", milestone ? (day + 3) / 4 : day), description: merchant,
                                        cents: cents, balanceCents: balance)
                 }
                 example = Ledger()

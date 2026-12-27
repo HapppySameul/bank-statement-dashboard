@@ -46,6 +46,7 @@ struct CategoryReview: Sendable {
         let hasMerchantScope: Bool
         let date: String
         let account: String
+        var sourceCurrency = "AUD"
         let amount: Double
         let kind: String
         let category: String
@@ -144,6 +145,7 @@ struct CategoryReview: Sendable {
             rows.append(Item(id: id, merchant: merchant, description: text, abn: abn,
                              key: key, hasMerchantScope: !key.isEmpty && DashboardEdits.reviewScope(raw, order: .merchant) != nil,
                              date: row["date"] as? String ?? "", account: row["account"] as? String ?? "",
+                             sourceCurrency: (row["currency"] as? String)?.uppercased() ?? "AUD",
                              amount: row["signed_amount"] as? Double ??
                                 ((row["credit"] as? Double ?? 0) - (row["debit"] as? Double ?? 0)),
                              kind: row["kind"] as? String ?? "unknown", category: category,

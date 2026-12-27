@@ -304,11 +304,32 @@
     .sheet-backdrop.open { opacity:1; pointer-events:auto; }
     .sheet { position:fixed; z-index:41; top:12px; right:12px; bottom:12px; width:min(440px,calc(100% - 24px)); display:flex; flex-direction:column; background:var(--panel); color:var(--ink); border-radius:24px; box-shadow:0 20px 60px rgba(0,0,0,.25); transform:translateX(110%); transition:transform .22s ease; visibility:hidden; overflow:hidden; }
     .ledger-ios .sheet {
-      transition:transform .26s cubic-bezier(.2,.8,.2,1), visibility 0s linear .26s;
+      transition:transform .34s cubic-bezier(.22,.75,.24,1), visibility 0s linear .34s;
       pointer-events:none;
     }
     .ledger-ios .sheet.open { transition-delay:0s; pointer-events:auto; }
-    .ledger-ios .canvas { overflow-x:clip; }
+    .ledger-ios .app { display:block; }
+    .ledger-ios .canvas { overflow-x:clip; padding-bottom:20px; }
+    .ledger-ios .sidebar, .ledger-ios .page-nav, .ledger-ios .status { display:none; }
+    .ledger-ios .topbar { flex-wrap:wrap; gap:8px; }
+    .ledger-ios .topbar-actions { flex-wrap:wrap; gap:8px; }
+    .ledger-ios #timeframePreset { min-width:117px; flex:1 1 117px; }
+    .ledger-ios #displayCurrency, .ledger-ios #pageBack {
+      background:var(--panel); color:var(--ink); border:1px solid var(--line);
+      border-radius:14px; padding:0 12px; min-height:44px; font-weight:500;
+    }
+    .ledger-ios #displayCurrency { font-size:16px; }
+    .ledger-ios #pageBack, .ledger-ios #sheetBack { touch-action:manipulation; }
+    .ledger-ios #pageBack:disabled { display:none; }
+    .ledger-ios #displayCurrency::after { content:"⌄"; padding-left:6px; }
+    .ledger-ios #rateInfo { flex-basis:100%; color:var(--ink-2); font-size:.83rem; }
+    /* Category, merchant and recurring detail already appear in the merged section.
+       Keep the savings gauge and the drill-down for the combined remainder. */
+    .ledger-ios .grid-3 { grid-template-columns:minmax(0,1fr); }
+    .ledger-ios .grid-3 > .card:has(#recurringTracker),
+    .ledger-ios .grid-3 > .card:has(#costList),
+    .ledger-ios #healthNet { display:none; }
+    .ledger-ios #spending, .ledger-ios #net-worth { margin-top:24px; }
     @media (prefers-reduced-motion:reduce) {
       .ledger-ios .sheet, .ledger-ios .sheet-backdrop { transition:none; }
     }
@@ -439,7 +460,11 @@
     .month-action { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 0 6px; border-top:1px solid var(--line); }
     .month-action label { font-size:.85rem; color:var(--ink-2); }
     .month-action select { width:auto; max-width:55%; font-size:.85rem; min-height:40px; }
-    .sheet-head { align-items:center; }
+    /* Keep Back and Close stationary as nested details change height. */
+    .sheet-head { align-items:flex-start; }
+    @media (max-width:760px) {
+      .sheet { height:88dvh; max-height:88dvh; }
+    }
     .sheet-head > div { flex:1; min-width:0; overflow-wrap:anywhere; }
     .sheet-head button { flex-shrink:0; }
     .sheet-actions button { min-width:0; white-space:normal; height:auto; min-height:44px; }
@@ -496,6 +521,36 @@
     #round .tiles button:hover {background:#206652}
     #round select,#round input,#round textarea {font-size:16px}
     #fxCode {padding:4px; border:0; min-width:66px}
+    .ledger-web .page-nav, .ledger-web #pageBack:disabled, .ledger-web .grid-3>.card:has(#costList),
+    .ledger-web .grid-3>.card:has(#recurringTracker), .ledger-web #healthNet {display:none}
+    .ledger-web .grid-3 {grid-template-columns:minmax(0,1fr)}
+    .ledger-web :is(#spending,#net-worth) {margin-top:24px}
+    .ledger-web .canvas {overflow-x:clip}
+    .ledger-web .topbar,.ledger-web .topbar-actions {flex-wrap:wrap;gap:8px}
+    .ledger-web #timeframePreset {min-width:118px;flex:1 1 118px}
+    .ledger-web #pageBack,.ledger-web #fxCode {min-height:44px;color:var(--ink);background:var(--panel);border-radius:14px;padding:0 12px;border:1px solid var(--line)}
+    .ledger-web #currencySwitch {background:none;border:none;height:auto;padding:0}
+    .ledger-web .nav a {min-height:48px;min-width:0;overflow-wrap:anywhere}
+    .ledger-web .brand img {width:36px;border-radius:10px}
+    .ledger-web .brand {padding-inline:0}
+    .ledger-web #settings .card {margin:16px 0}
+    .ledger-web #sheetBack,.ledger-web #pageBack {touch-action:manipulation}
+    .ledger-web .sheet {transition:transform .34s cubic-bezier(.22,.75,.24,1),visibility 0s linear .34s;pointer-events:none}
+    .ledger-web .sheet.open {transition-delay:0s;pointer-events:auto}
+    #round .hero-recap {background:#103b30;color:#fff;text-align:center;padding:24px;border-radius:20px;margin:14px 0}
+    #round .hero-recap strong {font:600 2.5rem Georgia,serif;display:block}
+    #round .hero-recap b {font-size:1.5rem;display:block;margin-top:10px;color:#bcf3ce}
+    #round .recap-actions {display:grid;gap:10px}
+    #round button {transition:transform .14s ease,opacity .14s ease}
+    #round button:active:enabled {transform:scale(.96)}
+    #round button:disabled {opacity:.5;cursor:default}
+    #round .tiles button {overflow-wrap:anywhere}
+    @media (max-width:380px) { .ledger-web .nav a {font-size:.62rem} }
+    @media (prefers-reduced-motion:reduce) {
+      .ledger-web .sheet,.ledger-web .sheet-backdrop,#round button {transition:none}
+      #round button:active:enabled {transform:none}
+    }
+    @media print { #settings,.review-bar,#intake {display:none!important} }
   </style>
   <script>__PLOTLY_JS__</script>
 </head>
@@ -759,8 +814,57 @@
 
     const byId = id => document.getElementById(id);
     const nativeDashboard = window.webkit?.messageHandlers?.monthlyLedgerDashboard;
-    if (nativeDashboard) {
-      document.documentElement.classList.add('ledger-ios');
+    document.documentElement.classList.add(nativeDashboard?'ledger-ios':'ledger-web');
+    // Preserve the original chart nodes, links and selection handlers.
+    for (const [parent,child] of [['overview','spending'],['accounts','net-worth']]) {
+      byId(parent).append(byId(child));
+      document.querySelector('.nav a[href="#'+child+'"]').remove();
+    }
+    const controls=document.querySelector('.topbar-actions');
+    controls.prepend(byId('pageBack'));
+    if (!nativeDashboard) {
+      const icon='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(`__BALANCE_SVG__`);
+      const favicon=document.createElement('link');
+      favicon.rel='icon';
+      favicon.href=icon;
+      document.head.append(favicon);
+      document.querySelector('.brand').innerHTML='<img alt="" src="'+icon+'"><span>Monthly Ledger</span>';
+      const settings=document.createElement('section');
+      settings.id='settings';
+      settings.innerHTML=`<h1>Settings</h1>
+        <article class="card"><h2>Display currency</h2><p id="rateDate"></p>
+          <a href="#overview">Choose currency in Overview</a></article>
+        <article class="card"><h2>Report tools</h2><div class="round-actions">
+          <button id="settingsExport">Export transactions CSV</button><button id="settingsPrint" class="secondary">Print report</button>
+        </div><p id="editMode">Read-only snapshot</p></article>`;
+      document.querySelector('.canvas').append(settings);
+      byId('settingsExport').onclick=()=>byId('exportTransactions').click();
+      byId('settingsPrint').onclick=()=>byId('printReport').click();
+      const nav=document.querySelector('.nav');
+      nav.insertAdjacentHTML('beforeend',`<a href="#settings"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h8m4 0h6M3 17h3m4 0h11"/><circle cx="13" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span class="label"></span><span class="short"></span></a>`);
+      nav.querySelectorAll('a').forEach((link,i)=>{
+        const title=['Overview','Accounts','Statements','Review','Settings'][i];
+        link.querySelectorAll('span').forEach(label=>label.textContent=title);
+        link.setAttribute('aria-label',title);
+      });
+      byId('transactionSection').insertAdjacentHTML('afterbegin','<h1>Review</h1><div id="roundStatus" class="review-bar" hidden></div>');
+      byId('income-statement').insertAdjacentHTML('afterbegin','<h1>Statements</h1><div id="intake" hidden></div>');
+    } else {
+      const picker=document.createElement('button');
+      picker.id='displayCurrency';
+      picker.onclick=()=>nativeDashboard.postMessage({action:'displayCurrency'});
+      byId('currencySwitch').replaceWith(picker);
+      const info=document.createElement('small');
+      info.id='rateInfo';
+      info.setAttribute('role','status');
+      controls.append(info);
+      window.setDisplayLabel=(code,note)=>{
+        picker.textContent=code;
+        picker.setAttribute('aria-label','Display currency '+code);
+        info.hidden=!note;
+        info.textContent=note;
+      };
+      window.setDisplayLabel('AUD','');
       byId('saveStatus').textContent='Category changes save automatically.';
       byId('netWorthTitle').textContent='Tracked net worth';
       byId('applyMerchantRule').nextSibling.textContent=' Also update unreviewed matches on this account and payment type';
@@ -1177,6 +1281,16 @@
         else drillFromTable(`spend|${part.category}`, '');
       }));
 
+      if (nativeDashboard) {
+        // Keep the grouped 'Other' drill-down alongside the complete chart.
+        byId('otherCategories')?.remove();
+        if (parts.at(-1)?.other) {
+          const other=byId('costList').lastElementChild;
+          other.id='otherCategories';
+          byId('categoryChart').after(other);
+        }
+      }
+
       // Insights: a few plain-language observations about the period.
       const tips=[], now=totals(rows), before=priorRows ? totals(priorRows) : null;
       if (priorRows) {
@@ -1582,7 +1696,7 @@
     }
 
     const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
-    const motionOptions={duration:260,easing:'cubic-bezier(.2,.8,.2,1)'};
+    const motionOptions={duration:340,easing:'cubic-bezier(.22,.75,.24,1)'};
     const movements=new WeakMap();
     function settle(element,x) {
       movements.get(element)?.cancel();
@@ -1593,9 +1707,26 @@
       ],motionOptions));
     }
 
+    const tabOffsets=new Map();
+    let switchingTab=false;
+    window.selectLedgerPage=id=>{
+      const visit=visits[position];
+      if (!visit || sections[visit.index].id===id) return;
+      const index=sections.findIndex(section=>section.id===id);
+      if (index<0) return;
+      remember();
+      switchingTab=true;
+      try { pushVisit({...snapshot(index),top:tabOffsets.get(id)||0}); }
+      finally { switchingTab=false; }
+    };
+
     function showVisit(restore=false) {
       const visit=visits[position], index=visit.index;
       const previous=sections.findIndex(section=>section.classList.contains('current'));
+      if (previous>=0 && previous!==index) {
+        tabOffsets.set(sections[previous].id,scrollY);
+        if (nativeDashboard && !switchingTab) nativeDashboard.postMessage({action:'section',id:sections[index].id});
+      }
       sections.forEach((section,i)=>{
         section.classList.toggle('current',i===index);
         sectionLinks[i].classList.toggle('active',i===index);
@@ -1699,17 +1830,19 @@
       document.querySelectorAll('a[href^="#"]').forEach(link=>link.addEventListener('click',event=>{
         if (event.metaKey || event.ctrlKey || event.shiftKey) return;
         event.preventDefault();
-        navigateTo(link.hash.slice(1));
+        if (!nativeDashboard && link.closest('.nav') && link.hash.slice(1)!==sections[visits[position].index].id)
+          window.selectLedgerPage(link.hash.slice(1));
+        else navigateTo(link.hash.slice(1));
       }));
       document.addEventListener('keydown',event=>{
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest('input,select,textarea,[contenteditable],.table-wrap')) return;
+        if (document.querySelector('dialog[open]') || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest('input,select,textarea,[contenteditable],.table-wrap')) return;
         if (event.key==='ArrowLeft' && sheetOpen) goBack();
         else if (!sheetOpen && ['ArrowLeft','ArrowRight'].includes(event.key)) step(event.key==='ArrowRight'?1:-1);
       });
 
       // Leave horizontal movement inside tables and account carousels to those controls.
       function canPage(event) {
-        if (sheetOpen || event.target.closest('input,select,textarea,.nav,.cashflow-plot')) return false;
+        if (sheetOpen || event.target.closest('dialog,input,select,textarea,.nav,.cashflow-plot')) return false;
         const scrollBox=event.target.closest('.table-wrap,.wallet-scroll');
         return !scrollBox || scrollBox.scrollWidth<=scrollBox.clientWidth;
       }
@@ -2028,6 +2161,10 @@
       byId('investmentStatementBody').innerHTML = statements.map(row => `<tr><td>${esc(row.account_label)}</td><td>${esc(row.statement_start)} – ${esc(row.statement_end)}</td><td class="num">${esc(row.currency)} ${row.closing_value.toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td class="num">${integer.format(row.holding_count)}</td><td>${esc(row.checks.join(' · '))}</td></tr>`).join('');
       if (netWorth.valuationSource === 'statements') { renderStatementValuations(); return; }
       const alerts=(netWorth.problems||[]).map(text=>`<div class="alert warn">${esc(text)}</div>`);
+      if (netWorth.cachedBeforeImport) {
+        byId('netWorthTitle').textContent='Saved net worth';
+        alerts.unshift('<div class="alert warn">This snapshot predates the local import. Cash and total net worth still reflect the previous build. Run Dashboard.command build to refresh them.</div>');
+      }
       if (!netWorth.available) {
         byId('netWorthAlerts').innerHTML=alerts.join('') || '<div class="alert warn">No investment holdings were found. Keep the Investment folder next to this one on the Desktop and run Dashboard.command again.</div>';
         return;

@@ -4,6 +4,7 @@ struct CategoryReviewScreen: View {
     private var feedback = ReviewFeedback()
     let payload: DashboardPayload
     let initial: DashboardEdits
+    let onDashboard: () -> Void
     let save: (DashboardEdits, DashboardEdits) throws -> Void
     @Environment(\.displayMoney) private var displayMoney
     @Environment(\.dismiss) private var dismiss
@@ -66,7 +67,10 @@ struct CategoryReviewScreen: View {
             }
         }
         .fullScreenCover(isPresented: $showingCards, onDismiss: {
-            if returningHome { dismiss() }
+            if returningHome {
+                onDashboard()
+                dismiss()
+            }
         }) {
             if let review {
                 ReviewCardsScreen(payload: payload, edits: edits, review: review, order: order, dashboard: {
@@ -258,7 +262,7 @@ struct CategoryReviewScreen: View {
                 Text(item.merchant).font(.title3.bold()).textSelection(.enabled)
                 if let abn = item.abn { Text("ABN " + abn).textSelection(.enabled) }
                 Text("\(group.items.count) transaction\(group.items.count == 1 ? "" : "s") · " +
-                     displayMoney.text(group.items.reduce(Decimal.zero) { $0 + $1.sourceAmount }))
+                     ReviewRound.ReviewTotals(group.items).lines(using: displayMoney).joined(separator: " · "))
                     .font(.subheadline.monospacedDigit())
                 if item.tier == .confirmed { Text(item.category).bold() }
                 if item.score > 0 && item.tier != .confirmed {
@@ -291,7 +295,7 @@ struct CategoryReviewScreen: View {
             HStack {
                 Text(item.date)
                 Spacer()
-                Text(displayMoney.text(item.sourceAmount)).monospacedDigit()
+                Text(ReviewRound.ReviewTotals([item]).lines(using: displayMoney).joined()).monospacedDigit()
             }
             Text(item.description).textSelection(.enabled)
             Text(item.account + " · " + item.category).foregroundStyle(.secondary)
