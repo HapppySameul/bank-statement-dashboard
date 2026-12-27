@@ -1617,7 +1617,7 @@ def _commit_category_edit(before, after):
 
 
 def _edit_indices(rows, lookup, transaction_id, category, selected_expenses, group_ids, grouping,
-                  apply_to_future, apply_to_merchant):
+                  apply_to_future, apply_to_merchant, pending_groups=None):
     if transaction_id not in lookup:
         raise ValueError("Transaction no longer exists")
     first = rows[lookup[transaction_id]]
@@ -1633,8 +1633,10 @@ def _edit_indices(rows, lookup, transaction_id, category, selected_expenses, gro
         if apply_to_merchant or category in ("Uncategorised", "Income", "Transfers"):
             raise ValueError("Choose an eligible expense category")
         if group_ids is not None:
-            current = {row["transaction_id"] for row in rows if row["review_eligible"]
-                       and _group_key(row, grouping) == _group_key(first, grouping)}
+            key = _group_key(first, grouping)
+            current = (pending_groups.get(key, set()) if pending_groups is not None else
+                       {row["transaction_id"] for row in rows if row["review_eligible"]
+                        and _group_key(row, grouping) == key})
             if validate_ids(group_ids) != current or (selected != current and (len(selected) != 1 or apply_to_future)):
                 raise ValueError("Group changed or split cannot be remembered. Reload the dashboard.")
         elif apply_to_future:
@@ -1697,22 +1699,31 @@ def update_transaction_category(
         rows = _dashboard_records(history, statements)
         lookup = {row["transaction_id"]: index for index, row in enumerate(rows)}
         if groups is not None:
-            if (not isinstance(groups, list) or not groups or len(groups) > 100
+            if (not isinstance(groups, list) or not groups or len(groups) > len(rows)
                     or apply_to_merchant or apply_to_future):
-                raise ValueError("Expected one to 100 complete groups")
+                raise ValueError("Expected complete, distinct pending groups")
             allowed = dashboard_category_options(history)
+            pending_groups = {}
+            for row in rows:
+                if row["review_eligible"]:
+                    pending_groups.setdefault(_group_key(row, "merchant"), set()).add(row["transaction_id"])
             affected = []
+            seen = set()
+            by_category = {}
             for group in groups:
                 if (not isinstance(group, dict) or group.get("category") not in allowed
                         or group.get("grouping") != "merchant" or not group.get("group_ids")
                         or group.get("selected_expenses") != group["group_ids"] or group.get("apply_to_future")):
                     raise ValueError("Invalid batch selection")
                 indices = _edit_indices(rows, lookup, group.get("transaction_id"), group["category"],
-                                        group["selected_expenses"], group["group_ids"], "merchant", False, False)
-                if set(indices).intersection(affected):
+                                        group["selected_expenses"], group["group_ids"], "merchant", False, False, pending_groups)
+                if not seen.isdisjoint(indices):
                     raise ValueError("Duplicate group in batch")
+                seen.update(indices)
                 affected.extend(indices)
-                _label_rows(history, indices, group["category"])
+                by_category.setdefault(group["category"], []).extend(indices)
+            for label, indices in by_category.items():
+                _label_rows(history, indices, label)
         else:
             affected = _edit_indices(rows, lookup, transaction_id, category, selected_expenses,
                                      group_ids, grouping, apply_to_future, apply_to_merchant)

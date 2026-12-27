@@ -58,6 +58,8 @@ struct TransactionClassifier {
         return nil
     }
 
+    static let publicBusinessNames = brands.map(\.name)
+
     private static let brands: [Brand] = [
         Brand("Uber Eats", "Dining & Takeaway", "ubereats", "uber payment eats", "uber bv eats"),
         Brand("Uber One", "Subscriptions"),

@@ -25,7 +25,7 @@ def main(root):
                                date="2026-01-05", statement_start=periods[0][1], statement_end=periods[0][2],
                                debit=5, signed_amount=-5, amount=5, credit=0, raw_description="Private reference 998",
                                category="Uncategorised", review_status="review", kind="expense")
-                          for i, name in enumerate(["Shop Alpha", "Shop Alpha", "Shop Beta", "Shop Gamma"])])
+                          for i, name in enumerate(["Shop Alpha", "Shop Alpha", "Woolworths", "Coles"])])
     frame.to_csv(root / "bank_transactions.csv", index=False)
     (root / "statement_reconciliation.json").write_text(json.dumps(reports))
     build_dashboard(frame, root / "index.html", reports)

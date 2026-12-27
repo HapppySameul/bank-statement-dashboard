@@ -132,7 +132,7 @@ struct CategoryReviewScreen: View {
                     .buttonStyle(.borderedProminent)
                     .tint(Color(red: 0.07, green: 0.38, blue: 0.29))
                     Button { showingBatch = true } label: {
-                        Label("AI-assisted Review", systemImage: "sparkles")
+                        Label("Start AI Review", systemImage: "sparkles")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 38)
                     }.buttonStyle(.bordered)
                     if pending > cardRows.reduce(0, { $0 + $1.items.count }) {

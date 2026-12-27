@@ -127,13 +127,10 @@ final class CategoryReviewTests: XCTestCase {
 
 extension CategoryReviewTests {
     func testCodexExchangeIsMinimalAndStrict() throws {
-        let report = try payload([("Wren Bistro ABN 51824753556", -321), ("Private Person", -831)])
-        let session = MerchantSession(try CategoryReview(report, edits: DashboardEdits()))
-        let group = try XCTUnwrap(session.groups.first { $0.first.abn != nil })
-        XCTAssertNil(MerchantSession.publicBrand(group))
-        XCTAssertThrowsError(try session.makeBatch([group.id: "Ref 12345"]))
-        let names = [group.id: "Wren"]
-        let batch = try session.makeBatch(names)
+        let session = try sampleSession(["Coles", "Private Person"])
+        let group = try XCTUnwrap(session.groups.first { $0.first.merchant == "Coles" })
+        let batch = session.makeBatch()
+        XCTAssertEqual(batch.businesses.count, 1)
         let exchange = CodexExchange()
         let prompt = try exchange.request(batch)
         XCTAssertTrue(prompt.contains("51824753556"))
@@ -148,7 +145,7 @@ extension CategoryReviewTests {
         {"version":1,"batch":"\(batch.batch)","results":[\(row)]}
         """
         XCTAssertTrue(try exchange.validate(valid, for: batch)[0].bulkEligible)
-        XCTAssertThrowsError(try exchange.validate(valid, for: session.makeBatch(names)))
+        XCTAssertThrowsError(try exchange.validate(valid, for: session.makeBatch()))
         for (old, new) in [(row, row + "," + row), ("Dining & Takeaway", "Income"), ("high","maybe"),
                            ("https:", "javascript:"), ("example.org","user@example.com"), ("1,", "2,"),
                            (id.uuidString, UUID().uuidString), ("false", "false,\"mixed\":true"),
@@ -159,7 +156,7 @@ extension CategoryReviewTests {
     }
 
     func testBatchApprovalProtectsReviewsAndBalances() throws {
-        let report = try payload([("Wren", -100), ("Wren", -50), ("Coles", -44), ("Salary deposit", 200)])
+        let report = try payload([("Woolworths", -100), ("Woolworths", -50), ("Coles", -44), ("Salary deposit", 200)])
         var edits = DashboardEdits()
         let before = try CategoryReview(report, edits: edits)
         let session = MerchantSession(before)
@@ -181,5 +178,36 @@ extension CategoryReviewTests {
             statements: report.statements, categories: report.categories, netWorth: report.netWorth, generatedAt: Date())
         XCTAssertThrowsError(try session.applying(choices, to: DashboardEdits(), in: corrupt))
         XCTAssertTrue(try CategoryReview(report, edits: edits).items.contains { $0.category == "Health" })
+    }
+}
+
+
+extension CategoryReviewTests {
+    private func sampleSession(_ merchants: [String]) throws -> MerchantSession {
+        let rows: [[String: Any]] = merchants.enumerated().map { index, name in
+            ["merchant": name, "transaction_id": "secret-\(index)", "merchant_key": name,
+             "raw_description": "Bistro ABN 51824753556", "kind": "expense", "signed_amount": -3.21,
+             "review_status": "review", "category": "Uncategorised"]
+        }
+        return try MerchantSession(CategoryReview(rawRows: rows, names: DashboardPayload.deviceCategories, edits: DashboardEdits()))
+    }
+
+    func testAutomaticBatchSizesAndPartialReplies() throws {
+        let generic = try payload([("Uber", -11), ("Uber", -13)])
+        XCTAssertTrue(try MerchantSession(CategoryReview(generic, edits: DashboardEdits())).makeBatch().businesses.isEmpty)
+        for count in [0, 1, 2, 45] {
+            let session = try sampleSession(Array(MerchantSession.brands.prefix(count)) + ["Jane Citizen", "Coles 12345"])
+            let batch = session.makeBatch()
+            XCTAssertEqual(batch.businesses.count, count)
+            XCTAssertEqual(session.pendingCount - count, 2)
+            guard count > 1 else { continue }
+            let first = batch.businesses[0]
+            let reply = """
+            {"version":1,"batch":"\(batch.batch)","results":[{"id":"\(first.id)","confidence":"high","category":"Shopping","mixed":true,"explanation":"Several uses","sources":["https://example.org"]}]}
+            """
+            XCTAssertFalse(try CodexExchange().validate(reply, for: batch)[0].bulkEligible)
+            let rest = MerchantBatch(batch: batch.batch, categories: batch.categories, businesses: Array(batch.businesses.dropFirst()))
+            XCTAssertThrowsError(try CodexExchange().validate(reply, for: rest))
+        }
     }
 }

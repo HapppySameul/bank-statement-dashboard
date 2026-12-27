@@ -30,6 +30,66 @@ const {chromium}=require('playwright');
   assert.deepEqual(requests,['https://snapshot.invalid/']);
   await staticPage.close();
   await p.goto(url);
+  await wait('.aiRound');
+  await p.evaluate(()=>transactions.forEach(row=>row.merchant='Unknown'));
+  await click('.aiRound');
+  assert.equal(await p.locator('#copyBatch').count(),0);
+  await click('#pauseRound');
+  await p.evaluate(names=>{
+    const base=transactions[0];
+    names.forEach((merchant,i)=>transactions.push({...base,merchant,merchant_key:merchant,
+      transaction_id:'synthetic-'+i,abn:''}));
+  },[
+    "13cabs",
+    "7-Eleven",
+    "7-Eleven Fuel",
+    "AAMI Insurance",
+    "AGL Energy",
+    "ALDI",
+    "Accor Hotels",
+    "Adobe Creative Cloud",
+    "Agoda",
+    "Air New Zealand",
+    "AirAsia",
+    "Airbnb",
+    "Aldi",
+    "Allianz Insurance",
+    "Amazon",
+    "Amazon AU",
+    "Amazon Prime",
+    "Amcal",
+    "Ampol",
+    "Anaconda Stores",
+    "Anytime Fitness",
+    "Apple Music",
+    "Audible",
+    "Aussie Broadband",
+    "Australia Post",
+    "Avis Car Rental",
+    "Avis Rent A Car",
+    "BP Connect",
+    "BWS",
+    "Bakers Delight",
+    "Big W",
+    "Bonds Outlet",
+    "Booking.com",
+    "Boost Juice",
+    "Breadtop",
+    "Budget Rent A Car",
+    "Bunnings",
+    "Bunnings Warehouse",
+    "Bupa",
+    "Caltex",
+    "Cathay Pacific",
+    "Chatime",
+    "Chemist Warehouse",
+    "China Bar",
+    "Coffee Club"
+]);
+  await click('.aiRound');
+  const large=JSON.parse((await p.inputValue('#promptBatch')).split('\n').at(-1));
+  assert.equal(large.businesses.length,45);
+  await p.reload();
   await wait('.manualRound');
   const snapshot=()=>p.evaluate(()=>JSON.stringify([transactions.map(r=>[r.transaction_id,r.debit,r.credit,r.signed_amount]).sort(),statements]));
   const original=await snapshot();
@@ -76,12 +136,13 @@ const {chromium}=require('playwright');
   assert.equal(await snapshot(),original);
   await p.setViewportSize({width:375,height:780});
   await click('.aiRound');
-  await p.locator('.publicName').nth(0).fill('Public One');
-  await p.locator('.publicName').nth(1).fill('Public Two');
-  await click('#previewBatch');
+  assert.equal(await p.locator('.publicName').count(),0);
+  assert.equal(await p.isEnabled('#copyBatch'),true);
+  await click('#copyBatch');
   const prompt=await p.inputValue('#promptBatch');
-  assert.doesNotMatch(prompt,/998|Shop Beta|Shop Gamma|2026-01|t[0123]"/);
+  assert.doesNotMatch(prompt,/Private reference|Shop Alpha|2026-01|t[0123]"/);
   const batch=JSON.parse(prompt.split('\n').at(-1));
+  assert.deepEqual(batch.businesses.map(b=>b.name).sort(),["Coles","Woolworths"]);
   const reply={version:1,batch:batch.batch,results:batch.businesses.map(({id})=>({id,category:'Groceries',confidence:'high',mixed:false,explanation:'Synthetic',sources:['https://example.org']}))};
   await p.fill('#replyBatch',JSON.stringify({...reply,batch:'wrong'})); await click('#validateBatch');
   assert.equal(await p.locator('#saveBatch').count(),0);
@@ -94,8 +155,18 @@ const {chromium}=require('playwright');
     await p.fill('#replyBatch',malformed); await click('#validateBatch');
     assert.equal(await p.locator('#saveBatch').count(),0);
   }
-  await p.fill('#replyBatch',JSON.stringify(reply)); await click('#validateBatch');
-  for(const box of await p.locator('[data-include]').all()) await box.check();
+  for(const result of reply.results) {
+    await p.fill('#replyBatch',JSON.stringify({...reply,results:[result]})); await click('#validateBatch');
+  }
+  assert.equal(await p.isEnabled('#saveBatch'),false);
+  await click('#includeSingles');
+  assert.equal(await p.locator('[data-include]:checked').count(),2);
+  await p.locator('[data-include]').first().uncheck();
+  await click('#includeSingles');
+  assert.equal(await p.locator('[data-include]:checked').count(),1);
+  await p.locator('[data-include]').first().check();
+  await p.locator('[data-edit]').first().selectOption('Travel');
+  assert.equal(await p.locator('[data-label]').first().innerText(),'Travel');
   await click('#saveBatch'); await wait('#undoRound:enabled');
   await click('#undoRound'); await wait('#undoRound:disabled');
   assert.equal(await p.evaluate(()=>document.querySelector('#round').scrollWidth<=document.querySelector('#round').clientWidth),true);

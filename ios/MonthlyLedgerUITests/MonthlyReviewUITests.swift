@@ -331,14 +331,14 @@ extension MonthlyReviewUITests {
         let review = app.buttons["Review categories"]
         XCTAssertTrue(review.waitForExistence(timeout: 20))
         review.tap()
-        let ai = app.buttons["AI-assisted Review"]
+        let ai = app.buttons["Start AI Review"]
         XCTAssertTrue(ai.waitForExistence(timeout: 10))
         ai.tap()
-        let toggle = app.switches["batch.select.Woolworths"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-        XCTAssertTrue(app.buttons["Prepare batch"].isEnabled)
-        app.buttons["Prepare batch"].tap()
+        let copy = app.buttons["batch.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        XCTAssertTrue(copy.isEnabled)
+        XCTAssertEqual(app.staticTexts["batch.count"].label, "1 ready · 2 kept local")
+        copy.tap()
         let inspect = app.buttons["Inspect exact prompt"]
         inspect.tap()
         let prompt = app.staticTexts["batch.prompt"].label
@@ -362,6 +362,6 @@ extension MonthlyReviewUITests {
         undo.tap()
         app.navigationBars["AI-assisted Review"].buttons["Done"].tap()
         ai.tap()
-        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
     }
 }

@@ -210,3 +210,15 @@ def test_broker_import_keeps_reconciliation_and_coverage_id(tmp_path, monkeypatc
     output.write_text('const netWorth = {"available":false,"problems":["older"]};')
     restored = dashboard._editor_net_worth(output)
     assert restored["investmentStatements"] == investments and restored["problems"] == ["older"]
+
+
+def test_large_batch_single_undo(ledger):
+    port, root, data = ledger
+    frame = pd.DataFrame([dict(data[0], transaction_id=f"item{i}", merchant=f"Store {chr(65+i//26)}{chr(65+i%26)}")
+                          for i in range(105)])
+    frame.to_csv(root / "bank_transactions.csv", index=False)
+    before = snapshot(root)
+    saved = post(port, {"groups": [group(key) for key in frame.transaction_id]})
+    assert saved["updated_count"] == 105
+    post(port, {"undo_token": saved["undo_token"]}, "undo-category")
+    assert snapshot(root) == before

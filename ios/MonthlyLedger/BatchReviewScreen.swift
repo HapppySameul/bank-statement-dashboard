@@ -7,7 +7,7 @@ struct BatchReviewScreen: View {
     let save: (DashboardEdits, DashboardEdits, CategoryReview) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var session: MerchantSession
-    @State private var names = [String: String]()
+    @State private var received = [MerchantAnswer]()
     @State private var batch: MerchantBatch?
     @State private var prompt = ""
     @State private var reply = ""
@@ -18,8 +18,7 @@ struct BatchReviewScreen: View {
     @State private var message: String?
     @State private var busy = false
     @State private var inspecting = false
-    @State private var verified = false
-    @State private var search = ""
+    @State private var copied = false
     private let provider: any MerchantReviewProvider = CodexExchange()
 
     init(payload: DashboardPayload, initial: DashboardEdits, review: CategoryReview,
@@ -47,9 +46,16 @@ struct BatchReviewScreen: View {
                 } else if let batch {
                     if answers.isEmpty { exchange(batch) }
                     else { preview(batch) }
-                } else { selection }
+                } else { ProgressView("Preparing all groups…") }
             }
             .scrollDismissesKeyboard(.interactively)
+            .onAppear {
+                guard batch == nil else { return }
+                let all = session.makeBatch()
+                batch = all
+                do { prompt = try provider.request(all) }
+                catch { message = error.localizedDescription }
+            }
             .navigationTitle("AI-assisted Review")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -63,69 +69,64 @@ struct BatchReviewScreen: View {
         }
     }
 
-    private var selection: some View {
-        Group {
-            Section("Developer mode · Codex") {
-                Text("Select public businesses only. Never enter a person, reference or private payee. Check the name and any ABN before sharing.")
-                Text("\(session.groups.count) eligible groups · \(names.count) selected")
-                Button("Prepare batch") {
-                    do {
-                        let next = try session.makeBatch(names)
-                        prompt = try provider.request(next)
-                        verified = false
-                        batch = next
-                    } catch { message = error.localizedDescription }
-                }.disabled(!(1...30).contains(names.count) || names.values.contains(where: { $0.isEmpty }))
-            }
-            Section {
-                TextField("Find a merchant locally", text: $search)
-                ForEach(session.groups.filter { search.isEmpty || $0.first.merchant.localizedCaseInsensitiveContains(search) }) { group in
-                    VStack(alignment: .leading) {
-                        Toggle(isOn: Binding(get: { names[group.id] != nil }, set: {
-                            names[group.id] = $0 ? MerchantSession.publicBrand(group) ?? "" : nil
-                        })) {
-                            Text(verbatim: group.first.merchant)
-                            Text("\(group.items.count) expenses · \(group.suggestion ?? "No local suggestion")").font(.caption)
-                        }.accessibilityIdentifier("batch.select." + group.first.merchant)
-                        if let abn = group.first.abn { Text("ABN \(abn)").font(.caption) }
-                        if names[group.id] != nil {
-                            TextField("Public trading name", text: Binding(get: { names[group.id] ?? "" }, set: { names[group.id] = $0 }))
-                                .textFieldStyle(.roundedBorder).autocorrectionDisabled()
-                        }
-                    }
-                }
-            } header: { Text("Choose up to 30") }
-              footer: { Text("Previous choices stay in Manual Review. Only selected public names, validated ABNs, random IDs and standard categories enter the prompt.") }
+    @ViewBuilder private func exchange(_ batch: MerchantBatch) -> some View {
+        let total = batch.businesses.count
+        Section("All pending groups") {
+            Text("\(total) ready · \(session.pendingCount - total) kept local")
+                .font(.headline).accessibilityIdentifier("batch.count")
+            Text("Unknown, private, conflicting or previously reviewed merchants and non-expenses stay in manual or list review.").font(.footnote)
         }
-    }
-
-    private func exchange(_ batch: MerchantBatch) -> some View {
-        Section("Step 2 · \(batch.businesses.count) businesses") {
-            Text("Share the prompt with a separate Codex task using your own quota. Keep this screen open. There is no API connection or billing here.")
-            Button("Inspect exact prompt") { inspecting.toggle() }
-            if inspecting {
-                Text(verbatim: prompt).font(.caption).accessibilityIdentifier("batch.prompt")
+        if total > 0 {
+            Section("1 · Check and copy") {
+                Text("Only recognized public names, validated ABNs, random IDs and standard categories are included. Paste into a separate Codex task using your quota. Keep this screen open.")
+                Button("Inspect exact prompt") { inspecting.toggle() }
+                if inspecting {
+                    Text(verbatim: prompt).font(.caption).accessibilityIdentifier("batch.prompt")
+                }
+                Button(copied ? "Copied · Copy again" : "Confirm and copy to clipboard") {
+                    UIPasteboard.general.setItems([["public.utf8-plain-text": prompt]], options: [.localOnly: true])
+                    copied = true
+                }.buttonStyle(.borderedProminent).accessibilityIdentifier("batch.copy")
             }
-            ForEach(batch.businesses, id: \.id) { business in
-                Text(verbatim: business.name + (business.abn.map { " · ABN " + $0 } ?? ""))
+            Section("2 · Import Codex results") {
+                if !received.isEmpty {
+                    ProgressView(value: Double(received.count), total: Double(total))
+                    Text("\(received.count) of \(total) received. Copy the remaining request above or review now.")
+                    Button("Review received results") { answers = received }
+                }
+                Text("Paste the JSON reply below").font(.footnote)
+                TextEditor(text: $reply).frame(minHeight: 90).font(.caption.monospaced())
+                    .keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .accessibilityLabel("Paste JSON reply")
+                Button("Validate and preview") {
+                    do {
+                        let done = Set(received.map(\.id))
+                        var remaining = MerchantBatch(batch: batch.batch, categories: batch.categories,
+                            businesses: batch.businesses.filter { !done.contains($0.id) })
+                        let next = try provider.validate(reply, for: remaining)
+                        let added = Set(next.map(\.id))
+                        remaining = MerchantBatch(batch: batch.batch, categories: batch.categories,
+                            businesses: remaining.businesses.filter { !added.contains($0.id) })
+                        prompt = try provider.request(remaining)
+                        received += next
+                        copied = false
+                        reply = ""
+                        inspecting = false
+                        if remaining.businesses.isEmpty { answers = received }
+                    } catch { message = error.localizedDescription }
+                }.disabled(reply.isEmpty)
             }
-            Toggle("Only public business details", isOn: $verified)
-            ShareLink(item: prompt) { Label("Share Codex prompt", systemImage: "square.and.arrow.up") }.disabled(!verified)
-            Button("Change selection") { self.batch = nil; prompt = ""; reply = "" }
-            Text("Paste JSON reply").font(.headline)
-            TextEditor(text: $reply).frame(minHeight: 105).font(.caption.monospaced())
-                .keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
-                .accessibilityLabel("Paste JSON reply")
-            Button("Validate and preview") {
-                do { answers = try provider.validate(reply, for: batch) }
-                catch { message = error.localizedDescription }
-            }
+        } else {
+            Text("No recognized public businesses to share. Return to Manual Review.")
         }
     }
 
     private func preview(_ batch: MerchantBatch) -> some View {
         Group {
             Section("Step 3 · Check suggestions") {
+                if answers.count < batch.businesses.count {
+                    Button("Continue importing remaining results") { answers = [] }
+                }
                 ProgressView(value: Double(choices.count + rejected.count), total: Double(answers.count))
                 Text("\(choices.count) accepted · \(rejected.count) rejected · \(answers.count) total")
                 Text("Check sources independently. Only high-confidence, sourced single payments qualify for bulk selection. Use Manual Review to split groups. No future rules will be saved.").font(.footnote)

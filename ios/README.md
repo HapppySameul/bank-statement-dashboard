@@ -23,10 +23,10 @@ Choose **Merchant** or **ABN** to group pending expenses. The ABN option joins t
 
 ### AI-assisted Review with Codex
 
-1. Open **Review categories → AI-assisted Review**. Choose up to 30 pending public businesses. Groups with prior reviewed expenses or conflicting suggestions stay in Manual Review. The app groups by merchant and keeps distinct ABNs separate.
-2. Check the public trading name for each business. Only a small list of recognised brands prefills. Type other public names yourself using letters, spaces, apostrophes and ampersands. Omit people, private payees, references and businesses you cannot verify. The app cannot independently verify that a typed name is public.
-3. Tap **Prepare batch**. Inspect the prompt and every ABN. Confirm **Only public business details**, then **Share Codex prompt** and choose Copy. Paste it into a separate Codex task with web access. It asks Codex to check business sites and ABN Lookup. Only the public names, labelled checksum-validated ABNs if present, standard category choices, random identifiers and instructions are shared. Your Codex plan limits apply in that task. The app has no API connection or charge for this exchange.
-4. Keep the review open. Paste the complete JSON response without code fences into **Paste JSON reply**, then **Validate and preview**. A new batch invalidates old replies. Leaving this screen discards the in-memory exchange.
+1. Open **Review categories → Start AI Review**. All eligible pending merchant groups are prepared together. Only exact matches to known public business names qualify. Unrecognized, generic, conflicting or previously reviewed groups stay local.
+2. Check the counts and **Inspect exact prompt**. It includes public names, labelled checksum-validated ABNs when available, random IDs, standard categories and research instructions.
+3. Tap **Confirm and copy to clipboard**. Paste into a separate Codex task on this device with web access. It checks business sites and ABN Lookup using your Codex quota. The app has no API connection or billing for this exchange.
+4. Keep the review open. Paste raw JSON and tap **Validate and preview**. For a partial reply, copy the remaining request or preview replies already received. You can return to import more before saving. Leaving the screen discards the in-memory exchange.
 5. Check explanations and copy source URLs to inspect independently. Accept, change or reject suggestions. **Select eligible singles** selects only sourced high-confidence single expenses marked unmixed. Multiple payments require explicit group approval and the same evidence threshold. For mixed groups, use **Manual Review → Preview & split**. **Confirm** saves only your selections and creates no future rules. **Undo batch** is available until you leave the screen.
 
 ### Merchant research

@@ -250,6 +250,27 @@ struct DashboardEdits: Codable, Sendable, Equatable {
         (row["review_status"] as? String) == "reviewed" || Self.keys(row).contains { byTransaction[$0] != nil }
     }
 
+    // Validate the whole selection before writing any labels. An imported edit
+    // identity must not also address another row, even through a prior ID.
+    mutating func applyReviewedBatch(_ labels: [String: String], rows: [[String: Any]]) throws {
+        var writes = [String: String]()
+        for row in rows {
+            guard let id = row["transaction_id"] as? String, let category = labels[id] else { continue }
+            let key = Self.identity(row)
+            guard !reviewed(row), !key.isEmpty, writes[key] == nil else { throw DashboardError.missingTransaction }
+            writes[key] = category
+        }
+        guard writes.count == labels.count else { throw DashboardError.missingTransaction }
+        for row in rows {
+            let own = Self.identity(row)
+            guard !Self.keys(row).contains(where: { $0 != own && writes[$0] != nil }),
+                  writes[own] == nil || labels[row["transaction_id"] as? String ?? ""] != nil else {
+                throw DashboardError.missingTransaction
+            }
+        }
+        byTransaction.merge(writes) { _, new in new }
+    }
+
     /// Native review only. Recompute the group from the current edits before
     /// committing so a stale screen cannot overwrite a reviewed transaction.
     @discardableResult
