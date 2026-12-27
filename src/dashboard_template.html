@@ -101,8 +101,6 @@
     .icon-button { display:inline-flex; align-items:center; gap:8px; height:46px; padding:0 16px; border-radius:14px; background:var(--panel); color:var(--ink); border:1px solid var(--line); font-weight:500; }
     .icon-button:hover { background:var(--panel-alt); }
     .currency-switch { display:inline-flex; height:46px; padding:4px; gap:2px; border-radius:14px; background:var(--panel); border:1px solid var(--line); }
-    .currency-switch button { padding:0 12px; border-radius:10px; background:transparent; color:var(--ink-2); font-weight:600; }
-    .currency-switch button[aria-pressed="true"] { background:var(--ink); color:var(--panel); }
     .currency-switch[hidden] { display:none; }
     .icon-button .count { display:inline-grid; place-items:center; min-width:20px; height:20px; padding:0 6px; border-radius:999px; background:var(--ink); color:var(--panel); font-size:.72rem; font-weight:700; }
     .icon-button .count:empty { display:none; }
@@ -136,6 +134,8 @@
     .legend i { width:11px; height:11px; border-radius:3px; display:inline-block; }
     .legend i.line { height:3px; border-radius:2px; }
     .stripes { background-image:repeating-linear-gradient(135deg, var(--stripe) 0 3px, transparent 3px 8px); }
+    .cashflow-plot { position:relative; }
+    #cashflowSurface { position:absolute; inset:0; cursor:crosshair; touch-action:pan-y pinch-zoom; user-select:none; -webkit-user-select:none; }
     #cashflowChart { height:300px; margin:8px -8px 0; }
     .hero-stats { display:flex; flex-direction:column; border-left:1px solid var(--line); background:var(--panel); }
     .stat { flex:1; display:block; width:100%; text-align:left; padding:22px 24px; border-radius:0; background:transparent; color:var(--ink); font-weight:400; border-bottom:1px solid var(--line); }
@@ -265,6 +265,7 @@
     .account-card dl { display:grid; grid-template-columns:auto 1fr; gap:6px 12px; margin:14px 0 0; font-size:.84rem; }
     .account-card dt { color:var(--ink-3); } .account-card dd { margin:0; text-align:right; }
     .alerts { display:grid; gap:8px; margin-bottom:18px; }
+    .nw-hero[hidden] { display:none; }
     .nw-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:18px; margin-bottom:18px; }
     .nw-split { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:18px; }
     .nw-split div { border-radius:14px; padding:14px 16px; background:var(--panel-alt); }
@@ -281,6 +282,9 @@
     .quality-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:12px; }
     .quality-item { border-radius:14px; padding:14px 16px; background:var(--panel-alt); } .quality-item span { color:var(--ink-3); font-size:.8rem; } .quality-item strong { display:block; font-size:1.5rem; font-weight:600; letter-spacing:-.02em; margin-top:4px; }
     .pager { display:flex; flex-wrap:wrap; gap:8px; align-items:center; } .pager button { padding:8px 12px; }
+    #reviewSelection[hidden] { display:none; }
+    #reviewSelection { margin-block:8px; }
+    #reviewSelection select { max-width:100%; font-size:16px; }
     .pager-bottom { justify-content:center; margin-top:16px; }
     .save-status { font-size:.8rem; margin-top:6px; } .save-status.ok { color:var(--good); } .save-status.error { color:var(--bad); } .save-status.pending { color:var(--ink-3); }
     .transaction-category { min-width:165px; padding:6px 10px; border-radius:10px; }
@@ -289,8 +293,9 @@
     .empty-note { color:var(--ink-3); font-size:.88rem; padding:10px 0; }
     .footnote { color:var(--ink-3); font-size:.78rem; margin-top:14px; line-height:1.45; }
     .chart-hint { color:var(--ink-3); font-size:.8rem; margin:0 0 4px; }
-    .chart .nsewdrag, .chart .bars .point, #cashflowChart .nsewdrag { cursor:pointer; }
+    .chart .nsewdrag, .chart .bars .point { cursor:pointer; }
     .drill { cursor:pointer; }
+    tr.drill button:focus-visible { outline:2px solid currentColor !important; outline-offset:2px; }
     .drill:hover { background:var(--panel-alt); }
     .mobile-sort { display:none; }
 
@@ -298,13 +303,22 @@
     .sheet-backdrop { position:fixed; inset:0; background:rgba(15,15,13,.42); z-index:40; opacity:0; pointer-events:none; transition:opacity .2s; }
     .sheet-backdrop.open { opacity:1; pointer-events:auto; }
     .sheet { position:fixed; z-index:41; top:12px; right:12px; bottom:12px; width:min(440px,calc(100% - 24px)); display:flex; flex-direction:column; background:var(--panel); color:var(--ink); border-radius:24px; box-shadow:0 20px 60px rgba(0,0,0,.25); transform:translateX(110%); transition:transform .22s ease; visibility:hidden; overflow:hidden; }
+    .ledger-ios .sheet {
+      transition:transform .26s cubic-bezier(.2,.8,.2,1), visibility 0s linear .26s;
+      pointer-events:none;
+    }
+    .ledger-ios .sheet.open { transition-delay:0s; pointer-events:auto; }
+    .ledger-ios .canvas { overflow-x:clip; }
+    @media (prefers-reduced-motion:reduce) {
+      .ledger-ios .sheet, .ledger-ios .sheet-backdrop { transition:none; }
+    }
     .sheet.open { transform:none; visibility:visible; }
     .sheet-head { display:flex; gap:12px; align-items:flex-start; justify-content:space-between; padding:22px 22px 12px; }
     .sheet-head h2 { font-size:1.25rem; letter-spacing:-.02em; } .sheet-head p { font-size:.84rem; margin-top:3px; }
     .sheet-close { display:grid; place-items:center; width:36px; height:36px; padding:0; border-radius:50%; background:var(--panel-alt); color:var(--ink); font-size:1.3rem; line-height:1; }
     .sheet-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; padding:0 22px 16px; border-bottom:1px solid var(--line); }
-    .sheet-stats div { background:var(--panel-alt); border-radius:14px; padding:10px 12px; min-width:0; }
-    .sheet-stats div:first-child { background:var(--lime-soft); }
+    .sheet-stats > * { background:var(--panel-alt); border-radius:14px; padding:10px 12px; min-width:0; }
+    .sheet-stats > :first-child { background:var(--lime-soft); }
     .sheet-stats span { display:block; color:var(--ink-3); font-size:.74rem; font-weight:500; }
     .sheet-stats strong { display:block; margin-top:4px; font-size:1.05rem; font-weight:600; letter-spacing:-.02em; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; }
     .sheet-body { flex:1; overflow:auto; padding:0 22px 12px; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
@@ -314,7 +328,7 @@
     .breakdown-row .bar { grid-column:1 / -1; height:8px; border-radius:4px; background:var(--panel-alt); overflow:hidden; }
     .breakdown-row .bar i { display:block; height:100%; border-radius:4px; background:var(--lime); }
     .tx-list { list-style:none; margin:0; padding:0; }
-    .tx-list li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 12px; padding:11px 0; border-bottom:1px solid var(--line); }
+    .tx-list button { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 12px; padding:11px 0; border-bottom:1px solid var(--line); }
     .tx-list .m { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .tx-list .a { text-align:right; font-weight:600; font-variant-numeric:tabular-nums; }
     .tx-list .a.in { color:var(--good); }
@@ -350,7 +364,6 @@
       .topbar-actions { margin-left:0; width:100%; order:1; }
       .topbar-actions .pill-select { flex:1; min-width:0; }
       .search input, .pill-select, .icon-button, .status, .currency-switch { height:44px; font-size:16px; }
-      .currency-switch button { padding:0 9px; font-size:.85rem; }
       #filtersToggle { padding:0 12px; } #filtersToggle > span:not(.count) { display:none; }
       .status { font-size:.8rem; padding:0 10px; }
       .status-text { display:none; }
@@ -382,7 +395,7 @@
       td.indent { padding-left:16px; }
       .sheet { top:auto; left:0; right:0; bottom:0; width:100%; max-height:88vh; border-radius:24px 24px 0 0; transform:translateY(105%); }
       .sheet::before { content:''; display:block; width:40px; height:4px; border-radius:2px; background:var(--line-strong); margin:8px auto 0; }
-      .sheet-head { padding:16px 18px 10px; } .sheet-stats { grid-template-columns:1.35fr 1fr 1fr; padding:0 18px 14px; } .sheet-stats strong { font-size:.95rem; } .sheet-body { padding:0 18px 12px; }
+      .sheet-head { padding:16px 18px 10px; } .sheet-stats { padding:0 18px 14px; } .sheet-stats strong { font-size:.95rem; } .sheet-body { padding:0 18px 12px; }
       .sheet-actions { padding:12px 18px calc(12px + env(safe-area-inset-bottom)); } .sheet-actions button { font-size:.9rem; white-space:nowrap; padding:9px 10px; }
       .mobile-sort { display:block; margin-top:10px; }
       .pager { width:100%; } .pager button { flex:1 1 30%; } #exportTransactions, #reviewQueueToggle { flex:1 1 40%; } .mobile-sort { order:3; flex-basis:100%; margin-top:0; } #prevPage, #nextPage, #pageLabel { display:none; }
@@ -403,7 +416,60 @@
       #transactionSection td.c-category select { width:100%; font-size:16px; }
       #transactionSection td.empty { flex-basis:100%; }
     }
+    @media screen {
+      .canvas > section:not(.filters,.current) { display:none; }
+      .canvas > section.current { outline:none; scroll-margin-top:60px; }
+      .page-nav { position:sticky; top:0; z-index:20; display:flex; gap:6px; align-items:center; background:var(--canvas); padding:8px 0; margin:-8px 0 12px; border-bottom:1px solid var(--line); }
+      .page-nav button, #sheetBack { display:flex; align-items:center; gap:6px; min-height:38px; padding:6px 12px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:.85rem; }
+      .page-nav button:hover:enabled, #sheetBack:hover { background:var(--lime-soft); }
+      .page-nav button:disabled { opacity:.4; cursor:default; }
+      .page-nav b { font-size:1.25rem; line-height:1; }
+      .page-nav strong { flex:1; text-align:center; font-size:.95rem; }
+      #sectionCount { color:var(--ink-3); font-size:.8rem; font-variant-numeric:tabular-nums; padding:0 4px; }
+      #recurring, #netWorthHistoryCard, #netWorthHoldingsCard, #filterPanel { scroll-margin-top:60px; }
+      .table-wrap, .wallet-scroll { overscroll-behavior-x:contain; }
+      .nav a.active { background:var(--lime-soft); }
+      @media (max-width:760px) {
+        .page-nav { margin-top:-14px; }
+        .page-nav button { padding:6px 10px; }
+        .page-nav strong { font-size:.8rem; }
+        .nav a.active { background:var(--lime); }
+      }
+    }
+    .month-action { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 0 6px; border-top:1px solid var(--line); }
+    .month-action label { font-size:.85rem; color:var(--ink-2); }
+    .month-action select { width:auto; max-width:55%; font-size:.85rem; min-height:40px; }
+    .sheet-head { align-items:center; }
+    .sheet-head > div { flex:1; min-width:0; overflow-wrap:anywhere; }
+    .sheet-head button { flex-shrink:0; }
+    .sheet-actions button { min-width:0; white-space:normal; height:auto; min-height:44px; }
+    .sheet-stats { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    @media (max-width:440px) {
+      .sheet-stats { gap:5px; }
+      .sheet-stats > * { padding:10px 6px; }
+      .sheet-stats span { font-size:.7rem; }
+      .sheet-actions button { padding:8px 6px; }
+    }
+    .chip { max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:left; }
+    .sheet-head p { overflow-wrap:anywhere; }
+    .sheet-actions button[hidden], .sheet-actions[hidden], .sheet-stats:empty { display:none; }
+    .sheet-body { position:relative; }
+    .sheet-stats button { text-align:left; color:var(--ink); border:1px solid var(--line); }
+    .sheet-stats button span::after { content:' ›'; font-weight:700; }
+    .sheet-stats button:hover, .sheet-stats button:focus-visible { border-color:var(--ink); }
+    .sheet-stats strong { white-space:normal; overflow-wrap:anywhere; font-size:clamp(.78rem,3.5vw,1rem); }
+    .tx-list button { width:100%; text-align:left; background:transparent; color:inherit; border-radius:0; padding-inline:0; }
+    .tx-list button:hover, .breakdown-row:hover, .drill:hover { background:var(--panel-alt); }
+    button.quality-item { color:var(--ink); text-align:left; }
+    button.quality-item:hover, .account-card.drill:hover { box-shadow:inset 0 0 0 1px var(--line-strong); }
+    #transactionBody .link, #statementHead .link { background:transparent; padding:0; color:inherit; text-align:left; }
+    #transactionBody .link:hover, #statementHead .link:hover { text-decoration:underline; }
+    .receipt { display:grid; grid-template-columns:auto 1fr; gap:14px; font-size:.93rem; margin:12px 0; }
+    .receipt dt { color:var(--ink-3); }
+    .receipt dd { margin:0; text-align:right; overflow-wrap:anywhere; }
+    .receipt dd:first-of-type { font-size:1.4rem; font-weight:600; }
     @media print {
+      .page-nav { display:none; }
       :root { color-scheme:light; }
       body { background:#fff; font-size:11px; }
       .app { display:block; background:var(--canvas); }
@@ -413,6 +479,23 @@
       .page-section { break-inside:avoid-page; }
       .table-wrap { overflow:visible; }
     }
+    .review-bar,.round-actions {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin:12px 0}
+    .review-bar {padding:14px; background:var(--panel); border:1px solid var(--line); border-radius:16px; font-size:.87rem}
+    .review-bar p {margin:4px 0}
+    #round {width:min(510px,96vw); max-height:94dvh; border:none; padding:clamp(12px,4vw,24px); border-radius:22px; background:var(--canvas); color:var(--ink); overflow-wrap:anywhere}
+    #round::backdrop {background:#031d19a8}
+    #round progress {width:100%; accent-color:#228563}
+    #round article {background:var(--panel); padding:16px; border-radius:16px; margin:12px 0; box-shadow:0 5px 12px #052e2212}
+    #round h2 {font:600 1.6rem Georgia,serif}
+    #round p,#round label {margin:9px 0; font-size:.94rem; color:var(--ink-2)}
+    #round input[type=checkbox] {width:auto; accent-color:#228563}
+    #round textarea {width:100%; height:8rem; margin:12px 0}
+    #round button {min-height:44px; white-space:normal}
+    #round .tiles {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+    #round .tiles button {background:#124839;color:#d4ffdf;min-height:58px}
+    #round .tiles button:hover {background:#206652}
+    #round select,#round input,#round textarea {font-size:16px}
+    #fxCode {padding:4px; border:0; min-width:66px}
   </style>
   <script>__PLOTLY_JS__</script>
 </head>
@@ -422,10 +505,10 @@
       <div class="brand"><span class="brand-mark" aria-hidden="true">$</span><span>Statements</span></div>
       <nav class="nav" aria-label="Dashboard sections">
         <a href="#overview"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg><span class="label">Overview</span><span class="short">Overview</span></a>
-        <a href="#net-worth"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l5-6 4 3 7-9"/><path d="M15 7h5v5"/></svg><span class="label">Net worth</span><span class="short">Worth</span></a>
-        <a href="#income-statement"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg><span class="label">Income statement</span><span class="short">Statement</span></a>
         <a href="#spending"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12z"/><path d="M15 3.8a8.5 8.5 0 0 1 5.2 5.2H15z"/></svg><span class="label">Spending</span><span class="short">Spending</span></a>
+        <a href="#net-worth"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l5-6 4 3 7-9"/><path d="M15 7h5v5"/></svg><span class="label">Net worth</span><span class="short">Worth</span></a>
         <a href="#accounts"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/></svg><span class="label">Accounts &amp; reconciliation</span><span class="short">Accounts</span></a>
+        <a href="#income-statement"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg><span class="label">Income statement</span><span class="short">Statement</span></a>
         <a href="#transactionSection"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4"/></svg><span class="label">Transactions</span><span class="short">History</span></a>
       </nav>
       <div class="sidebar-foot">
@@ -440,11 +523,18 @@
     </aside>
 
     <main class="canvas">
+      <nav class="page-nav" aria-label="Page navigation">
+        <button type="button" id="pageBack"><b aria-hidden="true">←</b> Back</button>
+        <strong id="sectionName" aria-live="polite"></strong>
+        <button type="button" id="previousSection" aria-label="Previous section"><b aria-hidden="true">‹</b></button>
+        <span id="sectionCount"></span>
+        <button type="button" id="nextSection" aria-label="Next section"><b aria-hidden="true">›</b></button>
+      </nav>
       <div class="topbar">
         <label class="search" for="searchFilter"><span hidden>Merchant or description</span><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="searchFilter" type="search" placeholder="Quick search merchants" autocomplete="off"></label>
         <div class="topbar-actions">
           <select id="timeframePreset" class="pill-select" aria-label="Timeframe"><option value="">All dates</option><option value="this">This month</option><option value="1">Last month</option><option value="2">Last 2 months</option><option value="3">Last 3 months</option><option value="6">Last 6 months</option><option value="12">Last 12 months</option><option value="ytd">Year to date</option></select>
-          <div id="currencySwitch" class="currency-switch" role="group" aria-label="Display currency" hidden><button type="button" data-currency="AUD" aria-pressed="true">AUD</button><button type="button" data-currency="CNY" aria-pressed="false">CNY</button></div>
+          <div id="currencySwitch" class="currency-switch" role="group" aria-label="Display currency" hidden></div>
           <button id="filtersToggle" class="icon-button" type="button" aria-label="Filters" aria-expanded="false" aria-controls="filterPanel"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span>Filters</span><span id="filtersSummary" class="count"></span></button>
           <span class="status __STATUS_CLASS__" title="__STATUS_LABEL__"><span class="status-text">__STATUS_LABEL__</span></span>
         </div>
@@ -464,6 +554,7 @@
           <div><h1>__PAGE_TITLE__</h1><p>__SUBTITLE__</p></div>
           <div><p id="periodLabel"></p><p id="comparisonLabel" class="comparison"></p></div>
         </div>
+        <div id="coverageReminder" class="alert warn" hidden><a href="#accounts"></a></div>
         <div class="overview">
           <div class="overview-main">
             <div class="card hero">
@@ -472,7 +563,15 @@
                   <div><p class="big" id="balanceKpi">–</p><p>Balance overview · <span id="balanceDelta"></span></p></div>
                   <div class="legend" aria-hidden="true"><span><i class="stripes" style="background-color:var(--lime)"></i>Money in</span><span><i class="stripes" style="background-color:var(--orange)"></i>Money out</span><span><i class="line" style="background:var(--series-ink)"></i>Net</span></div>
                 </div>
-                <div id="cashflowChart" aria-label="Monthly money in and money out"></div>
+                <p class="chart-hint no-print">Tap or drag to preview. Double-tap a month for transactions.</p>
+                <div class="cashflow-plot">
+                  <div id="cashflowChart" aria-label="Monthly money in and money out"></div>
+                  <div id="cashflowSurface" aria-hidden="true"></div>
+                </div>
+                <div class="month-action no-print">
+                  <label for="monthDetail">Monthly transactions</label>
+                  <select id="monthDetail"></select>
+                </div>
               </div>
               <div class="hero-stats">
                 <button id="incomeKpiButton" class="stat" type="button"><span>Money in</span><strong id="incomeKpi">$0</strong><small id="incomeDelta"></small></button>
@@ -533,43 +632,43 @@
             </div>
           </div>
         </div>
-        <p class="chart-hint">Tap any bar, point, figure or row to see the transactions behind it.</p>
+
         <p class="footnote">Money in is income and cashback. Money out is spending net of refunds. Transfers between accounts are excluded from both; a transfer you recategorise on the Transactions table (for example rent paid by transfer) is counted by its new category.</p>
       </section>
 
       <section id="net-worth" class="page-section">
         <div class="section-title"><h2>Net worth</h2><p id="netWorthNote">Bank cash and investments. The filters above do not apply here.</p></div>
         <div id="netWorthAlerts" class="alerts"></div>
-        <div class="nw-hero">
+        <div class="nw-hero" id="netWorthHero">
           <div class="card">
-            <div class="card-head"><div><h2>Net worth today</h2><p id="netWorthAsOf"></p></div></div>
+            <div class="card-head"><div><h2 id="netWorthTitle">Net worth today</h2><p id="netWorthAsOf"></p></div></div>
             <p class="big" id="netWorthTotal">–</p>
             <div class="nw-split">
               <div><span><i class="swatch" style="background:var(--lime)"></i>Cash</span><strong id="netWorthCash">–</strong></div>
               <div><span><i class="swatch" style="background:var(--orange)"></i>Investments</span><strong id="netWorthInvested">–</strong></div>
             </div>
           </div>
-          <div class="card">
+          <div class="card" id="netWorthBridgeCard">
             <div class="card-head"><div><h2>Where the change came from</h2><p id="netWorthBridgeNote"></p></div><select id="netWorthYear" class="nw-year" aria-label="Year"></select></div>
             <dl id="netWorthBridge" class="nw-bridge"></dl>
           </div>
         </div>
-        <div class="card chart-card"><div class="card-head"><div><h2>Net worth by month</h2><p>Cash and investments at each month end</p></div></div><div id="netWorthChart" aria-label="Net worth by month"></div></div>
-        <div class="card chart-card"><div class="card-head"><div><h2>Savings and investment returns</h2><p>How much each month added from saving, and from markets</p></div></div><div id="netWorthFlowChart" aria-label="Monthly savings and investment returns"></div></div>
-        <div class="card section">
+        <div class="card chart-card" id="netWorthHistoryCard"><div class="card-head"><div><h2>Net worth by month</h2><p id="netWorthHistoryNote">Cash and investments at each month end</p></div></div><div id="netWorthChart" aria-label="Net worth by month"></div></div>
+        <div class="card chart-card" id="netWorthFlowCard"><div class="card-head"><div><h2>Savings and investment returns</h2><p>How much each month added from saving, and from markets</p></div></div><div id="netWorthFlowChart" aria-label="Monthly savings and investment returns"></div></div>
+        <div class="card section" id="netWorthHoldingsCard">
           <div class="card-head"><div><h2>Holdings</h2><p id="holdingsNote"></p></div></div>
-          <div class="table-wrap"><table><thead><tr><th>Holding</th><th>Account</th><th class="num">Units</th><th class="num">Price</th><th>Price date</th><th class="num">Value</th><th class="num">Share</th></tr></thead><tbody id="holdingsBody"></tbody></table></div>
+          <div class="table-wrap"><table><thead><tr><th>Holding</th><th>Account</th><th class="num">Units</th><th class="num" id="holdingsPrice">Price</th><th id="holdingsDateLabel">Price date</th><th class="num">Value</th><th class="num" id="holdingsExtra">Share</th></tr></thead><tbody id="holdingsBody"></tbody></table></div>
         </div>
         <div class="card section" id="investmentStatementCard" hidden>
-          <div class="card-head"><div><h2>Verified investment statements</h2><p>Broker-reported historical snapshots in their original currencies. The live portfolio valuation uses the Investment project.</p></div></div>
+          <div class="card-head"><div><h2>Verified investment statements</h2><p id="investmentStatementNote">Broker-reported historical snapshots in their original currencies. The live portfolio valuation uses the Investment project.</p></div></div>
           <div class="table-wrap"><table><thead><tr><th>Broker account</th><th>Statement period</th><th class="num">Closing value</th><th class="num">Holdings</th><th>Verification</th></tr></thead><tbody id="investmentStatementBody"></tbody></table></div>
         </div>
-        <p class="footnote">Investment returns are the change in value of the units held, from price moves and exchange rates, using Yahoo daily closes. Buying shares moves money from cash to investments, so it counts as neither savings nor returns. Savings is the rest of the change in net worth: what you kept from income after spending. Dividends paid into a broker's cash are not tracked yet. An account that first appears in a month counts as that month's savings.</p>
+        <p id="netWorthMethod" class="footnote">Investment returns are the change in value of the units held, from price moves and exchange rates, using Yahoo daily closes. Buying shares moves money from cash to investments, so it counts as neither savings nor returns. Savings is the rest of the change in net worth: what you kept from income after spending. Dividends paid into a broker's cash are not tracked yet. An account that first appears in a month counts as that month's savings.</p>
       </section>
 
       <section id="income-statement" class="page-section">
         <div class="card section">
-          <div class="card-head"><div><h2>Income statement</h2><p>Monthly income and spending by category for the selected filters</p></div><button id="exportStatement" class="secondary no-print" type="button">Export CSV</button></div>
+          <div class="card-head"><div><h2>Income statement</h2><p>Choose a month for its summary or an amount for its transactions.</p></div><button id="exportStatement" aria-label="Export income statement CSV" class="secondary no-print" type="button">Export CSV</button></div>
           <div class="table-wrap"><table class="statement-table"><thead id="statementHead"></thead><tbody id="statementBody"></tbody></table></div>
         </div>
       </section>
@@ -593,9 +692,9 @@
 
       <section id="accounts" class="page-section">
         <div class="section-title"><h2>Accounts &amp; reconciliation</h2><p id="qualitySummary"></p></div>
+        <div id="coverageAlerts" class="alerts"></div>
         <div id="accountCards" class="accounts"></div>
         <div class="card chart-card"><div class="card-head"><div><h2>Account balance</h2><p>Daily balance rebuilt from each statement</p></div></div><div id="balanceChart" class="chart" aria-label="Account balance history"></div></div>
-        <div id="coverageAlerts" class="alerts"></div>
         <div class="card section">
           <div class="card-head"><div><h2>Statement register</h2><p>Every imported statement period, checked against its printed balances</p></div></div>
           <div class="table-wrap"><table><thead><tr><th>Account</th><th>Period</th><th class="num">Opening balance</th><th class="num">Credits</th><th class="num">Debits</th><th class="num">Closing balance</th><th class="num">Difference</th><th class="num">Transactions</th><th>Status</th></tr></thead><tbody id="registerBody"></tbody></table></div>
@@ -615,7 +714,11 @@
       </section>
 
       <section id="transactionSection" class="card section">
-        <div class="card-head"><div><h2>Transaction drill-down</h2><p id="transactionSummary"></p><p id="saveStatus" class="save-status" role="status">Category changes save automatically.</p><label class="merchant-rule-label"><input id="applyMerchantRule" type="checkbox"> Apply category to all existing transactions from this merchant</label><label class="merchant-rule-label"><input id="applyFutureRule" type="checkbox"> Also apply expense choices to future imports from the same merchant</label></div><div class="pager"><button id="exportTransactions" class="secondary" type="button">Export CSV</button><select id="mobileSort" class="mobile-sort" aria-label="Sort transactions"><option value="date:desc">Newest first</option><option value="date:asc">Oldest first</option><option value="amount:desc">Largest amount</option><option value="merchant:asc">Merchant A–Z</option></select><button id="reviewQueueToggle" class="secondary" type="button">Show review queue</button><button id="prevPage" class="secondary" type="button">Previous</button><span id="pageLabel"></span><button id="nextPage" class="secondary" type="button">Next</button></div></div>
+        <div class="card-head"><div><h2>Transaction drill-down</h2><p id="transactionSummary"></p><p id="saveStatus" class="save-status" role="status">Read-only · Use Dashboard.command → Edit to save locally.</p><label class="merchant-rule-label"><input id="applyMerchantRule" type="checkbox"> Apply category to all existing transactions from this merchant</label><label class="merchant-rule-label"><input id="applyFutureRule" type="checkbox"> Also apply expense choices to future imports from the same merchant</label></div><div class="pager"><button id="exportTransactions" aria-label="Export transactions CSV" class="secondary" type="button">Export CSV</button><select id="mobileSort" class="mobile-sort" aria-label="Sort transactions"><option value="date:desc">Newest first</option><option value="date:asc">Oldest first</option><option value="amount:desc">Largest amount</option><option value="merchant:asc">Merchant A–Z</option></select><button id="reviewQueueToggle" class="secondary" type="button">Show review queue</button><button id="prevPage" class="secondary" type="button">Previous</button><span id="pageLabel"></span><button id="nextPage" class="secondary" type="button">Next</button></div></div>
+        <div id="reviewSelection" class="pager" hidden>
+          <select id="selectedCategory" aria-label="Category for selected expenses"></select>
+          <button id="saveSelection" type="button" class="secondary" disabled>Apply to selected expenses</button>
+        </div>
         <div class="table-wrap"><table><thead><tr><th class="sortable" data-sort="date" aria-sort="descending"><button type="button" class="sort-button">Date <span class="sort-indicator" aria-hidden="true">▼</span></button></th><th class="sortable" data-sort="account" aria-sort="none"><button type="button" class="sort-button">Account <span class="sort-indicator" aria-hidden="true"></span></button></th><th class="sortable" data-sort="merchant" aria-sort="none"><button type="button" class="sort-button">Merchant <span class="sort-indicator" aria-hidden="true"></span></button></th><th class="sortable" data-sort="kind" aria-sort="none"><button type="button" class="sort-button">Type <span class="sort-indicator" aria-hidden="true"></span></button></th><th class="sortable" data-sort="category" aria-sort="none"><button type="button" class="sort-button">Category <span class="sort-indicator" aria-hidden="true"></span></button></th><th class="sortable" data-sort="subcategory" aria-sort="none"><button type="button" class="sort-button">Subcategory <span class="sort-indicator" aria-hidden="true"></span></button></th><th class="sortable num" data-sort="debit" aria-sort="none"><button type="button" class="sort-button">Debit <span class="sort-indicator" aria-hidden="true"></span></button></th><th class="sortable num" data-sort="credit" aria-sort="none"><button type="button" class="sort-button">Credit <span class="sort-indicator" aria-hidden="true"></span></button></th><th class="sortable" data-sort="confidence" aria-sort="none"><button type="button" class="sort-button">Confidence <span class="sort-indicator" aria-hidden="true"></span></button></th><th class="sortable" data-sort="source_page" aria-sort="none"><button type="button" class="sort-button">Source <span class="sort-indicator" aria-hidden="true"></span></button></th></tr></thead><tbody id="transactionBody"></tbody></table></div>
         <div class="pager pager-bottom"><button id="prevPage2" class="secondary" type="button">Previous</button><span id="pageLabel2"></span><button id="nextPage2" class="secondary" type="button">Next</button></div>
       </section>
@@ -624,10 +727,10 @@
   </div>
   <div id="sheetBackdrop" class="sheet-backdrop"></div>
   <aside id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
-    <div class="sheet-head"><div><h2 id="sheetTitle"></h2><p id="sheetSubtitle"></p></div><button id="sheetClose" class="sheet-close" type="button" aria-label="Close">×</button></div>
+    <div class="sheet-head"><button id="sheetBack" type="button">← Back</button><div><h2 id="sheetTitle"></h2><p id="sheetSubtitle"></p></div><button id="sheetClose" class="sheet-close" type="button" aria-label="Close">×</button></div>
     <div id="sheetStats" class="sheet-stats"></div>
     <div id="sheetBody" class="sheet-body"></div>
-    <div class="sheet-actions"><button id="sheetFilter" class="secondary" type="button">Filter dashboard</button><button id="sheetTransactions" type="button">Open in Transactions</button></div>
+    <div class="sheet-actions" id="sheetActions"><button id="sheetFilter" class="secondary" type="button">Filter dashboard</button><button id="sheetTransactions" type="button">Open in Transactions</button></div>
   </aside>
 
   <script>
@@ -635,10 +738,8 @@
     const statements = __STATEMENTS_JSON__;
     const categoryOptions = __CATEGORY_OPTIONS_JSON__;
     const netWorth = __NET_WORTH_JSON__;
-    // Amounts are stored in AUD. The AUD/CNY switch rescales every amount in
-    // place at the build's AUD/CNY rate and swaps the formatters and chart prefixes.
-    const CURRENCY_SYMBOL = {AUD:'$', CNY:'¥'};
-    const audRates = {AUD:1, CNY:netWorth.fx?.CNY?.audRate || null};
+    let webEditor=false, refreshRound=()=>{};
+    const CURRENCY_SYMBOL = {AUD:'$'};
     let displayCurrency = 'AUD';
     const moneyFormat = (code, extra={}) => new Intl.NumberFormat(code==='CNY' ? 'zh-CN' : 'en-AU', Object.assign({style:'currency', currency:code}, extra));
     let currency = moneyFormat('AUD');
@@ -657,9 +758,23 @@
     let lastStatement = null;
 
     const byId = id => document.getElementById(id);
+    const nativeDashboard = window.webkit?.messageHandlers?.monthlyLedgerDashboard;
+    if (nativeDashboard) {
+      document.documentElement.classList.add('ledger-ios');
+      byId('saveStatus').textContent='Category changes save automatically.';
+      byId('netWorthTitle').textContent='Tracked net worth';
+      byId('applyMerchantRule').nextSibling.textContent=' Also update unreviewed matches on this account and payment type';
+      byId('applyFutureRule').nextSibling.textContent=' Remember this merchant for future expenses on this account';
+    }
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    const sum = (rows, field) => rows.reduce((total,row) => total + Number(row[field] || 0), 0);
-    const groupSum = (rows, keyFn, valueFn) => rows.reduce((result,row) => { const key=keyFn(row); result[key]=(result[key]||0)+valueFn(row); return result; }, {});
+    // Accumulate exact AUD cents as integers
+    // before display FX. Preserve any fractional desktop measurements.
+    function addSource(a,b) {
+      const x=Math.round(a*100), y=Math.round(b*100);
+      return x/100===a && y/100===b && Number.isSafeInteger(x+y) ? (x+y)/100 : a+b;
+    }
+    const sum = (rows, field) => rows.reduce((total,row) => addSource(total,Number(row[field] || 0)), 0);
+    const groupSum = (rows, keyFn, valueFn) => rows.reduce((result,row) => { const key=keyFn(row); result[key]=addSource(result[key]||0,valueFn(row)); return result; }, Object.create(null));
     const localDate = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
     const parseDate = value => { const [y,m,d]=String(value).split('-').map(Number); return new Date(y,(m||1)-1,d||1); };
     const addDays = (value, days) => { const d=parseDate(value); d.setDate(d.getDate()+days); return localDate(d); };
@@ -667,7 +782,8 @@
     const fmtDay = value => value ? dayName.format(parseDate(value)) : '';
     const normalize = text => String(text||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
     const moneyCell = (value, extra='', attrs='') => `<td class="num ${extra} ${value < -0.005 ? 'neg' : ''}"${attrs}>${accounting.format(value)}</td>`;
-    const allDates = transactions.map(row => row.date).filter(Boolean).sort();
+    const statementDates = netWorth.valuationSource === 'statements' ? statements.flatMap(row => [row.statement_start,row.statement_end]) : [];
+    const allDates = transactions.map(row => row.date).concat(statementDates).filter(Boolean).sort();
     const firstDate = allDates[0] || '', lastDate = allDates[allDates.length-1] || '';
     const accounts = [...new Set(statements.map(row => row.account).concat(transactions.map(row => row.account)).filter(Boolean))].sort();
 
@@ -675,9 +791,12 @@
     // parser's transaction kind, so a transfer recategorised as Rent becomes
     // spending and a purchase recategorised as Transfers drops out.
     function flowOf(row) {
-      const manual=row.category_source==='dashboard_manual', isCredit=Number(row.credit)>0;
-      if (manual && row.category==='Transfers') return 'transfer';
+      const manual=row.category_source==='dashboard_manual' || row.category_source==='merchant_rule';
+      const isCredit=Number(row.credit)>0;
+      if (row.category==='Uncategorised' && row.kind==='unknown') return 'pending';
+      if (manual && (row.category==='Transfers' || row.category==='Investments')) return 'transfer';
       if (manual && row.category==='Income') return isCredit ? 'income' : 'expense';
+      if (row.kind==='unknown') return manual ? (isCredit ? 'refund' : 'expense') : 'pending';
       if (TRANSFER_KINDS.has(row.kind)) return manual ? (isCredit ? 'refund' : 'expense') : 'transfer';
       if (row.kind==='expense') return isCredit ? 'refund' : 'expense';
       if (row.kind==='refund') return 'refund';
@@ -753,7 +872,7 @@
 
     function filteredRows(range=currentRange()) {
       const account=byId('accountFilter').value, category=byId('categoryFilter').value, kind=byId('kindFilter').value, query=byId('searchFilter').value.trim().toLowerCase();
-      return transactions.filter(row => (!range.start || row.date>=range.start) && (!range.end || row.date<=range.end) && (!account || row.account===account) && (!category || row.category===category) && (!kind || row.kind===kind) && (!query || `${row.merchant} ${row.raw_description}`.toLowerCase().includes(query)));
+      return transactions.filter(row => (!selection || selection.rows.has(row)) && (!range.start || row.date>=range.start) && (!range.end || row.date<=range.end) && (!account || row.account===account) && (!category || row.category===category) && (!kind || row.kind===kind) && (!query || `${row.merchant} ${row.raw_description}`.toLowerCase().includes(query)));
     }
     function selectedStatements() { const account=byId('accountFilter').value; return statements.filter(row => !account || row.account===account); }
 
@@ -771,7 +890,7 @@
         let balance=Number(statement.opening_balance);
         points.set(statement.statement_start, balance);
         const daily=groupSum(byPeriod[`${statement.account}|${statement.statement_start}|${statement.statement_end}`]||[], row=>row.date, row=>Number(row.signed_amount||0));
-        Object.keys(daily).sort().forEach(day => { balance+=daily[day]; points.set(day, Math.round(balance*100)/100); });
+        Object.keys(daily).sort().forEach(day => { balance=addSource(balance,daily[day]); points.set(day, Math.round(balance*100)/100); });
         if (statement.closing_balance!==null && statement.closing_balance!==undefined && statement.closing_balance!=='') points.set(statement.statement_end, Number(statement.closing_balance));
       });
       Object.keys(result).forEach(account => { result[account]=[...result[account].entries()].sort((a,b)=>a[0].localeCompare(b[0])); });
@@ -786,7 +905,7 @@
     }
     function totalBalanceAt(accountList, day) {
       const values=accountList.map(account=>balanceAt(account,day)).filter(value=>value!==undefined);
-      return values.length && !values.includes(null) ? values.reduce((a,b)=>a+b,0) : null;
+      return values.length && !values.includes(null) ? values.reduce(addSource,0) : null;
     }
 
     function deltaText(current, previous, higherIsGood=true, asPoints=false) {
@@ -798,7 +917,7 @@
       return `<span class="delta ${good?'good':'bad'}">${up?'↗':'↘'} ${amount}</span><span class="vs"> vs prior period</span>`;
     }
     function totals(rows) {
-      const income=rows.reduce((t,row)=>t+incomeValue(row),0), spend=rows.reduce((t,row)=>t+spendValue(row),0);
+      const income=rows.reduce((t,row)=>addSource(t,incomeValue(row)),0), spend=rows.reduce((t,row)=>addSource(t,spendValue(row)),0);
       return {income, spend, net:income-spend, rate: income>0 ? (income-spend)/income : null};
     }
 
@@ -864,13 +983,72 @@
       }
       return layout;
     }
-    // Charts are written with $ formats; in CNY they show ¥ instead.
+    // Display uses one dated cross rate for every AUD period. Keep
+    // filters, reconciliation, category rules and source exports in AUD.
+    let ledgerRatio = null;
+    let chartMoney = currency;
+    function setLedgerCurrency(code, quote, aud) {
+      if (ledgerRatio?.quote===quote && ledgerRatio?.aud===aud && displayCurrency===code) return;
+      if (!ledgerRatio && code==='AUD') return;
+      closeSheet();
+      if (nativeDashboard) {
+        const pages=visits.slice(0,position+1).filter(visit=>!visit.detail);
+        visits.splice(0,visits.length,...pages);
+        position=pages.length-1;
+        byId('pageBack').disabled=!position;
+      } else {
+        // Browser history stores visit indexes. Keep those indexes intact.
+        for (const visit of visits) {
+          if (visit.detail?.facts) {
+            visit.detail=null;
+            visit.depth=0;
+          } else if (visit.detail) delete visit.detail.extraStat;
+        }
+      }
+      displayCurrency=code;
+      ledgerRatio={quote,aud};
+      chartMoney=moneyFormat(code);
+      const digits=chartMoney.resolvedOptions().maximumFractionDigits;
+      const scale=10n**BigInt(digits);
+      // Convert the completed AUD amount once. Decimal integer arithmetic
+      // keeps half-minor-unit ties exact, including zero-decimal currencies.
+      const convert=value=>{
+        // Remove binary summation noise from cent-denominated totals while
+        // retaining genuine fractional cents in averages.
+        const absolute=Math.abs(value);
+        const cents=Math.round(absolute*100);
+        const source=Math.abs(absolute*100-cents)<1e-6 ? cents/100 : absolute;
+        const [whole,fraction='']=source.toString().split('.');
+        if (!/^\d+$/.test(whole+fraction)) return Number(value)*Number(quote)/Number(aud);
+        const divisor=aud*10n**BigInt(fraction.length);
+        const numerator=BigInt(whole+fraction)*quote*scale;
+        const minor=(2n*numerator+divisor)/(2n*divisor);
+        return (value<0?-1:1)*Number(minor)/Number(scale);
+      };
+      const wrapper=formatter=>({format:value=>formatter.format(convert(value))});
+      currency=wrapper(chartMoney);
+      accounting=wrapper(moneyFormat(code,{currencySign:'accounting'}));
+      render();
+    }
+
+    // Chart data is copied before display conversion.
     function plot(id, traces, layout, config) {
       if (displayCurrency!=='AUD') {
-        const symbol=CURRENCY_SYMBOL[displayCurrency];
+        const symbol=displayCurrency+' ';
+        if (ledgerRatio) {
+          const factor=Number(ledgerRatio.quote)/Number(ledgerRatio.aud);
+          traces=traces.map(trace=>{
+            const axis=trace.orientation==='h'?'x':'y';
+            const result={...trace,[axis]:trace[axis].map(v=>v==null?v:v*factor)};
+            result.hovertext=trace[axis].map(v=>v==null?'–':currency.format(v));
+            result.hovertemplate=trace.hovertemplate?.replace(/%\{[xy]:\$,\.\df\}/g,'%{hovertext}')
+              ?? '%{hovertext}<extra>%{fullData.name}</extra>';
+            return result;
+          });
+        }
         traces=traces.map(trace=>trace.hovertemplate ? Object.assign({}, trace, {hovertemplate:trace.hovertemplate.replace(/%\{([^:}]+):\$/g, `${symbol}%{$1:`)}) : trace);
         layout=Object.assign({}, layout);
-        ['xaxis','yaxis'].forEach(axis=>{ if (layout[axis]?.tickprefix==='$') layout[axis]=Object.assign({}, layout[axis], {tickprefix:symbol}); });
+        ['xaxis','yaxis'].forEach(axis=>{ if (layout[axis]?.tickprefix===CURRENCY_SYMBOL.AUD) layout[axis]=Object.assign({}, layout[axis], {tickprefix:symbol}); });
       }
       return Plotly.react(id, traces, layout, config);
     }
@@ -894,15 +1072,16 @@
 
       // Money in vs money out (hero chart)
       const income=groupSum(rows,row=>row.month,incomeValue), spend=groupSum(rows,row=>row.month,spendValue);
+      resetCashflowPreview();
       plot('cashflowChart',[
         {name:'Money in',x:months,y:months.map(m=>income[m]||0),customdata:months,type:'bar',marker:{color:lime,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money in</extra>'},
         {name:'Money out',x:months,y:months.map(m=>spend[m]||0),customdata:months,type:'bar',marker:{color:orange,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money out</extra>'},
         {name:'Net savings',x:months,y:months.map(m=>(income[m]||0)-(spend[m]||0)),customdata:months,type:'scatter',mode:'lines+markers',line:{color:t.line,width:1.5},marker:{size:7,color:t.panel,line:{color:t.line,width:2}},hovertemplate:'%{y:$,.2f}<extra>Net</extra>'}
-      ], baseLayout('',{margin:{l:44,r:8,t:10,b:30},barmode:'group',bargap:.28,bargroupgap:.08,hovermode:'x unified',xaxis:{gridcolor:t.panel,type:'date',tickformat:'%b',dtick:'M1',hoverformat:'%B %Y'},yaxis:{gridcolor:t.grid,griddash:'dot',tickprefix:'$',tickformat:'~s',zeroline:true,zerolinecolor:t.line2}}), plotConfig);
+      ], baseLayout('',{margin:{l:44,r:8,t:10,b:30},barmode:'group',bargap:.28,bargroupgap:.08,hoverdistance:-1,hovermode:'x unified',xaxis:{gridcolor:t.panel,type:'date',tickformat:'%b',dtick:'M1',hoverformat:'%B %Y'},yaxis:{gridcolor:t.grid,griddash:'dot',tickprefix:'$',tickformat:'~s',zeroline:true,zerolinecolor:t.line2}}), plotConfig);
 
       // Category share
       const categories=Object.entries(groupSum(spendRows(rows),row=>row.category,spendValue)).filter(x=>x[1]>0.005).sort((a,b)=>a[1]-b[1]);
-      const spendTotal=categories.reduce((t,x)=>t+x[1],0);
+      const spendTotal=categories.reduce((t,x)=>addSource(t,x[1]),0);
       plot('categoryChart',[{x:categories.map(x=>x[1]),y:categories.map(x=>x[0]),type:'bar',orientation:'h',marker:{color:categories.map(x=>categoryColor(x[0])),pattern:stripes(t)},text:categories.map(x=>spendTotal?`${(x[1]/spendTotal*100).toFixed(0)}%`:''),textposition:'outside',cliponaxis:false,textfont:{color:t.ink2},hovertemplate:'%{y}<br>%{x:$,.2f}<extra></extra>'}],baseLayout('',{margin:{l:140,r:44,t:10,b:36},xaxis:{tickprefix:'$',gridcolor:t.grid,griddash:'dot',tickformat:'~s'},yaxis:{gridcolor:t.panel,automargin:true,tickfont:{color:t.ink2}}}),plotConfig);
 
       // Category trend (top five categories + other)
@@ -921,22 +1100,23 @@
 
     function lineValues(rows, keyFn, valueFn) {
       const lines={};
-      rows.forEach(row => { const key=keyFn(row), line=lines[key] ||= {}; line[row.month]=(line[row.month]||0)+valueFn(row); });
+      rows.forEach(row => { const key=keyFn(row), line=lines[key] ||= {}; line[row.month]=addSource(line[row.month]||0,valueFn(row)); });
       return lines;
     }
     function renderIncomeStatement(rows, range) {
       const months=monthsIn(range), count=Math.max(1,months.length);
+      byId('monthDetail').innerHTML='<option value="">Choose month</option>'+[...months].reverse().map(month=>`<option value="${month}">${esc(fmtMonth(month))}</option>`).join('');
       const incomeLines=lineValues(rows.filter(row=>row.flow==='income'), incomeLabel, incomeValue);
       const spendLines=lineValues(spendRows(rows), row=>row.category||'Uncategorised', spendValue);
-      const rowTotal=line=>months.reduce((t,m)=>t+(line[m]||0),0);
+      const rowTotal=line=>months.reduce((t,m)=>addSource(t,line[m]||0),0);
       const sortLines=lines=>Object.entries(lines).sort((a,b)=>rowTotal(b[1])-rowTotal(a[1]));
-      const sumLines=lines=>{ const total={}; Object.values(lines).forEach(line=>months.forEach(m=>{ total[m]=(total[m]||0)+(line[m]||0); })); return total; };
+      const sumLines=lines=>{ const total={}; Object.values(lines).forEach(line=>months.forEach(m=>{ total[m]=addSource(total[m]||0,line[m]||0); })); return total; };
       const incomeTotal=sumLines(incomeLines), spendTotal=sumLines(spendLines), net={}, rate={};
       months.forEach(m => { net[m]=(incomeTotal[m]||0)-(spendTotal[m]||0); rate[m]=(incomeTotal[m]||0)>0 ? net[m]/incomeTotal[m] : null; });
       const totalRate=rowTotal(incomeTotal)>0 ? rowTotal(net)/rowTotal(incomeTotal) : null;
-      const cells=(line, drill='') => months.map(m=>moneyCell(line[m]||0, drill?'drill':'', drill?` data-drill="${drill}" data-month="${m}"`:'')).join('')+moneyCell(rowTotal(line), drill?'total drill':'total', drill?` data-drill="${drill}" data-month=""`:'')+moneyCell(rowTotal(line)/count);
+      const cells=(line, drill='') => months.map(m=>moneyCell(line[m]||0, drill?'drill':'', drill?` data-drill="${drill}" data-month="${m}"`:'')).join('')+moneyCell(rowTotal(line), drill?'total drill':'total', drill?` data-drill="${drill}" data-month=""`:'')+moneyCell(rowTotal(line)/count,'drill',` data-drill="${drill}" data-month=""`);
       const width=months.length+3;
-      byId('statementHead').innerHTML=`<tr><th>Line item</th>${months.map(m=>`<th class="num">${esc(fmtMonth(m))}</th>`).join('')}<th class="num total">Total</th><th class="num">Monthly avg</th></tr>`;
+      byId('statementHead').innerHTML=`<tr><th>Line item</th>${months.map(m=>`<th class="num"><button class="link" data-drill="month|" data-month="${m}">${esc(fmtMonth(m))} ›</button></th>`).join('')}<th class="num total"><button class="link" data-drill="month|" data-month="">Total ›</button></th><th class="num">Monthly avg</th></tr>`;
       const lineRow=([label,line], isSpend) => { const drill=`${isSpend?'spend':'income'}|${esc(label)}`; return `<tr><td class="indent"><button type="button" class="link drill-link" data-drill="${drill}" data-month="">${esc(label)}</button></td>${cells(line, drill)}</tr>`; };
       const body=[
         `<tr class="group"><td colspan="${width}">Income</td></tr>`,
@@ -946,22 +1126,22 @@
         ...(Object.keys(spendLines).length ? sortLines(spendLines).map(entry=>lineRow(entry,true)) : [`<tr><td class="indent" colspan="${width}">No spending in this period</td></tr>`]),
         `<tr class="subtotal"><td>Total spending</td>${cells(spendTotal,'spend|')}</tr>`,
         `<tr class="grand"><td>Net savings</td>${cells(net,'net|')}</tr>`,
-        `<tr class="ratio"><td>Savings rate</td>${months.map(m=>`<td class="num">${rate[m]===null?'–':`${(rate[m]*100).toFixed(1)}%`}</td>`).join('')}<td class="num total">${totalRate===null?'–':`${(totalRate*100).toFixed(1)}%`}</td><td class="num"></td></tr>`
+        `<tr class="ratio"><td>Savings rate</td>${months.map(m=>`<td class="num drill" data-drill="net|" data-month="${m}">${rate[m]===null?'–':`${(rate[m]*100).toFixed(1)}%`}</td>`).join('')}<td class="num total drill" data-drill="net|" data-month="">${totalRate===null?'–':`${(totalRate*100).toFixed(1)}%`}</td><td class="num"></td></tr>`
       ];
       byId('statementBody').innerHTML=body.join('');
       lastStatement={months, sections:[['Income',sortLines(incomeLines)],['Total income',[['',incomeTotal]]],['Spending',sortLines(spendLines)],['Total spending',[['',spendTotal]]],['Net savings',[['',net]]]], rowTotal, count};
     }
 
     function renderCategoryTable(rows, priorRows, range) {
-      const months=Math.max(1,monthsIn(range).length), spend=spendRows(rows), total=spend.reduce((t,row)=>t+spendValue(row),0);
+      const months=Math.max(1,monthsIn(range).length), spend=spendRows(rows), total=spend.reduce((t,row)=>addSource(t,spendValue(row)),0);
       const prior=priorRows ? groupSum(spendRows(priorRows),row=>row.category,spendValue) : null;
       const grouped={}; spend.forEach(row => { (grouped[row.category] ||= []).push(row); });
       const body=Object.entries(grouped).map(([category,items]) => {
-        const value=items.reduce((t,row)=>t+spendValue(row),0), merchantSpend=groupSum(items,row=>row.merchant,spendValue);
+        const value=items.reduce((t,row)=>addSource(t,spendValue(row)),0), merchantSpend=groupSum(items,row=>row.merchant,spendValue);
         return {category,value,count:items.filter(row=>row.flow==='expense').length,share:total?value/total:0,prior:prior?(prior[category]||0):null,top:Object.entries(merchantSpend).sort((a,b)=>b[1]-a[1])[0]?.[0]||''};
       }).sort((a,b)=>b.value-a.value);
       const change=row => { if (row.prior===null) return '<td class="num">–</td>'; if (Math.abs(row.prior)<0.005) return '<td class="num"><span class="badge">New</span></td>'; const diff=(row.value-row.prior)/Math.abs(row.prior); return `<td class="num"><span class="delta ${diff>0.005?'bad':diff<-0.005?'good':'flat'}">${diff>0?'▲':diff<0?'▼':''} ${Math.abs(diff*100).toFixed(1)}%</span></td>`; };
-      byId('categoryBody').innerHTML=body.map(row=>`<tr><td><span class="swatch" style="background:${categoryColor(row.category)}"></span><button type="button" class="link drill-link" data-drill="spend|${esc(row.category)}" data-month="">${esc(row.category)}</button></td>${moneyCell(row.value)}<td class="num">${(row.share*100).toFixed(1)}%</td>${row.prior===null?'<td class="num">–</td>':moneyCell(row.prior)}${change(row)}${moneyCell(row.value/months)}<td class="num">${integer.format(row.count)}</td><td>${esc(row.top)}</td></tr>`).join('') + (body.length ? `<tr class="subtotal"><td>Total spending</td>${moneyCell(total)}<td class="num">100.0%</td>${prior?moneyCell(Object.values(prior).reduce((a,b)=>a+b,0)):'<td class="num">–</td>'}<td></td>${moneyCell(total/months)}<td class="num">${integer.format(body.reduce((t,row)=>t+row.count,0))}</td><td></td></tr>` : '<tr><td colspan="8" class="empty">No spending matches the filters.</td></tr>');
+      byId('categoryBody').innerHTML=body.map(row=>`<tr><td><span class="swatch" style="background:${categoryColor(row.category)}"></span><button type="button" class="link drill-link" data-drill="spend|${esc(row.category)}" data-month="">${esc(row.category)}</button></td>${moneyCell(row.value)}<td class="num">${(row.share*100).toFixed(1)}%</td>${row.prior===null?'<td class="num">–</td>':moneyCell(row.prior)}${change(row)}${moneyCell(row.value/months)}<td class="num">${integer.format(row.count)}</td><td>${esc(row.top)}</td></tr>`).join('') + (body.length ? `<tr class="subtotal"><td>Total spending</td>${moneyCell(total)}<td class="num">100.0%</td>${prior?moneyCell(Object.values(prior).reduce(addSource,0)):'<td class="num">–</td>'}<td></td>${moneyCell(total/months)}<td class="num">${integer.format(body.reduce((t,row)=>t+row.count,0))}</td><td></td></tr>` : '<tr><td colspan="8" class="empty">No spending matches the filters.</td></tr>');
     }
 
     function renderRecurring(rows, range) {
@@ -971,7 +1151,7 @@
         const seen=new Set(items.map(row=>row.month)); if (seen.size<3) return null;
         const amounts=items.map(row=>Number(row.debit)).sort((a,b)=>a-b), median=amounts[Math.floor(amounts.length/2)];
         const fixed=amounts.every(value=>Math.abs(value-median)<=Math.max(1,median*0.1));
-        const total=amounts.reduce((a,b)=>a+b,0), categories=groupSum(items,row=>row.category,()=>1);
+        const total=amounts.reduce(addSource,0), categories=groupSum(items,row=>row.category,()=>1);
         return {merchant:items[items.length-1].merchant, category:Object.entries(categories).sort((a,b)=>b[1]-a[1])[0][0], fixed, months:seen.size, median, perMonth:total/months, last:items.map(row=>row.date).sort().pop()};
       }).filter(Boolean).sort((a,b)=>Number(b.fixed)-Number(a.fixed)||b.perMonth-a.perMonth);
       const fixedTotal=items.filter(item=>item.fixed).reduce((t,item)=>t+item.perMonth,0);
@@ -986,7 +1166,7 @@
     function renderOverviewCards(rows, priorRows, recurring, range) {
       // Cost analysis: the biggest categories in the period plus everything else.
       const spend=spendRows(rows), byCategory=Object.entries(groupSum(spend,row=>row.category||'Uncategorised',spendValue)).filter(x=>x[1]>0.005).sort((a,b)=>b[1]-a[1]);
-      const total=byCategory.reduce((t,x)=>t+x[1],0), shown=byCategory.slice(0,6), rest=byCategory.slice(6), restTotal=rest.reduce((t,x)=>t+x[1],0);
+      const total=byCategory.reduce((t,x)=>addSource(t,x[1]),0), shown=byCategory.slice(0,6), rest=byCategory.slice(6), restTotal=rest.reduce((t,x)=>addSource(t,x[1]),0);
       const parts=shown.map(([category,value])=>({category,value,color:categoryColor(category)})).concat(restTotal>0.005?[{category:'Other',value:restTotal,color:cssVar('--series-other'),other:rest.map(x=>x[0])}]:[]);
       byId('costTotal').textContent=currency.format(total);
       byId('costSegments').innerHTML=parts.length ? parts.map(part=>`<i class="stripes" style="flex:${Math.max(part.value/total,.02).toFixed(4)} 1 0;background-color:${part.color}" title="${esc(part.category)}"></i>`).join('') : '<i style="flex:1;background:var(--panel-alt)"></i>';
@@ -1025,59 +1205,189 @@
         return `<button type="button" class="wallet ${index?'alt':''}" data-account="${esc(account)}"><span class="row"><span>Closing balance</span><span class="name">${esc(account)}</span></span><span class="row"><span class="chipmark"></span></span><span><strong>${balance===undefined||balance===null?'–':esc(currency.format(balance))}</strong><span class="row"><span>As at ${esc(fmtDay(end))}</span><span class="check">${items.length?`${ok}/${items.length} reconciled`:'No statements'}</span></span></span></button>`;
       }).join('') || '<p class="empty-note">No accounts yet.</p>';
       byId('walletCards').querySelectorAll('.wallet').forEach(card=>card.addEventListener('click',()=>{
-        const account=card.dataset.account, accountRows=currentRows.filter(row=>row.account===account && row.flow!=='transfer'), moneyIn=sumBy(accountRows,incomeValue), moneyOut=sumBy(accountRows,spendValue);
-        openSheet({title:account, subtitle:'Selected period', rows:currentRows.filter(row=>row.account===account), mode:'all', breakdownMode:'spend', filter:{account}, stats:[['Money in',currency.format(moneyIn)],['Money out',currency.format(moneyOut)],['Balance',card.querySelector('strong').textContent]]});
+        const account=card.dataset.account;
+        openAccount(account,card.querySelector('strong').textContent);
       }));
 
       // Latest transactions.
       const latest=[...rows].sort((a,b)=>b.date.localeCompare(a.date)||Number(b.source_page)-Number(a.source_page)).slice(0,8);
       byId('recentHistory').innerHTML=latest.map(row=>{
         const amount=Number(row.signed_amount||0), isIn=amount>0;
-        return `<button type="button" class="history-row" data-merchant="${esc(row.merchant)}">${avatar(row.merchant||row.raw_description, row.flow==='income'?'var(--lime)':row.flow==='transfer'?'var(--panel-alt)':categoryColor(row.category))}<span style="min-width:0"><span class="m">${esc(row.merchant||row.raw_description)}</span><span class="d">${esc(fmtDay(row.date))}${row.account?` · ${esc(row.account)}`:''}</span></span><span class="a ${isIn?'in':''}">${isIn?'+':'−'}${esc(currency.format(Math.abs(amount)))}<small>${esc(row.flow==='transfer'?'Transfer':row.category||'')}</small></span></button>`;
+        return `<button type="button" class="history-row">${avatar(row.merchant||row.raw_description, row.flow==='income'?'var(--lime)':row.flow==='transfer'?'var(--panel-alt)':categoryColor(row.category))}<span style="min-width:0"><span class="m">${esc(row.merchant||row.raw_description)}</span><span class="d">${esc(fmtDay(row.date))}${row.account?` · ${esc(row.account)}`:''}</span></span><span class="a ${isIn?'in':''}">${isIn?'+':'−'}${esc(currency.format(Math.abs(amount)))}<small>${esc(row.flow==='transfer'?'Transfer':row.category||'')}</small></span></button>`;
       }).join('') || '<p class="empty-note">No transactions match the filters.</p>';
-      byId('recentHistory').querySelectorAll('.history-row').forEach(button=>button.addEventListener('click',()=>{
-        const merchant=button.dataset.merchant;
-        openSheet({title:merchant, subtitle:'Selected period', rows:currentRows.filter(row=>row.merchant===merchant), mode:'all', filter:{search:merchant}});
-      }));
+      byId('recentHistory').querySelectorAll('.history-row').forEach((button,index)=>button.onclick=()=>showTransaction(latest[index]));
 
       // Sidebar statement health.
-      const reconciled=statements.filter(row=>row.reconciled).length;
-      byId('sidebarHealth').textContent=statements.length ? `${reconciled} of ${statements.length} statements reconcile to their printed balances.` : 'No statements imported yet.';
+      const imported=[...statements,...(netWorth.investmentStatements||[])];
+      const reconciled=imported.filter(row=>row.reconciled===true).length;
+      byId('sidebarHealth').textContent=imported.length ? `${reconciled} of ${imported.length} statements reconciled.` : 'No statements imported yet.';
+    }
+
+    function makeClickable(element,action) {
+      element.classList.add('drill');
+      element.onclick=action;
+      if (element.matches('button,a') || element.querySelector('button')) return;
+      element.tabIndex=0;
+      element.setAttribute('role','button');
+      element.onkeydown=event=>{
+        if (event.key==='Enter' || event.key===' ') {
+          event.preventDefault();
+          action();
+        }
+      };
+    }
+
+    function openAccount(account,balance) {
+      const rows=currentRows.filter(row=>row.account===account);
+      openSheet({title:account,subtitle:'Selected period',rows,summary:true,extraStat:['Balance',balance]});
     }
 
     function renderTransfers(rows) {
       const grouped={};
-      rows.filter(row=>row.flow==='transfer' && TRANSFER_KINDS.has(row.kind)).forEach(row=>{
-        const account=transferAccount(row), entry=grouped[account]||={incoming:0,outgoing:0};
-        entry.incoming+=Number(row.credit||0); entry.outgoing+=Number(row.debit||0);
+      const transfers=rows.filter(row=>row.flow==='transfer' && TRANSFER_KINDS.has(row.kind));
+      transfers.forEach(row=>{
+        const account=transferAccount(row), entry=grouped[account]||={incoming:0,outgoing:0,items:[]};
+        entry.items.push(row);
+        entry.incoming=addSource(entry.incoming,Number(row.credit||0)); entry.outgoing=addSource(entry.outgoing,Number(row.debit||0));
       });
       const entries=Object.entries(grouped).sort((a,b)=>Math.abs(b[1].incoming-b[1].outgoing)-Math.abs(a[1].incoming-a[1].outgoing)||a[0].localeCompare(b[0]));
       byId('transferBody').innerHTML=entries.map(([account,amounts])=>`<tr><td>${esc(account)}</td>${moneyCell(amounts.incoming)}${moneyCell(amounts.outgoing)}${moneyCell(amounts.incoming-amounts.outgoing)}</tr>`).join('')||'<tr><td colspan="4" class="empty">No bank transfers match the filters.</td></tr>';
+      byId('transferBody').querySelectorAll('tr').forEach((tr,index)=>{
+        if (!entries[index]) return;
+        const [account,{items}]=entries[index];
+        makeClickable(tr,()=>openSheet({title:account,subtitle:'Bank transfers',rows:items}));
+      });
+    }
+
+    // Inclusive printed periods. A shared boundary is normal for some banks.
+    function statementCoverage(rows, today=localDate(new Date())) {
+      const periods=new Map();
+      const valid=d=>/^\d{4}-\d\d-\d\d$/.test(d) && addDays(d,0)===d;
+      let invalid=0;
+      for (const row of rows) {
+        const {statement_start:a,statement_end:b}=row;
+        if (!valid(a)||!valid(b)||a>b) { invalid++; continue; }
+        const key=a+'/'+b, prior=periods.get(key);
+        const same=!prior || ['opening_balance','closing_balance','computed_debits','computed_credits','transaction_count','closing_value','balance_difference','currency']
+          .every(field=>prior[field]===row[field]);
+        // Conflicting copies cannot establish an authoritative balance.
+        if (!same || prior?.conflict) {
+          periods.set(key,{account:row.account,statement_start:a,statement_end:b,conflict:true,reconciled:false});
+        } else {
+          periods.set(key,{...row,reconciled:row.reconciled===true && (!prior||prior.reconciled)});
+        }
+      }
+      const items=[...periods.values()].sort((a,b)=>a.statement_start.localeCompare(b.statement_start));
+      const ranges=[], gaps=[], warnings=[];
+      let overlap=false;
+      for (const {statement_start:a,statement_end:b} of items) {
+        const last=ranges.at(-1);
+        if (!last || a>addDays(last.end,1)) {
+          if (last) gaps.push([addDays(last.end,1),addDays(a,-1)]);
+          ranges.push({start:a,end:b});
+        } else {
+          if (a<last.end) overlap=true;
+          if (b>last.end) last.end=b;
+        }
+      }
+      const start=ranges[0]?.start, end=ranges.at(-1)?.end;
+      const opened=rows.map(r=>r.account_opened).find(valid);
+      const closed=rows.map(r=>r.account_closed).find(valid);
+      if (opened && opened<start) gaps.unshift([opened,addDays(start,-1)]);
+      // No inferred calendar-month deadline. Require three consistent cycles
+      // and allow a fortnight after the longest observed cycle for issuance.
+      const lengths=items.slice(-3).map(r=>1+(Date.parse(r.statement_end)-Date.parse(r.statement_start))/86400000);
+      const longest=Math.max(...lengths);
+      const regular=lengths.length===3 && !overlap && longest<=Math.min(...lengths)*1.25;
+      let tail='Latest issue unverified';
+      if (closed && end>=closed) tail='Covered through closure';
+      else if (closed && end && addDays(closed,14)<today) gaps.push([addDays(end,1),closed]);
+      else if (!closed && regular && addDays(end,longest+14)<today)
+        warnings.push('Check for a newer statement after '+fmtDay(end)+'.');
+      for (const [a,b] of gaps) warnings.push('Possible gap · '+fmtDay(a)+' – '+fmtDay(b)+'. Check your bank and import any missing PDF.');
+      if (invalid) warnings.push('Check invalid statement dates.');
+      if (overlap) warnings.push('Periods overlap. Check the register for duplicate activity.');
+      for (const row of items.filter(r=>!r.reconciled))
+        warnings.push((row.conflict?'Conflicting copies · ':'Check reconciliation · ')+fmtDay(row.statement_start)+' – '+fmtDay(row.statement_end));
+      return {items,ranges,gaps,warnings,start,end,ok:items.filter(r=>r.reconciled).length,
+        edges:(opened ? 'Opened '+fmtDay(opened) : 'Opening date unknown')+' · '+tail};
     }
 
     function renderAccounts(range) {
-      const list=selectedStatements(), start=range.start||firstDate, end=range.end||lastDate;
-      const reconciled=list.filter(row=>row.reconciled).length;
-      byId('qualitySummary').textContent=list.length ? `${reconciled} of ${list.length} statements reconciled` : 'No statement reconciliation data';
-      const byAccount={}; list.forEach(row=>{ (byAccount[row.account] ||= []).push(row); });
-      byId('accountCards').innerHTML=Object.entries(byAccount).sort().map(([account,items]) => {
-        items.sort((a,b)=>String(a.statement_start).localeCompare(String(b.statement_start)));
-        const latest=items[items.length-1], ok=items.filter(row=>row.reconciled).length, balance=balanceAt(account,end) ?? null;
-        return `<div class="card account-card"><h3><span class="swatch" style="background:${accountColor(account)}"></span>${esc(account)}</h3><div class="balance">${balance===null?'–':currency.format(balance)}</div><p>Balance as at ${esc(fmtDay(end))}</p><dl><dt>Statements</dt><dd>${integer.format(items.length)}</dd><dt>Reconciled</dt><dd><span class="badge ${ok===items.length?'ok':'warn'}">${ok} / ${items.length}</span></dd><dt>Coverage</dt><dd>${esc(fmtDay(items[0].statement_start))} – ${esc(fmtDay(latest.statement_end))}</dd><dt>Latest closing</dt><dd>${latest.closing_balance===null||latest.closing_balance===undefined?'–':esc(currency.format(Number(latest.closing_balance)))}</dd></dl></div>`;
+      const start=range.start||firstDate, end=range.end||lastDate;
+      const groups=new Map();
+      function include(row,broker=false) {
+        const key=JSON.stringify([broker,row.coverage_id ?? (row.account_id || row.account)]);
+        if (!groups.has(key)) groups.set(key,{account:row.account,broker,rows:[]});
+        groups.get(key).rows.push(row);
+      }
+      selectedStatements().forEach(row=>include(row));
+      if (!byId('accountFilter').value) {
+        for (const row of netWorth.investmentStatements||[]) {
+          include({...row,account:row.account_label,reconciled:row.reconciled===true},true);
+        }
+      }
+      const reports=Array.from(groups.values(),g=>({...g,...statementCoverage(g.rows)}))
+        .sort((a,b)=>String(a.account).localeCompare(String(b.account)));
+      const banks=reports.filter(r=>!r.broker);
+      const list=banks.flatMap(r=>r.items);
+      const attention=reports.filter(r=>r.warnings.length);
+      byId('qualitySummary').textContent=reports.length ?
+        'All imported periods · '+(attention.length ? attention.length+(attention.length===1?' account':' accounts')+' to check' : 'No gaps between imported periods') :
+        'No statement reconciliation data';
+      const reminder=byId('coverageReminder');
+      reminder.hidden=!attention.length;
+      reminder.firstElementChild.textContent='Check statement coverage · '+attention.map(r=>r.account).join(', ')+' →';
+      const alerts=byId('coverageAlerts');
+      alerts.innerHTML=reports.map(r=>`<div class="alert ${r.warnings.length?'warn':'ok'}">
+        <strong>${esc(r.account)} · ${r.ok} of ${r.items.length} reconciled</strong>
+        <div>${r.ranges.map(x=>esc(fmtDay(x.start)+' – '+fmtDay(x.end))).join('<br>')}</div>
+        <div>${esc(r.edges)}</div>
+        ${r.warnings.map(w=>`<div>${esc(w)}</div>`).join('')}</div>`).join('');
+      if (attention.length && nativeDashboard && window.canImportStatements) {
+        const button=document.createElement('button');
+        button.textContent='Import statement PDFs';
+        button.onclick=()=>nativeDashboard.postMessage({action:'importStatements'});
+        alerts.prepend(button);
+      }
+      byId('accountCards').innerHTML=banks.filter(r=>r.items.length).map(({account,items,ok,start:startDate,end:endDate})=>{
+        const latest=items.find(row=>row.statement_end===endDate), balance=items.some(r=>r.conflict) ? null : balanceAt(account,end) ?? null;
+        return `<div class="card account-card"><h3><span class="swatch" style="background:${accountColor(account)}"></span>${esc(account)}</h3><div class="balance">${balance===null?'–':currency.format(balance)}</div><p>Balance as at ${esc(fmtDay(end))}</p><dl><dt>Statements</dt><dd>${integer.format(items.length)}</dd><dt>Reconciled</dt><dd><span class="badge ${ok===items.length?'ok':'warn'}">${ok} / ${items.length}</span></dd><dt>First to latest</dt><dd>${esc(fmtDay(startDate))} – ${esc(fmtDay(endDate))}</dd><dt>Latest closing</dt><dd>${latest.closing_balance===null||latest.closing_balance===undefined?'–':esc(currency.format(Number(latest.closing_balance)))}</dd></dl></div>`;
       }).join('') || '<div class="card account-card"><p>No statement balances are available yet.</p></div>';
-      const gaps=[];
-      Object.entries(byAccount).forEach(([account,items]) => { for (let i=1;i<items.length;i++) { const expected=addDays(items[i-1].statement_end,1); if (items[i].statement_start>expected) gaps.push(`${account}: no statement covers ${fmtDay(expected)} to ${fmtDay(addDays(items[i].statement_start,-1))}. Import that statement so balances and spending are complete.`); } });
-      const unreconciled=list.filter(row=>!row.reconciled).map(row=>`${row.account}: the ${fmtDay(row.statement_start)} to ${fmtDay(row.statement_end)} statement does not reconcile.`);
-      byId('coverageAlerts').innerHTML=[...unreconciled, ...gaps].map(text=>`<div class="alert warn">⚠ ${esc(text)}</div>`).join('') || (list.length ? '<div class="alert ok">✓ Every statement reconciles and there are no gaps between statement periods.</div>' : '');
+      byId('accountCards').querySelectorAll('h3').forEach(heading=>{
+        const card=heading.closest('.account-card');
+        makeClickable(card,()=>openAccount(heading.textContent,card.querySelector('.balance').textContent));
+      });
       const shown=list.filter(row=>row.statement_end>=start && row.statement_start<=end).sort((a,b)=>String(b.statement_start).localeCompare(String(a.statement_start))||String(a.account).localeCompare(String(b.account)));
       const value=v => v===null||v===undefined||v==='' ? '<td class="num">–</td>' : moneyCell(Number(v));
-      byId('registerBody').innerHTML=shown.map(row=>`<tr><td><span class="swatch" style="background:${accountColor(row.account)}"></span>${esc(row.account)}</td><td>${esc(fmtDay(row.statement_start))} – ${esc(fmtDay(row.statement_end))}</td>${value(row.opening_balance)}${value(row.computed_credits)}${value(row.computed_debits)}${value(row.closing_balance)}${value(row.balance_difference)}<td class="num">${integer.format(Number(row.transaction_count||0))}</td><td><span class="badge ${row.reconciled?'ok':'bad'}">${row.reconciled?'✓ Reconciled':'✕ Not reconciled'}</span></td></tr>`).join('') || '<tr><td colspan="9" class="empty">No statements overlap the selected dates.</td></tr>';
+      byId('registerBody').innerHTML=shown.map(row=>`<tr><td><span class="swatch" style="background:${accountColor(row.account)}"></span>${esc(row.account)}</td><td>${esc(fmtDay(row.statement_start))} – ${esc(fmtDay(row.statement_end))}</td>${value(row.opening_balance)}${value(row.computed_credits)}${value(row.computed_debits)}${value(row.closing_balance)}${value(row.balance_difference)}<td class="num">${row.conflict?'–':integer.format(Number(row.transaction_count||0))}</td><td><span class="badge ${row.reconciled?'ok':'bad'}">${row.reconciled?'✓ Reconciled':'✕ Not reconciled'}</span></td></tr>`).join('') || '<tr><td colspan="9" class="empty">No statements overlap the selected dates.</td></tr>';
+      byId('registerBody').querySelectorAll('tr').forEach((tr,index)=>{
+        const statement=shown[index];
+        if (!statement) return;
+        makeClickable(tr,()=>{
+          const rows=transactions.filter(row=>row.account===statement.account && row.date>=statement.statement_start && row.date<=statement.statement_end);
+          openSheet({title:statement.account,subtitle:tr.cells[1].textContent,rows,extraStat:['Closing',tr.cells[5].textContent]});
+        });
+      });
     }
 
     function renderQuality(rows) {
-      const review=rows.filter(row=>row.review_status==='review').length, unmatched=rows.filter(row=>row.category==='Uncategorised').length, flagged=rows.filter(row=>row.quality_flag).length, manual=rows.filter(row=>row.category_source==='dashboard_manual').length;
-      const items=[['Needs category review',integer.format(review)],['Uncategorised rows',integer.format(unmatched)],['Rows with quality flags',integer.format(flagged)],['Manually categorised',integer.format(manual)]];
-      byId('qualityGrid').innerHTML=items.map(([label,value])=>`<div class="quality-item"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`).join('');
+      const items=[
+        ['Needs category review',row=>row.review_status==='review'],
+        ['Uncategorised rows',row=>row.category==='Uncategorised'],
+        ['Rows with quality flags',row=>row.quality_flag],
+        ['Manually categorised',row=>row.category_source==='dashboard_manual']
+      ];
+      const grid=byId('qualityGrid');
+      grid.replaceChildren();
+      items.forEach(([label,matches])=>{
+        const matching=rows.filter(matches);
+        const button=document.createElement('button');
+        button.className='quality-item';
+        button.innerHTML=`<span>${label}</span><strong>${integer.format(matching.length)}</strong>`;
+        button.onclick=()=>openSheet({title:label,subtitle:'Selected period',rows:matching});
+        grid.append(button);
+      });
     }
 
     function setSaveStatus(message, state='') {
@@ -1085,29 +1395,80 @@
     }
 
     function updateLocalCategory(row, category) {
+      delete row.suggested_category;
       row.category=category; row.subcategory='Manual selection'; row.category_source='dashboard_manual'; row.rule_id='dashboard_manual'; row.confidence=1; row.review_status='reviewed';
       row.quality_flag=String(row.quality_flag||'').split(';').filter(flag=>flag && flag!=='needs_category_review').join(';');
+      if (!nativeDashboard) row.review_eligible=category==='Uncategorised' && row.kind==='expense' && row.signed_amount<0;
+      if (category==='Uncategorised') {
+        row.review_status='review'; row.confidence=0; row.subcategory='Needs review'; row.rule_id='manual_review';
+        row.quality_flag=[row.quality_flag,'needs_category_review'].filter(Boolean).join(';');
+      }
       prepare(row);
     }
 
-    async function saveCategoryChange(row, category) {
-      if (savingCategory) return;
+    function reviewActions(row) {
+      if ((!nativeDashboard && (!webEditor || !row.review_eligible)) || row.kind!=='expense' || row.review_status!=='review') return '';
+      const choose=reviewOnly ? `<label class="merchant-rule-label"><input type="checkbox" class="review-expense" value="${esc(row.transaction_id)}"> Select for group edit</label>` : '';
+      const suggestion=categoryOptions.includes(row.suggested_category) ?
+        `<button type="button" class="secondary use-suggestion" data-id="${esc(row.transaction_id)}">Use ${esc(row.suggested_category)}</button>` : '';
+      return choose+suggestion;
+    }
+
+    function checkedExpenses() {
+      return Array.from(document.querySelectorAll('.review-expense:checked'), box=>box.value);
+    }
+
+    function updateSelection() {
+      const count=checkedExpenses().length;
+      byId('saveSelection').textContent=count ? `Apply to ${count} selected` : 'Apply to selected expenses';
+      byId('saveSelection').disabled=savingCategory || !count || !byId('selectedCategory').value;
+    }
+
+    {
+      const picker=byId('selectedCategory');
+      picker.add(new Option('Choose group category',''));
+      categoryOptions.filter(c=>!['Income','Uncategorised'].includes(c) && (nativeDashboard || c!=='Transfers')).forEach(c=>picker.add(new Option(c,c)));
+      picker.addEventListener('change',updateSelection);
+      byId('saveSelection').addEventListener('click',()=>{
+        const ids=checkedExpenses();
+        const first=transactions.find(item=>String(item.transaction_id)===ids[0]);
+        if (first && picker.value) void saveCategoryChange(first,picker.value,ids);
+      });
+    }
+
+    async function saveCategoryChange(row, category, selected=null) {
+      if (savingCategory || (!nativeDashboard && !webEditor)) return;
       savingCategory=true;
-      const applyToMerchant=byId('applyMerchantRule').checked, applyToFuture=byId('applyFutureRule').checked;
+      const applyToMerchant=!selected && byId('applyMerchantRule').checked;
+      const applyToFuture=!selected && byId('applyFutureRule').checked;
+      if (nativeDashboard && applyToFuture && (row.kind!=='expense' || category==='Income')) {
+        savingCategory=false; render();
+        setSaveStatus('Future rules apply to expense categories. Untick the future option to edit only existing rows.', 'error');
+        return;
+      }
       document.querySelectorAll('.transaction-category').forEach(select=>select.disabled=true);
       setSaveStatus(`Saving category for ${row.merchant}...`, 'pending');
       try {
-        const response=await fetch('/api/update-category', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transaction_id:row.transaction_id,category,apply_to_merchant:applyToMerchant,apply_to_future:applyToFuture})});
-        const result=await response.json().catch(()=>({}));
-        if (!response.ok || !result.ok) throw new Error(result.error || `Save failed (${response.status})`);
+        const change={transaction_id:row.transaction_id,category,apply_to_merchant:applyToMerchant,apply_to_future:applyToFuture};
+        let result;
+        if (selected) change.selected_expenses=selected;
+        if (nativeDashboard) {
+          result=await nativeDashboard.postMessage({action:'category', ...change});
+        } else {
+          const response=await fetch('/api/update-category', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)});
+          result=await response.json().catch(()=>({}));
+          if (!response.ok || !result.ok) throw new Error(result.error || `Save failed (${response.status})`);
+        }
         const updatedIds=new Set(result.updated_transaction_ids.map(String));
         transactions.filter(item=>updatedIds.has(String(item.transaction_id))).forEach(item=>updateLocalCategory(item,category));
+        byId('applyMerchantRule').checked=false;
+        byId('applyFutureRule').checked=false;
         savingCategory=false; render();
-        const scope=result.apply_to_merchant ? `${integer.format(result.updated_count)} transactions from ${row.merchant}` : 'this transaction';
+        const scope=selected ? `${result.updated_count} selected expenses` : result.apply_to_merchant ? `${integer.format(result.updated_count)} transactions from ${row.merchant}` : 'this transaction';
         setSaveStatus(`Saved ${category} for ${scope}${result.apply_to_future?' and future imports':''}.`, 'ok');
       } catch (error) {
         savingCategory=false; render();
-        setSaveStatus(`Could not save category: ${error.message}. Open it with Dashboard.command (Edit) to save edits.`, 'error');
+        setSaveStatus(`Could not save category: ${error.message}.${nativeDashboard?'':' Open it with Dashboard.command (Edit) to save edits.'}`, 'error');
       }
     }
 
@@ -1135,7 +1496,23 @@
       });
       byId('transactionSummary').textContent=`${integer.format(sorted.length)} matching transactions · debits ${currency.format(sum(sorted,'debit'))} · credits ${currency.format(sum(sorted,'credit'))}`; byId('pageLabel').textContent=byId('pageLabel2').textContent=`Page ${page} of ${pages}`; byId('prevPage').disabled=byId('prevPage2').disabled=page<=1; byId('nextPage').disabled=byId('nextPage2').disabled=page>=pages;
       const optionsFor=row=>categoryOptions.map(value=>`<option value="${esc(value)}" ${value===row.category?'selected':''}>${esc(value)}</option>`).join('');
-      byId('transactionBody').innerHTML=slice.map(row=>`<tr title="${esc(row.raw_description)}"><td class="c-date">${esc(row.date)}</td><td class="c-account">${esc(row.account)}</td><td class="c-merchant">${esc(row.merchant)}</td><td class="c-kind"><span class="badge">${esc(row.kind.replaceAll('_',' '))}</span></td><td class="c-category"><select class="transaction-category" data-transaction-id="${esc(row.transaction_id)}" aria-label="Category for ${esc(row.merchant)}" ${savingCategory?'disabled':''}>${optionsFor(row)}</select></td><td class="c-sub">${esc(row.subcategory)}</td><td class="num c-debit">${Number(row.debit)?currency.format(row.debit):''}</td><td class="num c-credit">${Number(row.credit)?currency.format(row.credit):''}</td><td class="c-conf"><span class="badge ${row.review_status==='review'?'review':''}">${Math.round(Number(row.confidence)*100)}% ${esc(row.review_status)}</span></td><td class="c-src">p.${esc(row.source_page)}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">No transactions match the filters.</td></tr>';
+      byId('transactionBody').innerHTML=slice.map(row=>`<tr title="${esc(row.raw_description)}"><td class="c-date">${esc(row.date)}</td><td class="c-account">${esc(row.account)}</td><td class="c-merchant"><button type="button" class="link">${esc(row.merchant||row.raw_description)}</button></td><td class="c-kind"><span class="badge">${esc(row.kind.replaceAll('_',' '))}</span></td><td class="c-category"><select class="transaction-category" data-transaction-id="${esc(row.transaction_id)}" aria-label="Category for ${esc(row.merchant)}" ${savingCategory || (!nativeDashboard && !webEditor)?'disabled':''}>${optionsFor(row)}</select>${reviewActions(row)}</td><td class="c-sub">${esc(row.subcategory)}</td><td class="num c-debit">${Number(row.debit)?currency.format(row.debit):''}</td><td class="num c-credit">${Number(row.credit)?currency.format(row.credit):''}</td><td class="c-conf"><span class="badge ${row.review_status==='review'?'review':''}">${Math.round(Number(row.confidence)*100)}% ${esc(row.review_status)}</span></td><td class="c-src">p.${esc(row.source_page)}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">No transactions match the filters.</td></tr>';
+      byId('transactionBody').querySelectorAll('tr[title]').forEach((tr,index)=>{
+        tr.classList.add('drill');
+        tr.onclick=event=>{
+          if (!event.target.closest('select,input,label,.c-category,button:not(.link)')) showTransaction(slice[index]);
+        };
+      });
+      if (nativeDashboard || webEditor) {
+        byId('reviewSelection').hidden=!reviewOnly || !slice.some(row=>row.kind==='expense');
+        byId('selectedCategory').value='';
+        document.querySelectorAll('.review-expense').forEach(box=>box.addEventListener('change',updateSelection));
+        document.querySelectorAll('.use-suggestion').forEach(button=>button.addEventListener('click',()=>{
+          const row=transactions.find(item=>String(item.transaction_id)===button.dataset.id);
+          if (row) void saveCategoryChange(row,row.suggested_category,[button.dataset.id]);
+        }));
+        updateSelection();
+      }
       document.querySelectorAll('.transaction-category').forEach(select=>select.addEventListener('change',()=>{
         const row=transactions.find(item=>String(item.transaction_id)===select.dataset.transactionId); if (!row) return;
         void saveCategoryChange(row, select.value);
@@ -1144,13 +1521,18 @@
 
     function csvCell(value) { const text=String(value ?? ''); return /[",\n\r]/.test(text) || /^[=+\-@]/.test(text) ? `"${(/^[=+\-@]/.test(text) && Number.isNaN(Number(text)) ? "'" : '')}${text.replace(/"/g,'""')}"` : text; }
     function downloadCsv(name, rows) {
-      const blob=new Blob(['﻿'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n')], {type:'text/csv;charset=utf-8'});
+      const csv='﻿'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n');
+      if (nativeDashboard) {
+        void nativeDashboard.postMessage({action:'export',name,csv}).catch(error=>setSaveStatus(error.message,'error'));
+        return;
+      }
+      const blob=new Blob([csv], {type:'text/csv;charset=utf-8'});
       const link=document.createElement('a'); link.href=URL.createObjectURL(blob); link.download=name; document.body.appendChild(link); link.click(); link.remove(); setTimeout(()=>URL.revokeObjectURL(link.href), 1000);
     }
     const rangeSuffix = () => { const range=currentRange(); return range.start && range.end ? `_${range.start}_to_${range.end}` : ''; };
     function exportTransactions() {
       const rows=sortedTransactions(tableRows(filteredRows()));
-      downloadCsv(`transactions${rangeSuffix()}.csv`, [['Date','Account','Merchant','Description','Type','Category','Subcategory',`Debit (${displayCurrency})`,`Credit (${displayCurrency})`], ...rows.map(row=>[row.date,row.account,row.merchant,row.raw_description,row.kind,row.category,row.subcategory,Number(row.debit)?Number(row.debit).toFixed(2):'',Number(row.credit)?Number(row.credit).toFixed(2):''])]);
+      downloadCsv(`transactions${rangeSuffix()}.csv`, [['Date','Account','Merchant','Description','Type','Category','Subcategory',`Debit (AUD)`,`Credit (AUD)`], ...rows.map(row=>[row.date,row.account,row.merchant,row.raw_description,row.kind,row.category,row.subcategory,Number(row.debit)?Number(row.debit).toFixed(2):'',Number(row.credit)?Number(row.credit).toFixed(2):''])]);
     }
     function exportStatement() {
       if (!lastStatement) return;
@@ -1163,75 +1545,422 @@
       downloadCsv(`income_statement${rangeSuffix()}.csv`, out);
     }
 
-    // ---- Tap-to-drill details sheet ----
-    let currentRows=[], sheetFilter=null, sheetOpen=false, sheetOpenedAt=0;
-    const monthBounds = month => { const start=`${month}-01`, d=parseDate(start); return {start, end:localDate(new Date(d.getFullYear(), d.getMonth()+1, 0))}; };
-    const clampRange = r => { const range=currentRange(); return {start: range.start && range.start>r.start ? range.start : r.start, end: range.end && range.end<r.end ? range.end : r.end}; };
-    const sumBy = (rows, fn) => rows.reduce((t,row)=>t+fn(row),0);
+    // Navigation keeps transaction references in memory. Browser history only needs a position.
+    let currentRows=[], sheetOpen=false, sheetOpenedAt=0;
+    const sumBy = (rows, fn) => rows.reduce((t,row)=>addSource(t,fn(row)),0);
     const amountFor = mode => mode==='spend' ? spendValue : mode==='income' ? incomeValue : row=>Number(row.signed_amount||0);
 
-    function openSheet({title, subtitle='', rows, mode='all', filter={}, extraStat=null, stats=null, breakdownMode=null}) {
-      const value=amountFor(mode), total=sumBy(rows,value), counted=rows.filter(row=>Math.abs(value(row))>0.004 || mode==='all');
-      byId('sheetTitle').textContent=title; byId('sheetSubtitle').textContent=subtitle;
-      stats=stats || [[mode==='spend'?'Spent':mode==='income'?'Received':'Net',currency.format(total)],['Transactions',integer.format(counted.length)],extraStat || ['Average',counted.length?currency.format(total/counted.length):'–']];
-      byId('sheetStats').innerHTML=stats.map(([label,v])=>`<div><span>${esc(label)}</span><strong>${esc(v)}</strong></div>`).join('');
-      let html='';
-      const breakdownValue=breakdownMode ? amountFor(breakdownMode) : value, breakdownRows=breakdownMode==='spend' ? spendRows(rows) : rows;
-      const categories=Object.entries(groupSum(breakdownRows,row=>row.category||'Uncategorised',breakdownValue)).filter(x=>Math.abs(x[1])>0.004).sort((a,b)=>b[1]-a[1]);
-      if (categories.length>1 && !filter.category) {
-        const max=Math.max(...categories.map(x=>Math.abs(x[1])));
-        html+=`<div class="sheet-section-title">${breakdownMode==='spend'?'Spending by category':'By category'}</div>`+categories.slice(0,8).map(([category,v])=>`<button type="button" class="breakdown-row" data-category="${esc(category)}"><span><span class="swatch" style="background:${categoryColor(category)}"></span>${esc(category)}</span><strong>${currency.format(v)}</strong><span class="bar"><i style="width:${Math.max(2,Math.abs(v)/max*100).toFixed(1)}%"></i></span></button>`).join('');
-      }
-      const list=[...counted].sort((a,b)=>b.date.localeCompare(a.date)||Math.abs(value(b))-Math.abs(value(a)));
-      html+=`<div class="sheet-section-title">Transactions</div><ul class="tx-list">${list.slice(0,150).map(row=>{ const v=mode==='all'?Number(row.signed_amount||0):value(row), isIn=mode==='income'||(mode==='all'&&v>0)||(mode==='spend'&&v<0); return `<li><span class="m">${esc(row.merchant||row.raw_description)}</span><span class="a ${isIn?'in':''}">${isIn?'+':''}${currency.format(Math.abs(v))}</span><span class="d">${esc(fmtDay(row.date))}${row.account?` · ${esc(row.account)}`:''} · ${esc(row.category)}</span></li>`; }).join('')}</ul>${list.length>150?`<p class="tx-more">Showing the latest 150 of ${integer.format(list.length)}. Open in Transactions to see them all.</p>`:''}${list.length?'':'<p class="tx-more">No transactions.</p>'}`;
-      byId('sheetBody').innerHTML=html; byId('sheetBody').scrollTop=0;
-      byId('sheetBody').querySelectorAll('.breakdown-row').forEach(button=>button.addEventListener('click',()=>openSheet({title:button.dataset.category, subtitle, rows:breakdownRows.filter(row=>(row.category||'Uncategorised')===button.dataset.category), mode:breakdownMode||mode, filter:Object.assign({}, filter, {category:button.dataset.category})})));
-      sheetFilter=filter;
-      byId('sheet').classList.add('open'); byId('sheet').setAttribute('aria-hidden','false'); byId('sheetBackdrop').classList.add('open'); document.body.classList.add('sheet-open');
-      if (!sheetOpen && history.pushState) history.pushState({sheet:true}, '');
-      sheetOpen=true; sheetOpenedAt=Date.now(); byId('sheetClose').focus({preventScroll:true});
+    const sectionLinks=[...document.querySelectorAll('.nav a')];
+    const sections=sectionLinks.map(link=>byId(link.hash.slice(1)));
+    const sectionName=index=>sectionLinks[index].querySelector('.label').textContent;
+    const filterIds=['startDate','endDate','accountFilter','categoryFilter','kindFilter','searchFilter','timeframePreset'];
+    const visits=[];
+    let position=0, selection=null;
+    history.scrollRestoration='manual';
+
+    function snapshot(index, detail=null) {
+      return {index, detail, depth:detail ? visits[position].depth+1 : 0, top:scrollY, offset:0,
+        filters:filterIds.map(id=>byId(id).value), selection, reviewOnly, page, sortColumn, sortDirection};
     }
-    function closeSheet(fromHistory=false) {
+
+    function remember() {
+      if (searchTimer) {
+        clearTimeout(searchTimer);
+        searchTimer=null;
+        page=1;
+        render();
+      }
+      const visit=visits[position];
+      visit.top=scrollY;
+      visit.offset=byId('sheetBody').scrollTop;
+      if (visit.detail) {
+        visit.control=[...byId('sheet').querySelectorAll('button')].indexOf(document.activeElement);
+      } else {
+        Object.assign(visit,snapshot(visit.index));
+        visit.focus=document.activeElement;
+      }
+    }
+
+    const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+    const motionOptions={duration:260,easing:'cubic-bezier(.2,.8,.2,1)'};
+    const movements=new WeakMap();
+    function settle(element,x) {
+      movements.get(element)?.cancel();
+      if (reducedMotion.matches) return;
+      movements.set(element,element.animate([
+        {transform:'translateX('+x+'px)',opacity:.72},
+        {transform:'none',opacity:1}
+      ],motionOptions));
+    }
+
+    function showVisit(restore=false) {
+      const visit=visits[position], index=visit.index;
+      const previous=sections.findIndex(section=>section.classList.contains('current'));
+      sections.forEach((section,i)=>{
+        section.classList.toggle('current',i===index);
+        sectionLinks[i].classList.toggle('active',i===index);
+        if (i===index) sectionLinks[i].setAttribute('aria-current','page');
+        else sectionLinks[i].removeAttribute('aria-current');
+      });
+      byId('pageBack').disabled=!position;
+      byId('previousSection').disabled=index===0;
+      byId('nextSection').disabled=index===sections.length-1;
+      byId('sectionName').textContent=sectionName(index);
+      byId('sectionCount').textContent=`${index+1} / ${sections.length}`;
+      byId('nextSection').ariaLabel=index<sections.length-1 ? 'Next section: '+sectionName(index+1) : 'Next section';
+      byId('previousSection').ariaLabel=index ? 'Previous section: '+sectionName(index-1) : 'Previous section';
+      const needsRender=visit.selection!==selection || visit.reviewOnly!==reviewOnly ||
+        visit.page!==page || visit.sortColumn!==sortColumn || visit.sortDirection!==sortDirection ||
+        visit.filters.some((value,i)=>byId(filterIds[i]).value!==value);
+      if (restore && needsRender) {
+        visit.filters.forEach((value,i)=>byId(filterIds[i]).value=value);
+        ({selection,reviewOnly,page,sortColumn,sortDirection}=visit);
+        byId('mobileSort').value=sortColumn+':'+sortDirection;
+        render();
+      }
+      if (previous!==index) {
+        sections[index].querySelectorAll('.js-plotly-plot').forEach(chart=>Plotly.Plots.resize(chart));
+        if (previous>=0) {
+          movements.get(sections[previous])?.cancel();
+          settle(sections[index],Math.sign(index-previous)*Math.min(110,innerWidth*.28));
+        }
+      }
+      window.scrollTo({top:visit.top,behavior:'instant'});
+      document.querySelector('.app').inert=!!visit.detail;
+      if (visit.detail) {
+        const nested=sheetOpen;
+        renderSheet(visit.detail);
+        if (nested) {
+          for (const node of [byId('sheetTitle').parentElement,byId('sheetStats'),byId('sheetBody')])
+            settle(node,restore ? -64 : 64);
+        }
+        byId('sheetBody').scrollTop=visit.offset;
+        if (restore && visit.control>=0) byId('sheet').querySelectorAll('button')[visit.control]?.focus({preventScroll:true});
+      } else {
+        hideSheet();
+        if (previous!==index) sections[index].focus({preventScroll:true});
+      }
+      if (restore && visit.focus?.isConnected) visit.focus.focus({preventScroll:true});
+    }
+
+    function pushVisit(visit) {
+      visits.splice(position+1,Infinity,visit);
+      position++;
+      if (!nativeDashboard) history.pushState({position},'', '#'+sections[visit.index].id);
+      showVisit();
+    }
+
+    function navigateTo(id, change) {
+      const target=byId(id), index=sections.findIndex(section=>section.contains(target));
+      if (index<0) return;
+      if (index!==visits[position].index || id!==sections[index].id || change) {
+        remember();
+        if (change) change();
+        pushVisit({...snapshot(index),top:0});
+        if (change) render();
+      } else window.scrollTo({top:0,behavior:'instant'});
+      if (id!==sections[index].id) target.scrollIntoView({block:'start'});
+    }
+
+    function openSheet(detail) {
+      remember();
+      pushVisit(snapshot(visits[position].index,detail));
+    }
+    // The embedded dashboard uses about:blank. WebKit may skip its
+    // same-document history entries. Keep the same visit stack in both views.
+    function restoreVisit(index) {
+      if (!visits[index]) return;
+      remember();
+      position=index;
+      showVisit(true);
+    }
+    function goBack(count=1) {
+      if (nativeDashboard) restoreVisit(position-count);
+      else history.go(-count);
+    }
+    function closeSheet() {
+      if (sheetOpen) goBack(visits[position].depth);
+    }
+    function step(direction) {
+      const section=sections[visits[position].index+direction];
+      if (section) navigateTo(section.id);
+    }
+    function setupNavigation() {
+      sections.forEach(section=>section.tabIndex=-1);
+      const initial=sections.findIndex(section=>section.contains(byId(location.hash.slice(1))));
+      visits.push(snapshot(Math.max(initial,0)));
+      if (!nativeDashboard) history.replaceState({position},'');
+      showVisit();
+      if (initial>=0 && location.hash.slice(1)!==sections[initial].id) byId(location.hash.slice(1)).scrollIntoView();
+      window.addEventListener('popstate',event=>restoreVisit(event.state?.position));
+      byId('pageBack').onclick=byId('sheetBack').onclick=()=>goBack();
+      byId('previousSection').onclick=()=>step(-1);
+      byId('nextSection').onclick=()=>step(1);
+      document.querySelectorAll('a[href^="#"]').forEach(link=>link.addEventListener('click',event=>{
+        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        navigateTo(link.hash.slice(1));
+      }));
+      document.addEventListener('keydown',event=>{
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest('input,select,textarea,[contenteditable],.table-wrap')) return;
+        if (event.key==='ArrowLeft' && sheetOpen) goBack();
+        else if (!sheetOpen && ['ArrowLeft','ArrowRight'].includes(event.key)) step(event.key==='ArrowRight'?1:-1);
+      });
+
+      // Leave horizontal movement inside tables and account carousels to those controls.
+      function canPage(event) {
+        if (sheetOpen || event.target.closest('input,select,textarea,.nav,.cashflow-plot')) return false;
+        const scrollBox=event.target.closest('.table-wrap,.wallet-scroll');
+        return !scrollBox || scrollBox.scrollWidth<=scrollBox.clientWidth;
+      }
+      let start=null, dragging=null;
+      function releaseDrag(cancelled) {
+        if (!dragging) return;
+        const offset=dragging.style.transform;
+        dragging.style.transform='';
+        if (cancelled && !reducedMotion.matches)
+          movements.set(dragging,dragging.animate([{transform:offset},{transform:'none'}],motionOptions));
+        dragging=null;
+      }
+      if (nativeDashboard) document.addEventListener('touchmove',event=>{
+        if (!start || event.touches.length!==1 || reducedMotion.matches) return;
+        const dx=event.touches[0].clientX-start.clientX, dy=event.touches[0].clientY-start.clientY;
+        if (!dragging && Math.abs(dy)>10 && Math.abs(dy)>Math.abs(dx)) { start=null; return; }
+        if (!dragging && Math.abs(dx)<=Math.max(8,Math.abs(dy)*1.6)) return;
+        dragging=sections[visits[position].index];
+        movements.get(dragging)?.cancel();
+        const factor=sections[visits[position].index-Math.sign(dx)] ? .46 : .09;
+        dragging.style.transform='translateX('+dx*factor+'px)';
+      },{passive:true});
+      document.addEventListener('touchstart',event=>{
+        releaseDrag(true);
+        start=event.touches.length===1 && canPage(event) ? event.touches[0] : null;
+      },{passive:true});
+      document.addEventListener('touchcancel',()=>{ start=null; releaseDrag(true); });
+      document.addEventListener('touchend',event=>{
+        if (!start) return;
+        const end=event.changedTouches[0], dx=start.clientX-end.clientX, dy=start.clientY-end.clientY;
+        start=null;
+        const commit=Math.abs(dx)>Math.max(55,Math.abs(dy)*1.6);
+        releaseDrag(!commit || !sections[visits[position].index+Math.sign(dx)]);
+        if (commit) step(Math.sign(dx));
+      },{passive:true});
+      let distance=0, lastWheel=0, moved=false;
+      document.addEventListener('wheel',event=>{
+        if (event.ctrlKey || !canPage(event)) return;
+        const dx=event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX;
+        if (!dx || (!event.shiftKey && Math.abs(dx)<=Math.abs(event.deltaY))) return;
+        event.preventDefault();
+        if (event.timeStamp-lastWheel>180) { distance=0; moved=false; }
+        lastWheel=event.timeStamp;
+        distance+=dx*(event.deltaMode ? 40 : 1);
+        if (!moved && Math.abs(distance)>=48) { moved=true; step(Math.sign(distance)); }
+      },{passive:false});
+    }
+    // Detail sheets can contain a cash flow summary, a group of rows or one record.
+    function renderSheet({title, subtitle='', rows=[], mode='all', extraStat=null, transaction=null, summary=false, facts=null, grouped=false}) {
+      const value=amountFor(mode), total=sumBy(rows,value);
+      byId('sheetTitle').textContent=title;
+      byId('sheetSubtitle').textContent=subtitle;
+      byId('sheetFilter').hidden=!!transaction;
+      byId('sheetTransactions').disabled=!rows.length;
+      byId('sheetFilter').disabled=!rows.length;
+      byId('sheetActions').hidden=!!facts || (!!transaction && sections[visits[position].index].id==='transactionSection');
+      const body=byId('sheetBody');
+      body.replaceChildren();
+      const statsBox=byId('sheetStats');
+      statsBox.replaceChildren();
+
+      function addStat(label,amount,action) {
+        const tile=document.createElement(action?'button':'div');
+        tile.innerHTML=`<span>${esc(label)}</span><strong>${esc(amount)}</strong>`;
+        if (action) tile.onclick=action;
+        statsBox.append(tile);
+      }
+      if (summary) {
+        const incoming=rows.filter(row=>row.flow==='income'), outgoing=spendRows(rows);
+        const moneyIn=sumBy(incoming,incomeValue), moneyOut=sumBy(outgoing,spendValue);
+        const child=(label,items,key)=>()=>openSheet({title:label,subtitle:title,rows:items,mode:key});
+        addStat('Money in',currency.format(moneyIn),child('Money in',incoming,'income'));
+        addStat('Money out',currency.format(moneyOut),child('Money out',outgoing,'spend'));
+        if (extraStat) addStat(...extraStat);
+        else addStat('Net savings',currency.format(moneyIn-moneyOut),child('Net savings',rows,'all'));
+      } else if (!transaction && !facts) {
+        addStat(mode==='spend'?'Spent':mode==='income'?'Received':'Net',currency.format(total));
+        addStat('Transactions',integer.format(rows.length),()=>{
+          body.scrollTop=body.querySelector('.tx-list').offsetTop;
+          body.querySelector('.tx-list button')?.focus({preventScroll:true});
+        });
+        if (extraStat) addStat(...extraStat);
+        else addStat('Average',rows.length?currency.format(total/rows.length):'–');
+      }
+      if (transaction || facts) {
+        const signed=transaction && (transaction.signed_amount ?? (transaction.credit-transaction.debit));
+        const fields=facts || [['Amount',currency.format(signed)],...(nativeDashboard || displayCurrency!=='AUD'?[['Original AUD',moneyFormat('AUD').format(signed)]]:[]),['Date',fmtDay(transaction.date)],['Account',transaction.account],
+          ['Description',transaction.raw_description],['Type',transaction.kind.replaceAll('_',' ')],['Category',transaction.category],
+          ['Subcategory',transaction.subcategory],['Review status',transaction.review_status],['Source page',transaction.source_page]];
+        body.innerHTML='<dl class="receipt">'+fields.filter(([,v])=>v!=null && v!=='').map(([label,v])=>`<dt>${esc(label)}</dt><dd>${esc(v)}</dd>`).join('')+'</dl>';
+      } else {
+        const group=mode==='income' ? incomeLabel : row=>row.category||'Uncategorised';
+        const categories=Object.entries(groupSum(rows,group,value)).sort((a,b)=>b[1]-a[1]);
+        if (mode!=='all' && !grouped && categories.length) {
+          const max=Math.max(.01,...categories.map(([,v])=>Math.abs(v)));
+          body.innerHTML=`<div class="sheet-section-title">${mode==='income'?'Income by source':'Spending by category'}</div>`+categories.map(([category,v])=>
+            `<button type="button" class="breakdown-row"><span><span class="swatch" style="background:${categoryColor(category)}"></span>${esc(category)}</span><strong>${currency.format(v)} ›</strong><span class="bar"><i style="width:${Math.max(2,Math.abs(v)/max*100).toFixed(1)}%"></i></span></button>`).join('');
+          body.querySelectorAll('.breakdown-row').forEach((button,i)=>{
+            const category=categories[i][0];
+            button.onclick=()=>openSheet({title:category,subtitle:title+' · '+subtitle,rows:rows.filter(row=>group(row)===category),mode,grouped:true});
+          });
+        }
+        const list=[...rows].sort((a,b)=>b.date.localeCompare(a.date)||Math.abs(value(b))-Math.abs(value(a)));
+        body.insertAdjacentHTML('beforeend',`<div class="sheet-section-title">Transactions · ${integer.format(list.length)}</div><ul class="tx-list">${list.slice(0,150).map(row=>{
+          const v=Number(row.signed_amount||0);
+          return `<li><button type="button"><span class="m">${esc(row.merchant||row.raw_description)}</span><span class="a ${v>0?'in':''}">${v>0?'+':'−'}${currency.format(Math.abs(v))} ›</span><span class="d">${esc(fmtDay(row.date))} · ${esc(row.account)} · ${esc(row.category)}</span></button></li>`;
+        }).join('')}</ul>${list.length>150?'<p class="tx-more">Showing the latest 150. Open in Transactions to see them all.</p>':''}${list.length?'':'<p class="tx-more">No transactions.</p>'}`);
+        body.querySelectorAll('.tx-list button').forEach((button,i)=>button.onclick=()=>showTransaction(list[i]));
+      }
+      byId('sheet').classList.add('open');
+      byId('sheet').setAttribute('aria-hidden','false');
+      byId('sheetBackdrop').classList.add('open');
+      document.body.classList.add('sheet-open');
+      sheetOpen=true;
+      sheetOpenedAt=Date.now();
+      byId('sheetBack').focus({preventScroll:true});
+    }
+    function showTransaction(row) {
+      openSheet({title:row.merchant||'Transaction',subtitle:fmtDay(row.date),rows:[row],transaction:row});
+    }
+    function hideSheet() {
       if (!sheetOpen) return;
       sheetOpen=false;
-      byId('sheet').classList.remove('open'); byId('sheet').setAttribute('aria-hidden','true'); byId('sheetBackdrop').classList.remove('open'); document.body.classList.remove('sheet-open');
-      if (!fromHistory && history.state?.sheet) history.back();
+      byId('sheet').classList.remove('open');
+      byId('sheet').setAttribute('aria-hidden','true');
+      byId('sheetBackdrop').classList.remove('open');
+      document.body.classList.remove('sheet-open');
     }
-    function applyFilter(filter) {
-      if (filter.start || filter.end) { byId('timeframePreset').value=''; if (filter.start) byId('startDate').value=filter.start; if (filter.end) byId('endDate').value=filter.end; }
-      if (filter.category!==undefined) byId('categoryFilter').value=filter.category;
-      if (filter.account!==undefined) byId('accountFilter').value=filter.account;
-      if (filter.search!==undefined) byId('searchFilter').value=filter.search;
-      page=1; render();
+    function useSelection(id) {
+      // A merchant search or category filter alone cannot express an exact drill-down.
+      const {title,subtitle,rows}=visits[position].detail;
+      navigateTo(id,()=>{
+        selection={label:[subtitle,title].filter(Boolean).join(' · '), rows:new Set(rows)};
+        filterIds.forEach(key=>byId(key).value='');
+        byId('startDate').value=firstDate;
+        byId('endDate').value=lastDate;
+        reviewOnly=false;
+        page=1;
+      });
     }
     function drillFromTable(drill, month) {
       const [kind, ...rest]=drill.split('|'), label=rest.join('|');
-      const span=month ? clampRange(monthBounds(month)) : null, inMonth=row=>!month || row.month===month;
+      const inMonth=row=>!month || row.month===month;
       const when=month ? fmtMonth(month) : 'Selected period';
-      if (kind==='spend') openSheet({title:label||'All spending', subtitle:when, rows:spendRows(currentRows).filter(row=>inMonth(row) && (!label || row.category===label)), mode:'spend', filter:Object.assign({}, span||{}, label?{category:label}:{})});
-      else if (kind==='income') openSheet({title:label||'All income', subtitle:when, rows:currentRows.filter(row=>row.flow==='income' && inMonth(row) && (!label || incomeLabel(row)===label)), mode:'income', filter:span||{}});
-      else if (kind==='net') { const rows=currentRows.filter(row=>inMonth(row) && row.flow!=='transfer'); openSheet({title:'Net savings', subtitle:when, rows, mode:'all', filter:span||{}, extraStat:['Spent',currency.format(sumBy(rows,spendValue))]}); }
-      else if (kind==='month') {
-        const rows=currentRows.filter(row=>inMonth(row) && row.flow!=='transfer'), moneyIn=sumBy(rows,incomeValue), moneyOut=sumBy(rows,spendValue);
-        openSheet({title:when, subtitle:'Money in and money out', rows, mode:'all', filter:span||{}, breakdownMode:'spend', stats:[['Money in',currency.format(moneyIn)],['Money out',currency.format(moneyOut)],['Net savings',currency.format(moneyIn-moneyOut)]]});
+      if (kind==='spend') openSheet({title:label||'All spending', subtitle:when, rows:spendRows(currentRows).filter(row=>inMonth(row) && (!label || row.category===label)), mode:'spend', grouped:!!label});
+      else if (kind==='income') openSheet({title:label||'All income', subtitle:when, rows:currentRows.filter(row=>row.flow==='income' && inMonth(row) && (!label || incomeLabel(row)===label)), mode:'income', grouped:!!label});
+      else if (kind==='net' || kind==='month') {
+        const rows=currentRows.filter(row=>inMonth(row) && row.flow!=='transfer');
+        openSheet({title:kind==='month'?when:'Net savings',subtitle:kind==='month'?'Money in and money out':when,rows,summary:true});
       }
-      else if (kind==='merchant') openSheet({title:label, subtitle:'Recurring payment · selected period', rows:currentRows.filter(row=>row.flow==='expense' && row.merchant===label), mode:'spend', filter:{search:label}});
+      else if (kind==='merchant') openSheet({title:label, subtitle:'Recurring payment · selected period', rows:currentRows.filter(row=>row.flow==='expense' && row.merchant===label), mode:'spend'});
     }
+    const cashflow=byId('cashflowChart'), surface=byId('cashflowSurface');
+    let press=null, lastTap=null, previewMonth=null;
+    function resetCashflowPreview() {
+      press=lastTap=previewMonth=null;
+      if (cashflow.data) Plotly.Fx.unhover(cashflow);
+    }
+    function previewCashflow(clientX) {
+      const months=cashflow.data?.[0]?.x, axis=cashflow._fullLayout?.xaxis;
+      if (!months?.length || !axis) return;
+      // Snap across gaps between bars using the rendered date axis, including unequal month lengths.
+      const x=clientX-cashflow.getBoundingClientRect().left-axis._offset;
+      const distance=month=>Math.abs(axis.d2p(month)-x);
+      const month=months.reduce((best,m)=>distance(m)<distance(best)?m:best);
+      if (previewMonth!==month) {
+        previewMonth=month;
+        Plotly.Fx.hover(cashflow,{xval:axis.d2c(month)});
+      }
+      return month;
+    }
+    surface.addEventListener('pointerdown',event=>{
+      if (!event.isPrimary || event.button!==0) return resetCashflowPreview();
+      surface.setPointerCapture(event.pointerId);
+      press={id:event.pointerId,x:event.clientX,y:event.clientY,month:previewCashflow(event.clientX)};
+    });
+    function moved(event) {
+      return Math.hypot(event.clientX-press.x,event.clientY-press.y)>8;
+    }
+    surface.addEventListener('pointermove',event=>{
+      if (press?.id===event.pointerId && moved(event)) {
+        press.dragged=true;
+        lastTap=null;
+      }
+      if (press?.id===event.pointerId || event.pointerType==='mouse') previewCashflow(event.clientX);
+    });
+    surface.addEventListener('pointercancel',resetCashflowPreview);
+    surface.addEventListener('pointerleave',event=>{
+      if (!press && event.pointerType==='mouse') resetCashflowPreview();
+    });
+    document.addEventListener('pointerdown',event=>{
+      if (previewMonth && event.target!==surface) resetCashflowPreview();
+    });
+    surface.addEventListener('pointerup',event=>{
+      if (press?.id!==event.pointerId) return;
+      const month=previewCashflow(event.clientX);
+      const tap=month && !press.dragged && !moved(event) && month===press.month;
+      press=null;
+      if (tap && lastTap?.month===month && event.timeStamp-lastTap.time<350) {
+        resetCashflowPreview();
+        drillFromTable('month|',month);
+      } else {
+        lastTap=tap ? {month,time:event.timeStamp} : null;
+      }
+    });
+
     function bindChartTaps() {
       const bind=(id, handler) => { const gd=byId(id); if (gd && !gd.dataset.tapBound && gd.on) { gd.dataset.tapBound='1'; gd.on('plotly_click', event => { const point=event?.points?.[0]; if (point) handler(point); }); } };
-      // A tap anywhere on a month opens that month's summary; no need to hit a thin bar exactly.
-      bind('cashflowChart', point => drillFromTable('month|', point.customdata));
       bind('categoryChart', point => drillFromTable(`spend|${point.y}`, ''));
       bind('categoryTrendChart', point => {
-        const month=point.customdata, group=point.data.name, span=clampRange(monthBounds(month));
+        const month=point.customdata, group=point.data.name;
         const rows=spendRows(currentRows).filter(row=>row.month===month && (group==='Other' ? !topCategories.includes(row.category) : row.category===group));
-        openSheet({title:group==='Other'?'Other categories':group, subtitle:fmtMonth(month), rows, mode:'spend', filter:group==='Other'?span:Object.assign({}, span, {category:group})});
+        openSheet({title:group==='Other'?'Other categories':group, subtitle:fmtMonth(month), rows, mode:'spend'});
       });
-      bind('merchantChart', point => openSheet({title:point.y, subtitle:'Selected period', rows:spendRows(currentRows).filter(row=>row.merchant===point.y), mode:'spend', filter:{search:point.y}}));
+      bind('merchantChart', point => openSheet({title:point.y, subtitle:'Selected period', rows:spendRows(currentRows).filter(row=>row.merchant===point.y), mode:'spend'}));
       bind('balanceChart', point => {
         const day=point.customdata, account=point.data.name, accountsShown=account==='Total' ? null : account;
         const rows=transactions.filter(row=>row.date===day && (!accountsShown || row.account===accountsShown) && (!byId('accountFilter').value || row.account===byId('accountFilter').value));
-        openSheet({title:`${account} balance`, subtitle:fmtDay(day), rows, mode:'all', filter:Object.assign({start:day, end:day}, accountsShown?{account:accountsShown}:{}), extraStat:['Balance', currency.format(Number(point.y))]});
+        openSheet({title:`${account} balance`, subtitle:fmtDay(day), rows, mode:'all', extraStat:['Balance', point.data.hovertext?.[point.pointNumber] ?? currency.format(Number(point.y))]});
+      });
+    }
+    function bindWorthCharts() {
+      for (const id of ['netWorthChart','netWorthFlowChart']) {
+        const chart=byId(id);
+        if (!chart.on || chart.dataset.tapBound) continue;
+        chart.dataset.tapBound='1';
+        chart.on('plotly_click',event=>{
+          const point=event.points[0], month=String(point.data.x[point.pointNumber]).slice(0,7);
+          const facts=chart.data.map(trace=>[trace.name,trace.hovertext?.[point.pointNumber] ?? currency.format(trace.y[point.pointNumber])]);
+          openSheet({title:fmtMonth(month),subtitle:chart.getAttribute('aria-label'),facts});
+        });
+      }
+    }
+
+    function linkRecords(bodyId) {
+      const body=byId(bodyId), headers=body.closest('table').querySelectorAll('th:not([hidden])');
+      body.querySelectorAll('tr').forEach(tr=>{
+        if (tr.cells.length<2 || tr.cells[0].querySelector('button')) return;
+        // Keep the table row and its cells accessible to VoiceOver. A button
+        // role on the entire row hides its contents in iOS WebKit.
+        const cell=tr.cells[0], button=document.createElement('button');
+        button.type='button';
+        button.style.cssText='all:unset;cursor:pointer;display:inline-block';
+        button.setAttribute('aria-label',cell.textContent.trim());
+        button.append(...cell.childNodes);
+        cell.append(button);
+        tr.classList.add('drill');
+        tr.onclick=()=>{
+          const facts=[...tr.cells].map((cell,i)=>[headers[i].textContent,cell.textContent]).filter(([,v])=>v);
+          openSheet({title:tr.cells[0].textContent,subtitle:tr.cells[1].textContent,facts});
+        };
       });
     }
     function renderChips() {
@@ -1240,32 +1969,64 @@
       if (byId('categoryFilter').value) chips.push(['categoryFilter', byId('categoryFilter').value]);
       if (byId('kindFilter').value) chips.push(['kindFilter', byId('kindFilter').value.replaceAll('_',' ')]);
       if (byId('searchFilter').value.trim()) chips.push(['searchFilter', `“${byId('searchFilter').value.trim()}”`]);
+      if (selection) chips.push(['selection',selection.label]);
       if (reviewOnly) chips.push(['reviewOnly', 'Review queue']);
       byId('activeChips').innerHTML=chips.map(([id,label])=>`<button type="button" class="chip" data-clear="${id}" aria-label="Remove filter ${esc(label)}">${esc(label)}</button>`).join('');
-      byId('activeChips').querySelectorAll('.chip').forEach(chip=>chip.addEventListener('click',()=>{ if (chip.dataset.clear==='reviewOnly') reviewOnly=false; else byId(chip.dataset.clear).value=''; page=1; render(); }));
+      byId('activeChips').querySelectorAll('.chip').forEach(chip=>chip.addEventListener('click',()=>{ if (chip.dataset.clear==='selection') selection=null; else if (chip.dataset.clear==='reviewOnly') reviewOnly=false; else byId(chip.dataset.clear).value=''; page=1; render(); }));
       byId('filtersSummary').textContent=chips.length ? String(chips.length) : '';
     }
 
-    function setDisplayCurrency(code) {
-      if (!audRates[code] || code===displayCurrency) return;
-      const factor=audRates[code]/audRates[displayCurrency], scale=(item, fields)=>fields.forEach(field=>{ if (item[field]!==null && item[field]!==undefined && item[field]!=='' && !isNaN(item[field])) item[field]=Number(item[field])*factor; });
-      transactions.forEach(row=>scale(row, ['debit','credit','signed_amount','amount']));
-      statements.forEach(row=>scale(row, ['opening_balance','closing_balance','printed_debits','printed_credits','computed_debits','computed_credits','debit_difference','credit_difference','balance_difference']));
-      (netWorth.months||[]).forEach(row=>{ scale(row, ['cash','investments','netWorth','returns','savings']); scale(row.cashAccounts||{}, Object.keys(row.cashAccounts||{})); });
-      Object.values(netWorth.years||{}).forEach(row=>scale(row, ['start','end','savings','returns']));
-      (netWorth.holdings||[]).forEach(row=>scale(row, ['valueAUD']));
-      displayCurrency=code;
-      currency=moneyFormat(code); accounting=moneyFormat(code, {currencySign:'accounting'});
-      balanceHistory=buildBalanceHistory();
-      document.querySelectorAll('#currencySwitch button').forEach(button=>button.setAttribute('aria-pressed', String(button.dataset.currency===code)));
-      try { localStorage.setItem('displayCurrency', code); } catch (error) {}
-      render();
+    function renderStatementValuations() {
+      const months=netWorth.months||[], latest=months.at(-1);
+      const aud=months.filter(row=>row.hasAUD);
+      byId('netWorthHero').hidden=!latest?.hasAUD;
+      byId('netWorthBridgeCard').hidden=true;
+      byId('netWorthFlowCard').hidden=true;
+      byId('netWorthHistoryCard').hidden=!aud.length;
+      byId('netWorthHoldingsCard').hidden=!latest;
+      byId('netWorthMethod').hidden=true;
+      byId('netWorthTitle').textContent='Tracked net worth ('+displayCurrency+')';
+      byId('netWorthNote').textContent='Latest bank balances and brokerage values from your imported statements.';
+      byId('investmentStatementNote').textContent='Broker-reported closing values in the statement currency.';
+      byId('holdingsNote').textContent='Latest available balance or positions for each account.';
+      byId('holdingsDateLabel').textContent='Statement date';
+      byId('holdingsPrice').hidden=true;
+      byId('netWorthHistoryNote').textContent='Statement-date AUD balances, including USD at each closing rate.'+
+        (displayCurrency==='AUD'?'':' All periods use one display rate from AUD to '+displayCurrency+'.');
+      byId('netWorthAlerts').innerHTML=(netWorth.problems||[]).map(text=>`<div class="alert warn">${esc(text)}</div>`).join('');
+      if (!latest) return;
+
+      const date=value=>dayName.format(new Date(value+'T00:00'));
+      const formatted=(value, code)=>`${esc(code)} ${value.toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+      byId('netWorthAsOf').textContent=`Latest statement ${date(netWorth.asOf)}. Some accounts may have earlier dates.`;
+      if (latest.hasAUD) {
+        byId('netWorthTotal').textContent=currency.format(latest.netWorth);
+        byId('netWorthCash').textContent=currency.format(latest.cash);
+        byId('netWorthInvested').textContent=currency.format(latest.investments);
+      }
+      const rows=[...(netWorth.holdings||[]), ...latest.nativeCashAccounts.map(row=>({
+        symbol:'Cash', account:row.name, priceDate:row.date, statementValue:row.value, currency:'AUD'
+      }))];
+      const hasConversion=displayCurrency!=='AUD'||rows.some(row=>row.currency!=='AUD');
+      const equivalent=row=>row.currency==='AUD'?currency.format(row.statementValue):
+        row.audValue==null?'Missing statement rate':currency.format(row.audValue);
+      byId('holdingsExtra').hidden=!hasConversion;
+      byId('holdingsExtra').textContent=displayCurrency+' equivalent';
+      byId('holdingsBody').innerHTML=rows.map(row=>`<tr><td>${esc(row.symbol)}</td><td>${esc(row.account)}</td><td class="num">${row.units==null?'':row.units.toLocaleString('en-AU',{maximumFractionDigits:6})}</td><td>${esc(date(row.priceDate))}</td><td class="num">${formatted(row.statementValue,row.currency)}</td>${hasConversion?`<td class="num">${equivalent(row)}</td>`:''}</tr>`).join('');
+      if (!aud.length) return;
+      const t=theme(), x=aud.map(row=>row.date);
+      plot('netWorthChart',[
+        {name:'Cash',x,y:aud.map(row=>row.cash),type:'bar',marker:{color:cssVar('--lime'),pattern:stripes(t)}},
+        {name:'Investments',x,y:aud.map(row=>row.investments),type:'bar',marker:{color:cssVar('--orange'),pattern:stripes(t)}},
+        {name:'Net worth',x,y:aud.map(row=>row.netWorth),type:'scatter',mode:'lines+markers',line:{color:t.line,width:2}},
+      ],baseLayout('',{barmode:'stack',showlegend:true,legend:{orientation:'h',y:1.12,x:1,xanchor:'right'},margin:{l:56,r:16,t:36,b:40},hovermode:'x unified',xaxis:{type:'date',tickformat:'%b %Y'}}),plotConfig);
     }
 
     function renderNetWorth() {
       const statements = netWorth.investmentStatements || [];
       byId('investmentStatementCard').hidden = !statements.length;
       byId('investmentStatementBody').innerHTML = statements.map(row => `<tr><td>${esc(row.account_label)}</td><td>${esc(row.statement_start)} – ${esc(row.statement_end)}</td><td class="num">${esc(row.currency)} ${row.closing_value.toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td class="num">${integer.format(row.holding_count)}</td><td>${esc(row.checks.join(' · '))}</td></tr>`).join('');
+      if (netWorth.valuationSource === 'statements') { renderStatementValuations(); return; }
       const alerts=(netWorth.problems||[]).map(text=>`<div class="alert warn">${esc(text)}</div>`);
       if (!netWorth.available) {
         byId('netWorthAlerts').innerHTML=alerts.join('') || '<div class="alert warn">No investment holdings were found. Keep the Investment folder next to this one on the Desktop and run Dashboard.command again.</div>';
@@ -1308,53 +2069,79 @@
 
     function render() {
       renderNetWorth();
+      bindWorthCharts();
+      linkRecords('holdingsBody');
+      linkRecords('investmentStatementBody');
       const range=currentRange(), prior=priorRange(range), rows=filteredRows(range), priorRows=prior ? filteredRows(prior) : null;
       currentRows=rows; renderChips();
-      renderKpis(rows, priorRows, range, prior); renderCharts(rows, range); renderIncomeStatement(rows, range); renderCategoryTable(rows, priorRows, range); renderOverviewCards(rows, priorRows, renderRecurring(rows, range), range); renderTransfers(rows); renderAccounts(range); renderQuality(rows); renderTransactions(rows);
-      document.querySelectorAll('#income-statement [data-drill], #categoryBody [data-drill], #recurringBody [data-drill]').forEach(element=>element.addEventListener('click',()=>drillFromTable(element.dataset.drill, element.dataset.month)));
+      renderKpis(rows, priorRows, range, prior); renderCharts(rows, range); renderIncomeStatement(rows, range); renderCategoryTable(rows, priorRows, range); renderOverviewCards(rows, priorRows, renderRecurring(rows, range), range); renderTransfers(rows); renderAccounts(range); renderQuality(rows); renderTransactions(rows); refreshRound();
+      byId('categoryBody').querySelectorAll('tr').forEach(tr=>{
+        const link=tr.querySelector('[data-drill]');
+        if (!link && !tr.classList.contains('subtotal')) return;
+        tr.classList.add('drill');
+        tr.onclick=()=>drillFromTable(link?.dataset.drill||'spend|','');
+      });
+      document.querySelectorAll('#income-statement [data-drill], #recurringBody [data-drill]').forEach(element=>{
+        makeClickable(element,()=>drillFromTable(element.dataset.drill,element.dataset.month));
+      });
       byId('reviewQueueToggle').textContent=reviewOnly?'Show all transactions':'Show review queue'; byId('reviewQueueToggle').setAttribute('aria-pressed',String(reviewOnly)); byId('reviewKpiButton').setAttribute('aria-pressed',String(reviewOnly)); byId('reviewKpiHint').textContent=reviewOnly?'Reviewing':'Review';
     }
     ['startDate','endDate'].forEach(id=>byId(id).addEventListener('change',()=>{byId('timeframePreset').value='';page=1;render();}));
     byId('timeframePreset').addEventListener('change',()=>applyTimeframePreset(byId('timeframePreset').value));
-    ['accountFilter','categoryFilter','kindFilter'].forEach(id=>byId(id).addEventListener('change',()=>{page=1;render();})); byId('searchFilter').addEventListener('input',()=>{clearTimeout(searchTimer); searchTimer=setTimeout(()=>{page=1;render();},160);});
+    ['accountFilter','categoryFilter','kindFilter'].forEach(id=>byId(id).addEventListener('change',()=>{page=1;render();})); byId('searchFilter').addEventListener('input',()=>{clearTimeout(searchTimer); searchTimer=setTimeout(()=>{searchTimer=null;page=1;render();},160);});
     document.querySelectorAll('#transactionSection th.sortable .sort-button').forEach(button=>button.addEventListener('click',()=>{
       const column=button.closest('th').dataset.sort;
       if (sortColumn===column) sortDirection=sortDirection==='asc'?'desc':'asc';
       else { sortColumn=column; sortDirection='asc'; }
       page=1; renderTransactions(filteredRows());
     }));
-    byId('reviewKpiButton').addEventListener('click',()=>{reviewOnly=!reviewOnly;page=1;render();byId('transactionSection').scrollIntoView({behavior:'smooth'});}); byId('reviewQueueToggle').addEventListener('click',()=>{reviewOnly=!reviewOnly;page=1;render();});
-    byId('resetFilters').addEventListener('click',()=>{ byId('accountFilter').value=''; byId('categoryFilter').value=''; byId('kindFilter').value=''; byId('searchFilter').value=''; byId('timeframePreset').value=''; byId('applyMerchantRule').checked=false; byId('applyFutureRule').checked=false; reviewOnly=false; byId('startDate').value=firstDate; byId('endDate').value=lastDate; page=1; render(); });
+    byId('reviewKpiButton').addEventListener('click',()=>navigateTo('transactionSection',()=>{
+        reviewOnly=true;
+        page=1;
+      }));
+    byId('reviewQueueToggle').addEventListener('click',()=>{reviewOnly=!reviewOnly;page=1;render();});
+    byId('resetFilters').addEventListener('click',()=>{ selection=null; byId('accountFilter').value=''; byId('categoryFilter').value=''; byId('kindFilter').value=''; byId('searchFilter').value=''; byId('timeframePreset').value=''; byId('applyMerchantRule').checked=false; byId('applyFutureRule').checked=false; reviewOnly=false; byId('startDate').value=firstDate; byId('endDate').value=lastDate; page=1; render(); });
     byId('prevPage').addEventListener('click',()=>{if(page>1){page--;renderTransactions(filteredRows());}}); byId('nextPage').addEventListener('click',()=>{page++;renderTransactions(filteredRows());});
     byId('prevPage2').addEventListener('click',()=>{if(page>1){page--;renderTransactions(filteredRows());byId('transactionSection').scrollIntoView();}}); byId('nextPage2').addEventListener('click',()=>{page++;renderTransactions(filteredRows());byId('transactionSection').scrollIntoView();});
+    byId('monthDetail').onchange=event=>{
+      const month=event.target.value;
+      event.target.value='';
+      if (month) drillFromTable('month|',month);
+    };
     byId('incomeKpiButton').addEventListener('click',()=>drillFromTable('income|',''));
     byId('spendKpiButton').addEventListener('click',()=>drillFromTable('spend|',''));
     byId('sheetClose').addEventListener('click',()=>closeSheet()); // A tap on a chart is followed by a synthetic click on whatever is now under the finger; ignore it.
     byId('sheetBackdrop').addEventListener('click',()=>{ if (Date.now()-sheetOpenedAt>450) closeSheet(); });
-    document.addEventListener('keydown',event=>{ if (event.key==='Escape') closeSheet(); });
-    window.addEventListener('popstate',()=>closeSheet(true));
-    byId('sheetFilter').addEventListener('click',()=>{ const filter=sheetFilter; closeSheet(); applyFilter(filter); });
-    byId('sheetTransactions').addEventListener('click',()=>{ const filter=sheetFilter; closeSheet(); applyFilter(filter); setTimeout(()=>byId('transactionSection').scrollIntoView({behavior:'smooth'}), 60); });
+    document.addEventListener('keydown',event=>{ if (event.key==='Escape' && sheetOpen) goBack(); });
+
+    byId('sheetFilter').onclick=()=>useSelection(sections[visits[position].index].id);
+    byId('sheetTransactions').onclick=()=>useSelection('transactionSection');
+    makeClickable(byId('costTotal'),()=>drillFromTable('spend|',''));
+    makeClickable(byId('rateGauge').closest('.card'),()=>drillFromTable('net|',''));
+    makeClickable(byId('balanceKpi'),()=>navigateTo('accounts'));
+    makeClickable(byId('netWorthCash').parentElement,()=>navigateTo('accounts'));
+    makeClickable(byId('netWorthInvested').parentElement,()=>navigateTo('netWorthHoldingsCard'));
+    makeClickable(byId('netWorthTotal'),()=>navigateTo('netWorthHistoryCard'));
     const toggleFilters = () => { const open=byId('filterPanel').classList.toggle('open'); byId('filtersToggle').setAttribute('aria-expanded',String(open)); if (open) byId('filterPanel').scrollIntoView({behavior:'smooth', block:'nearest'}); };
     byId('filtersToggle').addEventListener('click',toggleFilters);
     byId('quickFilters').addEventListener('click',()=>{ if (!byId('filterPanel').classList.contains('open')) toggleFilters(); byId('filterPanel').scrollIntoView({behavior:'smooth', block:'start'}); });
     byId('quickExport').addEventListener('click',exportTransactions);
-    byId('quickStatement').addEventListener('click',()=>byId('income-statement').scrollIntoView({behavior:'smooth'}));
+    byId('quickStatement').addEventListener('click',()=>navigateTo('income-statement'));
     byId('netKpiButton').addEventListener('click',()=>drillFromTable('net|',''));
     byId('spendMeterCard').addEventListener('click',()=>drillFromTable('month|',''));
     byId('spendMeterCard').addEventListener('keydown',event=>{ if (event.key==='Enter' || event.key===' ') { event.preventDefault(); drillFromTable('month|',''); } });
     byId('mobileSort').addEventListener('change',()=>{ [sortColumn, sortDirection]=byId('mobileSort').value.split(':'); page=1; renderTransactions(filteredRows()); });
     narrowQuery.addEventListener?.('change',()=>render());
-    byId('exportTransactions').addEventListener('click',exportTransactions); byId('exportStatement').addEventListener('click',exportStatement); byId('printReport').addEventListener('click',()=>window.print());
+    byId('exportTransactions').addEventListener('click',exportTransactions); byId('exportStatement').addEventListener('click',exportStatement); byId('printReport').addEventListener('click',()=>{
+      if (nativeDashboard) void nativeDashboard.postMessage({action:'print'}).catch(error=>setSaveStatus(error.message,'error'));
+      else window.print();
+    });
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>render());
-    const sectionLinks=[...document.querySelectorAll('.nav a')];
-    if ('IntersectionObserver' in window) { const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{ if (entry.isIntersecting) sectionLinks.forEach(link=>link.classList.toggle('active', link.getAttribute('href')===`#${entry.target.id}`)); }),{rootMargin:'-45% 0px -50% 0px'}); sectionLinks.forEach(link=>{ const target=document.querySelector(link.getAttribute('href')); if (target) observer.observe(target); }); }
-    if (audRates.CNY) {
-      byId('currencySwitch').hidden=false;
-      document.querySelectorAll('#currencySwitch button').forEach(button=>button.addEventListener('click',()=>setDisplayCurrency(button.dataset.currency)));
+    populateFilters(); setupNavigation(); render();
+    if (!nativeDashboard) {
+      const displayTable=__DISPLAY_RATES__;
+      __WEB_TOOLS__
     }
-    populateFilters(); render();
-    try { if (localStorage.getItem('displayCurrency')==='CNY') setDisplayCurrency('CNY'); } catch (error) {} if (window.location.protocol === 'file:') setSaveStatus('Open it with Dashboard.command (Edit) to save category changes.', 'error');
   </script>
 </body>
 </html>

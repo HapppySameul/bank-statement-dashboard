@@ -1,0 +1,119 @@
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+(async()=>{
+ const browser=await chromium.launch({channel:'chrome'});
+ try {
+  const p=await browser.newPage({viewport:{width:1280,height:920}});
+  p.setDefaultTimeout(5000);
+  const errors=[];
+  p.on('pageerror',e=>{errors.push(e);console.log(e.message)});
+  p.on('request',r=>assert(['127.0.0.1',''].includes(new URL(r.url()).hostname)));
+  const click=s=>p.locator(s).first().click();
+  const wait=s=>p.waitForSelector(s);
+  const url=process.argv[2];
+  await p.goto(process.argv[3]);
+  assert.match(await p.innerText('#editMode'),/Read-only/);
+  assert.equal(await p.locator('.transaction-category:enabled').count(),0);
+  const staticPage=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const requests=[];
+  await staticPage.route('**/*',route=>{
+    requests.push(route.request().url());
+    if (route.request().url()==='https://snapshot.invalid/') return route.fulfill({
+      path:require('node:url').fileURLToPath(process.argv[3]),contentType:'text/html'});
+    return route.abort();
+  });
+  await staticPage.goto('https://snapshot.invalid/');
+  assert.match(await staticPage.innerText('#editMode'),/Read-only/);
+  assert.equal(await staticPage.locator('.transaction-category:enabled').count(),0);
+  assert.equal(await staticPage.locator('.manualRound').count(),0);
+  assert.equal(await staticPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.deepEqual(requests,['https://snapshot.invalid/']);
+  await staticPage.close();
+  await p.goto(url);
+  await wait('.manualRound');
+  const snapshot=()=>p.evaluate(()=>JSON.stringify([transactions.map(r=>[r.transaction_id,r.debit,r.credit,r.signed_amount]).sort(),statements]));
+  const original=await snapshot();
+  const options=await p.locator('#fxCode option').allTextContents();
+  assert.equal(options.length,16);
+  for(const code of [...options,'AUD']) {
+    await p.selectOption('#fxCode',code);
+    assert.equal(await snapshot(),original);
+    assert.equal(await p.evaluate(()=>displayCurrency),code);
+  }
+  assert.deepEqual(await p.evaluate(()=>{
+    const check=rows=>statementCoverage(rows,'2026-10-01');
+    const a=statements.slice(0,2),b=statements.slice(2);
+    return [check(a).gaps,check(b).warnings,check([...b,b[0]]).items.length,
+      check([b[0],{...b[1],statement_start:'2026-03-29'}]).warnings.length,
+      document.querySelectorAll('#coverageAlerts .alert').length];
+  }),[[['2026-02-01','2026-02-28']],[],3,1,2]);
+  await p.locator('#cashflowSurface').dblclick();
+  await wait('#sheet.open');
+  await click('#sheetTransactions');
+  await p.selectOption('#fxCode','JPY');
+  await p.goBack();
+  await wait('#sheet.open');
+  await click('#sheetBack');
+  await wait('#overview');
+  await p.selectOption('#fxCode','AUD');
+  await click('.manualRound');
+  await p.selectOption('#scope','0');
+  await click('[data-choice]');
+  await wait('#undoRound:enabled');
+  await click('#undoRound');
+  await wait('#undoRound:disabled');
+  await click('#skip');
+  await click('#pauseRound');
+  await p.reload();
+  await click('.manualRound');
+  assert.doesNotMatch(await p.innerText('#roundBody'),/Shop Alpha/);
+  await click('#results'); await click('#again');
+  await click('[data-choice]');
+  await wait('#undoRound:enabled');
+  await click('#pauseRound');
+  await p.reload(); await wait('.manualRound');
+  assert.equal(await p.evaluate(()=>transactions.filter(r=>r.review_status==='reviewed').length),2);
+  assert.equal(await snapshot(),original);
+  await p.setViewportSize({width:375,height:780});
+  await click('.aiRound');
+  await p.locator('.publicName').nth(0).fill('Public One');
+  await p.locator('.publicName').nth(1).fill('Public Two');
+  await click('#previewBatch');
+  const prompt=await p.inputValue('#promptBatch');
+  assert.doesNotMatch(prompt,/998|Shop Beta|Shop Gamma|2026-01|t[0123]"/);
+  const batch=JSON.parse(prompt.split('\n').at(-1));
+  const reply={version:1,batch:batch.batch,results:batch.businesses.map(({id})=>({id,category:'Groceries',confidence:'high',mixed:false,explanation:'Synthetic',sources:['https://example.org']}))};
+  await p.fill('#replyBatch',JSON.stringify({...reply,batch:'wrong'})); await click('#validateBatch');
+  assert.equal(await p.locator('#saveBatch').count(),0);
+  for (const malformed of [
+    JSON.stringify(reply).replace('https://example.org','https://example.local'),
+    JSON.stringify(reply).replace('"version":1','"version":1,"version":1'),
+    JSON.stringify({...reply,results:[reply.results[0],reply.results[0]]}),
+    JSON.stringify(reply).replace('Groceries','Private category')
+  ]) {
+    await p.fill('#replyBatch',malformed); await click('#validateBatch');
+    assert.equal(await p.locator('#saveBatch').count(),0);
+  }
+  await p.fill('#replyBatch',JSON.stringify(reply)); await click('#validateBatch');
+  for(const box of await p.locator('[data-include]').all()) await box.check();
+  await click('#saveBatch'); await wait('#undoRound:enabled');
+  await click('#undoRound'); await wait('#undoRound:disabled');
+  assert.equal(await p.evaluate(()=>document.querySelector('#round').scrollWidth<=document.querySelector('#round').clientWidth),true);
+  await click('#pauseRound');
+  await p.reload(); await wait('.manualRound');
+  assert.equal(await snapshot(),original);
+  assert.equal(await p.evaluate(()=>transactions.filter(r=>r.review_status==='review').length),2);
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await click('#reviewKpiButton');
+  await p.locator('.review-expense').first().check();
+  await p.selectOption('#selectedCategory',{label:'Travel'});
+  await click('#saveSelection');
+  await wait('#saveStatus.ok');
+  await p.reload();
+  await p.waitForFunction(()=>webEditor);
+  assert.equal(await p.evaluate(()=>transactions.filter(r=>r.category==='Travel').length),1);
+  assert.equal(await snapshot(),original);
+  assert.deepEqual(errors,[]);
+  console.log('Browser checks passed');
+ } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1});

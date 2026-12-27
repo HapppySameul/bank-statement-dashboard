@@ -1,0 +1,74 @@
+"use strict";
+// Run the dashboard's shipped functions against synthetic periods and rows.
+const assert = require('node:assert/strict');
+const html = require('node:fs').readFileSync(__dirname+'/../../src/dashboard_template.html','utf8');
+function block(start,end) {
+    const a=html.indexOf(start), b=html.indexOf(end,a);
+    assert(a>=0 && b>a);
+    return html.slice(a,b);
+}
+const nativeDashboard=true, selection=null, byId=()=>({value:''});
+const TRANSFER_KINDS=new Set(['outgoing_transfer','incoming_transfer']);
+const fmtDay=x=>x, transactions=[];
+const {statementCoverage:coverage,flowOf,filteredRows,totals}=eval(
+    block('function addSource','const sum =')+block('const localDate =','const fmtMonth')+
+    block('function statementCoverage','function renderAccounts')+
+    block('function flowOf','const spendRows')+block('function filteredRows','function selectedStatements')+
+    block('function totals(rows)','function renderKpis')+'({statementCoverage,flowOf,filteredRows,totals})');
+const row=(statement_start,statement_end)=>({statement_start,statement_end,reconciled:true});
+const a=row('2026-06-29','2026-07-29'), b=row('2026-08-28','2026-09-29');
+const bridge=row('2026-07-29','2026-08-28');
+assert.deepEqual(coverage([b,a]).gaps,[['2026-07-30','2026-08-27']]);
+assert.equal(coverage([a,b,bridge,bridge]).ok,3);
+assert.equal(coverage([a,b,bridge],'2026-10-05').warnings.length,0);
+assert.equal(coverage([a,{...a,reconciled:false}]).ok,0);
+assert.equal(coverage([{...a,closing_balance:2},{...a,closing_balance:3}]).ok,0);
+for (const values of [[2,3],[3,2]]) {
+    const conflict=coverage(values.map(closing_balance=>({...a,closing_balance})));
+    assert.equal(conflict.items[0].closing_balance,undefined);
+    assert.match(conflict.warnings[0],/Conflicting copies/);
+}
+const nested=coverage([row('2026-01-01','2026-12-31'),b,a]);
+assert.equal(nested.end,'2026-12-31');
+assert.equal(nested.gaps.length,0);
+assert.match(nested.warnings[0],/overlap/);
+const life={...a,account_opened:'2026-06-01',account_closed:'2026-08-01'};
+assert.deepEqual(coverage([life],'2026-09-01').gaps,[['2026-06-01','2026-06-28'],['2026-07-30','2026-08-01']]);
+assert.equal(coverage([life],'2026-08-05').gaps.length,1);
+assert.match(coverage([a]).edges,/unknown/);
+const q=[row('2026-01-01','2026-03-31'),row('2026-04-01','2026-06-30'),row('2026-07-01','2026-09-30')];
+assert.equal(coverage(q,'2027-01-03').warnings.length,0);
+assert.match(coverage(q,'2027-02-01').warnings[0],/newer/);
+assert.equal(coverage([...q,row('2026-10-01','2026-10-08')],'2027-06-10').warnings.length,0);
+for(const [date,kind,debit,credit,category,category_source] of [
+ ['07-31','expense',200],['08-01','expense',50],['08-31','expense',20],['09-01','expense',500],
+ ['08-02','refund',0,5],['08-04','outgoing_transfer',500],['08-05','unknown',70,0,'Uncategorised'],
+ ['08-07','expense',30,0,'Transfers','dashboard_manual'],['08-08','outgoing_transfer',10,0,'Rent','dashboard_manual']
+]) {
+    const r={date:'2026-'+date,kind,debit,credit,category,category_source};
+    transactions.push({...r,flow:flowOf(r)});
+}
+assert.equal(totals(filteredRows({start:'2026-08-01',end:'2026-08-31'})).spend,75);
+console.log('Statement coverage and August aggregation passed');
+
+// Exercise reminder navigation and the PDF-picker bridge without opening Files.
+{
+    const nodes={}, actions=[];
+    const byId=id=>nodes[id]??={value:'',firstElementChild:{},querySelectorAll:()=>[],
+        prepend(button){this.button=button;}};
+    const window={canImportStatements:true}, document={createElement:()=>({})};
+    const nativeDashboard={postMessage:message=>actions.push(message)};
+    const netWorth={}, accountColor=()=>'', esc=String, integer={format:String};
+    const balanceAt=()=>null, moneyCell=String;
+    const selectedStatements=()=>[a,b].map(x=>({...x,account:'Bank',coverage_id:0}))
+        .concat({...bridge,account:'Bank',coverage_id:1});
+    const statementCoverage=coverage;
+    const render=eval(block('function renderAccounts','function renderQuality')+'renderAccounts');
+    render({start:'2026-08-01',end:'2026-08-31'});
+    assert.match(nodes.coverageAlerts.innerHTML,/2026-07-30 – 2026-08-27/);
+    assert.equal(nodes.coverageReminder.hidden,false);
+    assert.equal(actions.length,0);
+    nodes.coverageAlerts.button.onclick();
+    assert.deepEqual(actions,[{action:'importStatements'}]);
+    console.log('Account isolation, reminder and import action passed');
+}

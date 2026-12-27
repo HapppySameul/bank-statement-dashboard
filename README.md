@@ -2,6 +2,8 @@
 
 This project parses bank statement PDFs from the 31 recognised Australian retail banking brands, reconciles every statement period using the totals available in each statement, categorises transactions with auditable rules, and generates an offline interactive dashboard.
 
+The [Monthly Ledger iPhone prototype](ios/README.md) has its own Xcode project and can build the dashboard on-device from supported bank and brokerage PDFs.
+
 ## Folder layout
 
 ```
@@ -139,7 +141,13 @@ There is no required statement file name. Each previously unseen PDF in `data/` 
 
 ## Editing categories
 
-When the dashboard is opened with **Edit** (or after **Update**), each transaction's Category cell is an editable dropdown, including `Gifts`. A selection is saved immediately to `bank_transactions.csv`, the row is marked as a reviewed manual category, and its subcategory is set to `Manual selection`. Select “Apply category to all existing transactions from this merchant” before changing a category to update every ledger row with the same merchant name (ignoring case and punctuation). Future-import merchant overrides are separate: select “Also apply expense choices to future imports from the same merchant” to save that rule to `merchant_categories.json`. The dashboard HTML is regenerated after each save.
+Use **Edit** for local changes. The editor reads the existing ledger and displays the current template without updating prices or publishing. Static HTML and hosted reports are read-only. The local transaction dropdown saves immediately. An optional merchant edit also applies to matching unreviewed transactions across accounts. Select individual pending expenses in the review queue to edit just those rows.
+
+**Manual review** groups pending expenses across all accounts by merchant or ABN. Check the accounts before remembering a choice for future expenses. Selecting one payment disables remembering. Pause and resume in the same editor tab, including after a reload. The counts and skips last for the tab session. Undo is available for the latest card or batch before reloading, another save or stopping the editor. Saved labels and rules persist on disk.
+
+**AI-assisted review** accepts up to 30 public trading names at a time. Enter only businesses you want to share. Check the preview for names and ABNs before copying the request to Codex. Keep the dialog open and paste the JSON reply back. Verify the sources yourself. Only high-confidence, single-purpose suggestions with a source can be selected together. Saving these choices creates no future rules.
+
+For local regression checks use `PYTHONPATH=src python tests/web_browser.py` with Chrome and Node Playwright installed. It builds a temporary synthetic report and starts a loopback editor. The shared August coverage and rounding checks run with `node ios/Tests/statement_coverage.cjs` and `node ios/Tests/display_currency.cjs`.
 
 The Transaction drill-down headers sort all matching rows before pagination. Click a header again to reverse its order. The Timeframe dropdown offers This month (from the first day through today) and the previous 1, 2, 3, 6, or 12 complete calendar months; changing either date field switches back to a custom range.
 
@@ -170,7 +178,7 @@ This refreshes the local dashboard and retains the amounts, transaction IDs, oth
 
 Where a merchant's activity strongly suggests a category but its legal name is opaque, the alias can use a lower confidence and `review_status=review`. This gives the dashboard a useful provisional breakdown without presenting the classification as confirmed.
 
-Automatic results are not written back into the category configuration. Dashboard edits do write a `manual_overrides` entry, keyed by the normalised merchant name. To review a merchant manually, you can also add an entry under `manual_overrides`:
+Automatic results are not written back into the category configuration. Remembered expenses use account-specific `expense_rules`. Legacy ledgers without account IDs can use `manual_overrides`. To review a merchant manually, you can also add an entry under `manual_overrides`:
 
 ```json
 {
@@ -264,6 +272,6 @@ The dashboard is generated from `src/dashboard_template.html`; edit that file to
 
 Money in counts income and cashback; money out counts spending net of refunds; transfers are left out of both. Changing a transfer's category in the Transactions table (for example a salary paid by transfer to `Income`, or rent paid by transfer to `Housing & Rent`) makes it count under that category. Print report produces a printable summary without the transaction table. The page follows the system light or dark setting.
 
-The **AUD | CNY** switch in the top bar shows every amount in either currency. It converts at the latest AUD/CNY Yahoo close fetched at build time, shown in the Net worth card, and the page remembers your choice. Past amounts are converted at that same rate, not at the rate on each date. CSV exports use the currency on screen.
+The currency picker uses a dated Frankfurter snapshot for 16 currencies. All periods use the same cross rate. After four days the display warns that rates are stale. Run `python src/display_rates.py` to refresh the public table, then reload the local editor. This sends no ledger information. Conversion changes display values only. CSV exports and reconciliation stay in AUD, and original foreign statement amounts keep their currency.
 
 Charts don't zoom or pan. Instead, tapping (or clicking) a chart, a summary figure, an income statement cell, a category or a recurring payment opens a details panel. It shows the totals, a spending-by-category breakdown and the transactions behind that figure, and from there **Filter dashboard** or **Open in Transactions** applies the same filter. On phones the panel slides up from the bottom (the back gesture closes it), the sidebar becomes a bottom navigation bar, active filters show as chips you tap to remove, and transactions are listed as cards with a sort menu. The timeframe and quick search sit in the top bar; the other filters open from **Filters**.

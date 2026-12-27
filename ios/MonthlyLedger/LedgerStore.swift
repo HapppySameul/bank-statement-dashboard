@@ -1,0 +1,378 @@
+import Foundation
+
+@MainActor
+final class LedgerStore: ObservableObject {
+    @Published private(set) var ledger = Ledger()
+    private(set) var ledgerRevision = 0
+    var hasStatements: Bool { !ledger.statements.isEmpty || !ledger.brokerageStatements.isEmpty }
+
+    @Published private(set) var sample: Ledger?
+    @Published private(set) var importResults: [ImportOutcome] = []
+    @Published private(set) var progress: Double = 0
+    @Published private(set) var batchLabel = ""
+    @Published var presentingResults = false
+    private var scanReviews: [String: (ImportedStatement, String)] = [:]
+    private var waitingForInbox = false
+    private var scheduled: [([URL], Bool)] = []
+
+    @Published private(set) var isImporting = false
+    @Published private(set) var storageError: String?
+    @Published private(set) var dashboard = DashboardArchive()
+    @Published private(set) var dashboardStorageError: String?
+
+    struct DashboardArchive: Codable, Sendable {
+        var desktop: DashboardPayload?
+        var desktopEdits = DashboardEdits()
+        var deviceEdits = DashboardEdits()
+        var merchantLibrary: MerchantLibrary?
+    }
+
+    enum Status: String {
+        case imported = "Imported", duplicate = "Skipped", locked = "Locked", review = "Review", scan = "Check scan"
+        var needsAttention: Bool { self != .imported && self != .duplicate }
+    }
+
+    struct ImportOutcome: Identifiable {
+        let id: String
+        let file: String
+        let message: String
+        let status: Status
+        let job: ImportEngine.Job?
+
+        init(file: String, message: String, status: Status = .review, job: ImportEngine.Job? = nil) {
+            id = job?.id ?? UUID().uuidString
+            self.file = file
+            self.message = message
+            self.status = status
+            self.job = job
+        }
+    }
+
+    init() {
+        do {
+            let file = try Self.protectedFile("Ledger.json")
+            if FileManager.default.fileExists(atPath: file.path) {
+                ledger = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: file))
+            }
+        } catch {
+            storageError = "The ledger could not be opened. Existing records have been kept."
+        }
+        do {
+            let file = try Self.protectedFile("Dashboard.json")
+            if FileManager.default.fileExists(atPath: file.path) {
+                dashboard = try JSONDecoder().decode(DashboardArchive.self, from: Data(contentsOf: file))
+            }
+        } catch {
+            dashboardStorageError = "Saved dashboard data could not be opened. Existing records have been kept."
+        }
+    }
+
+    func showSample() {
+        do {
+            var example = Ledger()
+            _ = try example.add(StatementImporter.read(ExampleStatement.pdf()))
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-GroupedReviewFixture") {
+                // Sample-only queue for regression testing mixed and repeated expenses.
+                var balance: Int64 = 200_000
+                let rows = (1...22).map { day in
+                    let merchant = day <= 18 ? "Woolworths" : day <= 21 ? "Yarra Studio" : "Zephyr Books"
+                    let cents = -Int64(850 + day * 121)
+                    balance += cents
+                    return Transaction(date: String(format: "2026-03-%02d", day), description: merchant,
+                                       cents: cents, balanceCents: balance)
+                }
+                example = Ledger()
+                _ = try example.add(Statement(accountID: "Example", accountLabel: "Sample card", start: "2026-03-01",
+                                              end: "2026-03-31", openingCents: 200_000,
+                                              closingCents: balance, transactions: rows))
+            }
+            if ProcessInfo.processInfo.arguments.contains("-CoverageFixture") {
+                example = Ledger()
+                for (start,end) in [("2026-06-29","2026-07-29"),("2026-08-28","2026-09-29")] {
+                    _ = try example.add(Statement(accountID: "sample", accountLabel: "Sample bank",
+                                                  start: start, end: end, openingCents: 100, closingCents: 99,
+                                                  transactions: [Transaction(date: end, description: "Example", cents: -1, balanceCents: 99)]))
+                }
+            }
+            #endif
+            sample = example
+        } catch {
+            importResults = [.init(file: "Sample statement", message: error.localizedDescription)]
+        }
+    }
+
+    func hideSample() { sample = nil }
+
+    func reportPickerFailure(_ error: Error) {
+        importResults = [.init(file: "Files", message: ImportError.fileAccess.localizedDescription)]
+        presentingResults = true
+    }
+
+    func importFiles(_ urls: [URL], folders: Bool = false) async {
+        guard !urls.isEmpty else { return }
+        if isImporting { scheduled.append((urls, folders)); return }
+        guard storageError == nil else { return }
+        // Folder access is granted to the parent. Hold the grant until
+        // every descendant has been copied out of the provider.
+        let scoped = folders ? urls.filter { $0.startAccessingSecurityScopedResource() } : []
+        defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+        begin("Finding PDFs…")
+        let jobs = await Task.detached(priority: .userInitiated) {
+            ImportEngine.discover(urls, folders: folders)
+        }.value
+        let existing = importResults.filter { $0.status.needsAttention && $0.job?.queued != nil }
+        importResults = existing
+        if jobs.isEmpty {
+            importResults.append(.init(file: "Files", message: "No PDFs found. Choose a PDF or folder containing statements."))
+        }
+        await process(jobs)
+        end()
+    }
+
+    func drainInbox() async {
+        if isImporting { waitingForInbox = true; return }
+        guard storageError == nil else { return }
+        do {
+            let known = Set(importResults.compactMap { $0.job?.queued?.id })
+            let items = try StatementInbox.shared().pending().filter { !known.contains($0.id) }
+            guard !items.isEmpty else { return }
+            begin("Checking shared PDFs…")
+            importResults.removeAll { !$0.status.needsAttention }
+            await process(items.map { ImportEngine.Job(item: $0) })
+            end()
+        } catch {
+            // A locked device can temporarily make the group inaccessible.
+            // Preserve the current batch until protected data is available.
+            if !importResults.contains(where: { $0.file == "Shared inbox" && $0.job == nil }) {
+                importResults.append(.init(file: "Shared inbox", message: StatementInbox.Failure.unavailable.localizedDescription))
+            }
+        }
+    }
+
+    func retry(_ outcome: ImportOutcome, password: String? = nil, remember: Bool = false,
+               tryOthers: Bool = false) async {
+        guard !isImporting, let job = outcome.job else { return }
+        var jobs = [job]
+        if tryOthers, password != nil {
+            jobs += importResults.filter { $0.status == .locked && $0.id != job.id }.compactMap(\.job)
+        }
+        begin("Retrying import…")
+        await process(jobs, password: password, remember: remember)
+        end()
+    }
+
+    func discard(_ result: ImportOutcome) {
+        guard !isImporting else { return }
+        do {
+            try result.job?.queued?.remove()
+            scanReviews[result.id] = nil
+            importResults.removeAll { $0.id == result.id }
+        } catch {
+            replace(.init(file: result.file, message: "Could not remove the pending PDF. Unlock the phone and retry.",
+                          job: result.job), previous: result.id)
+        }
+    }
+
+    func approveScan(_ result: ImportOutcome) {
+        guard !isImporting, let job = result.job, let (document, digest) = scanReviews[result.id] else { return }
+        do {
+            try commit(document, digest: digest, job: job, previous: result.id)
+            scanReviews[result.id] = nil
+        } catch { report(error, job: job, previous: result.id) }
+    }
+
+    private func begin(_ title: String) {
+        isImporting = true
+        batchLabel = title
+        progress = 0
+        presentingResults = true
+    }
+
+    private func end() {
+        isImporting = false
+        if !scheduled.isEmpty {
+            let next = scheduled.removeFirst()
+            Task { await importFiles(next.0, folders: next.1) }
+        } else if waitingForInbox {
+            waitingForInbox = false
+            Task { await drainInbox() }
+        }
+    }
+
+    private func replace(_ row: ImportOutcome, previous: String) {
+        if let index = importResults.firstIndex(where: { $0.id == previous }) { importResults[index] = row }
+        else { importResults.append(row) }
+    }
+
+    private func process(_ jobs: [ImportEngine.Job], password: String? = nil,
+                         remember: Bool = false) async {
+        for (index, original) in jobs.enumerated() {
+            batchLabel = "Checking \(index + 1) of \(jobs.count) · \(original.name)"
+            var job = original
+            do {
+                let current = ledger
+                job = try await Task.detached(priority: .userInitiated) { try ImportEngine.stage(original) }.value
+                guard let item = job.queued else { throw ImportError.fileAccess }
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try autoreleasepool { try ImportEngine.read(item, ledger: current, supplied: password) }
+                }.value
+                switch result {
+                case .duplicate:
+                    replace(.init(file: job.name, message: "Identical PDF already imported.", status: .duplicate),
+                            previous: original.id)
+                    try? item.remove()
+                case .ready(let reading, let digest):
+                    let document = reading.statement
+                    var warning = ""
+                    if remember, let password, reading.passwordUsed != nil {
+                        do { try StatementPasswords.remember(password, for: document.passwordAccount) }
+                        catch { warning = "\nPassword could not be saved. Use Saved passwords to update it." }
+                    }
+                    if !reading.scannedPages.isEmpty {
+                        scanReviews[job.id] = (document, digest)
+                        let message = "On-device text recognition on \(reading.scannedPages.count) page(s). Compare these values with the original before adding.\n" + document.summary + warning
+                        replace(.init(file: job.name, message: message, status: .scan, job: job), previous: original.id)
+                    } else {
+                        try commit(document, digest: digest, job: job, previous: original.id, warning: warning)
+                    }
+                }
+            } catch {
+                // Only the selected PDF should report an incorrect password.
+                if index > 0, case ImportError.wrongPassword = error {
+                    replace(.init(file: job.name, message: ImportError.locked.localizedDescription,
+                                  status: .locked, job: job), previous: original.id)
+                } else { report(error, job: job, previous: original.id) }
+            }
+            progress = Double(index + 1) / Double(jobs.count)
+        }
+    }
+
+    private func commit(_ document: ImportedStatement, digest: String, job: ImportEngine.Job,
+                        previous: String, warning: String = "") throws {
+        var updated = ledger
+        let count = try updated.importVerified(document, fingerprint: digest)
+        do { try saveLedger(updated) } catch { throw ImportError.saveFailed }
+        if count > 0 { sample = nil }
+        let detail = count == 0 ? "All statement periods already imported." : document.summary
+        replace(.init(file: job.name, message: detail + warning, status: count > 0 ? .imported : .duplicate),
+                previous: previous)
+        try? job.queued?.remove()
+    }
+
+    private func report(_ error: Error, job: ImportEngine.Job, previous: String) {
+        let status: Status
+        let message: String
+        switch error {
+        case ImportError.locked, ImportError.wrongPassword:
+            status = .locked
+            message = error.localizedDescription
+        case is ImportError, is StatementInbox.Failure, is StatementPasswords.Problem:
+            status = .review
+            message = error.localizedDescription
+        default:
+            status = .review
+            message = ImportError.fileAccess.localizedDescription
+        }
+        replace(.init(file: job.name, message: message, status: status, job: job), previous: previous)
+    }
+
+    func saveUSDRates(_ rates: [String: Decimal]) throws {
+        var updated = ledger
+        updated.setUSDRates(rates)
+        try saveLedger(updated)
+    }
+
+    private func saveLedger(_ updated: Ledger) throws {
+        if storageError != nil { throw CocoaError(.fileWriteUnknown) }
+        let data = try JSONEncoder().encode(updated)
+        try data.write(to: Self.protectedFile("Ledger.json"), options: [.atomic, .completeFileProtection])
+        ledger = updated
+        ledgerRevision += 1
+    }
+
+    func readMerchantLibrary(_ file: URL) async throws -> MerchantLibrary {
+        try await Task.detached(priority: .userInitiated) {
+            try MerchantLibrary.read(Self.readFile(at: file, limit: MerchantLibrary.maxBytes))
+        }.value
+    }
+
+    func replaceMerchantLibrary(_ library: MerchantLibrary?) throws {
+        var updated = dashboard
+        updated.merchantLibrary = library
+        try saveDashboard(updated)
+        ledgerRevision += 1
+    }
+
+    func importDesktopDashboard(_ url: URL) async throws {
+        let snapshot = try await Task.detached(priority: .userInitiated) {
+            try DashboardPayload.readDesktopExport(Self.readFile(at: url, limit: DashboardPayload.maxBytes))
+        }.value
+        var updated = dashboard
+        updated.desktop = snapshot
+        try saveDashboard(updated)
+    }
+
+    func copyConfirmedCategories(_ categories: [String: String]) throws {
+        var updated = dashboard
+        updated.deviceEdits.accept(categories)
+        try saveDashboard(updated)
+        ledgerRevision += 1
+    }
+
+    func saveCategoryReview(_ edits: DashboardEdits, desktop: Bool) throws {
+        var updated = dashboard
+        if desktop { updated.desktopEdits = edits }
+        else { updated.deviceEdits = edits }
+        try saveDashboard(updated)
+    }
+
+    func saveDashboardCategory(_ category: String, for ids: [String], in payload: DashboardPayload,
+                               desktop: Bool, merchant: Bool, future: Bool) throws -> DashboardEdits.Change {
+        var updated = dashboard
+        var edits = desktop ? updated.desktopEdits : updated.deviceEdits
+        guard let id = ids.first else { throw DashboardError.missingTransaction }
+        let result = if ids.count > 1 {
+            try edits.reviewExpenses(category, ids: ids, in: payload)
+        } else {
+            try edits.save(category, for: id, in: payload, allFromMerchant: merchant, forFuture: future)
+        }
+        if desktop { updated.desktopEdits = edits }
+        else { updated.deviceEdits = edits }
+        try saveDashboard(updated)
+        return result
+    }
+
+    private func saveDashboard(_ updated: DashboardArchive) throws {
+        if let dashboardStorageError { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: dashboardStorageError]) }
+        let url = try Self.protectedFile("Dashboard.json")
+        try JSONEncoder().encode(updated).write(to: url, options: [.atomic, .completeFileProtection])
+        dashboard = updated
+    }
+
+    private static func protectedFile(_ name: String) throws -> URL {
+        var folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                 appropriateFor: nil, create: true).appending(path: "MonthlyLedger")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
+        try folder.setResourceValues(attributes)
+        return folder.appending(path: name)
+    }
+
+    nonisolated private static func readFile(at url: URL, limit: Int) throws -> Data {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        var coordinateError: NSError?
+        var output: Result<Data, Error> = .failure(ImportError.unreadable)
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinateError) { file in
+            output = Result {
+                let handle = try FileHandle(forReadingFrom: file)
+                defer { try? handle.close() }
+                return try handle.read(upToCount: limit + 1) ?? Data()
+            }
+        }
+        if let coordinateError { throw coordinateError }
+        return try output.get()
+    }
+}

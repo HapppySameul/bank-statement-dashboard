@@ -14,6 +14,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from display_rates import read_rates
+
 import fitz
 import pandas as pd
 from plotly.offline import get_plotlyjs
@@ -1335,7 +1337,7 @@ def parse_statement_pdf(path: Path, known_map: Dict[str, object]) -> List[Dict[s
 def load_history(path: Path) -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame(columns=EXPECTED_COLUMNS)
-    df = pd.read_csv(path)
+    df = pd.read_csv(path, dtype={"transaction_id": str, "account_id": str}, keep_default_na=False)
     if df.empty:
         return pd.DataFrame(columns=EXPECTED_COLUMNS)
     return df.reindex(columns=EXPECTED_COLUMNS)
@@ -1387,7 +1389,7 @@ def dashboard_category_options(df: pd.DataFrame) -> List[str]:
     }
     options.update(category for _, category, _, _ in CATEGORY_RULES)
     options.update(category for _, category, _, _ in BUILTIN_MERCHANTS)
-    options.update({"Gifts", "Income", "Transfers", "Uncategorised"})
+    options.update({"Education", "Insurance", "Shopping", "Investments", "Subscriptions", "Travel", "Gifts", "Income", "Transfers", "Uncategorised"})
     return sorted(options)
 
 
@@ -1484,107 +1486,268 @@ def save_import_bundle(
 def _previous_net_worth(output_path: Path):
     if output_path.is_file():
         previous = output_path.read_text(encoding="utf-8")
-        if "const netWorth = " in previous:
+        declaration = re.search(r"^[ \t]*const netWorth = ", previous, re.M)
+        if declaration:
             try:
-                return json.JSONDecoder().raw_decode(previous.split("const netWorth = ", 1)[1])[0]
+                portfolio, _ = json.JSONDecoder().raw_decode(previous, declaration.end())
+                if isinstance(portfolio, dict):
+                    return portfolio
             except json.JSONDecodeError:
                 pass
     return None
 
 
+def _review_metadata(row):
+    merchant = _merchant_identity(str(row.get("merchant") or ""))
+    abn = _explicit_abn(str(row.get("raw_description") or ""))
+    # The parser's tentative category remains in the ledger. Surface weaker
+    # automatic matches for confirmation without revising the source labels.
+    status = row.get("review_status")
+    if status == "auto" and row.get("kind") == "expense" and float(row.get("confidence") or 0) < 0.95:
+        status = "review"
+    return {
+        "review_status": status,
+        "merchant_key": merchant,
+        "abn": abn,
+        "remember_eligible": bool(merchant and row.get("account_id")),
+        "review_eligible": (row.get("kind") == "expense" and float(row.get("signed_amount") or 0) < 0
+                            and status == "review"),
+    }
+
+
+def _group_key(row, grouping):
+    if grouping == "abn" and row["abn"]:
+        return ("abn", row["abn"])
+    if not row["merchant_key"]:
+        return ("row", row["transaction_id"])
+    return ("merchant", row["merchant_key"], row["abn"])
+
+
+def _rule_key(row, grouping):
+    identity = _group_key(row, grouping)
+    if not row["account_id"] or identity[0] == "row":
+        raise ValueError("Future categories require an account and merchant or ABN")
+    return json.dumps([row["account_id"], *identity], separators=(",", ":"))
+
+
+def _apply_future_rules(records, config):
+    rules = config.get("expense_rules", {})
+    if not rules:
+        return
+    for record in records:
+        if record["kind"] != "expense" or not record.get("account_id") or float(record["signed_amount"]) >= 0:
+            continue
+        row = {**record, **_review_metadata(record)}
+        for grouping in ("merchant", "abn"):
+            if _group_key(row, grouping)[0] == "row":
+                continue
+            category = rules.get(_rule_key(row, grouping))
+            if category and category not in ("Income", "Transfers", "Uncategorised"):
+                record.update(category=category, subcategory="Remembered expense", category_source="merchant_rule",
+                              rule_id="expense_rule", confidence=1.0, review_status="reviewed")
+                record["quality_flag"] = _review_flags(record.get("quality_flag", ""), False)
+                break
+
+
+def _review_flags(flags, pending):
+    kept = [flag for flag in flags.split(";") if flag and flag != "needs_category_review"]
+    return ";".join(kept + (["needs_category_review"] if pending else []))
+
+
+def _snapshot(paths):
+    return {path: path.read_bytes() if path.exists() else None for path in paths}
+
+
+def _revision(snapshot):
+    return [hashlib.sha256(blob).digest() if blob is not None else None for blob in snapshot.values()]
+
+
+def _replace_file(path, blob):
+    if blob is None:
+        path.unlink(missing_ok=True)
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as handle:
+        stage = Path(handle.name)
+        try:
+            handle.write(blob)
+            handle.close()
+            stage.replace(path)
+        finally:
+            stage.unlink(missing_ok=True)
+
+
+def recover_category_edit(paths):
+    """Under ledger_lock, roll back a crash between the ledger, rules and HTML replacements."""
+    pending = paths[0].parent / ".statement-import-category"
+    if not pending.exists():
+        return
+    manifest = json.loads((pending / "manifest.json").read_text(encoding="utf-8"))
+    if manifest != [str(path.resolve()) for path in paths]:
+        raise ValueError("An interrupted edit must be recovered using the original dashboard paths.")
+    for index, path in enumerate(paths):
+        backup = pending / str(index)
+        _replace_file(path, backup.read_bytes() if backup.exists() else None)
+    _finish_category_edit(pending)
+
+
+def _finish_category_edit(pending):
+    completed = pending.with_name(".statement-import-category-" + os.urandom(8).hex())
+    pending.rename(completed)
+    shutil.rmtree(completed, ignore_errors=True)
+
+
+def _commit_category_edit(before, after):
+    paths = list(before)
+    pending = paths[0].parent / ".statement-import-category"
+    with tempfile.TemporaryDirectory(dir=pending.parent, prefix=".statement-import-") as folder:
+        stage = Path(folder)
+        for index, blob in enumerate(before.values()):
+            if blob is not None:
+                (stage / str(index)).write_bytes(blob)
+        (stage / "manifest.json").write_text(json.dumps([str(path.resolve()) for path in paths]), encoding="utf-8")
+        stage.rename(pending)
+    try:
+        for path, blob in after.items():
+            if blob != before[path]:
+                _replace_file(path, blob)
+        _finish_category_edit(pending)
+    except Exception:
+        recover_category_edit(paths)
+        raise
+
+
+def _edit_indices(rows, lookup, transaction_id, category, selected_expenses, group_ids, grouping,
+                  apply_to_future, apply_to_merchant):
+    if transaction_id not in lookup:
+        raise ValueError("Transaction no longer exists")
+    first = rows[lookup[transaction_id]]
+    if selected_expenses is not None or group_ids is not None:
+        def validate_ids(ids):
+            if (not isinstance(ids, list) or not ids or any(not isinstance(i, str) for i in ids)
+                    or len(set(ids)) != len(ids) or transaction_id not in ids
+                    or any(i not in lookup or not rows[lookup[i]]["review_eligible"] for i in ids)):
+                raise ValueError("Pending expenses changed. Reload the dashboard.")
+            return set(ids)
+
+        selected = validate_ids(selected_expenses)
+        if apply_to_merchant or category in ("Uncategorised", "Income", "Transfers"):
+            raise ValueError("Choose an eligible expense category")
+        if group_ids is not None:
+            current = {row["transaction_id"] for row in rows if row["review_eligible"]
+                       and _group_key(row, grouping) == _group_key(first, grouping)}
+            if validate_ids(group_ids) != current or (selected != current and (len(selected) != 1 or apply_to_future)):
+                raise ValueError("Group changed or split cannot be remembered. Reload the dashboard.")
+        elif apply_to_future:
+            raise ValueError("Future rules require a complete group")
+        affected = [lookup[i] for i in selected_expenses]
+    elif apply_to_merchant:
+        if not first["merchant_key"]:
+            raise ValueError("Cannot group an unknown merchant")
+        affected = [i for i, row in enumerate(rows) if _group_key(row, "merchant") == _group_key(first, "merchant")
+                    and (row["kind"] == first["kind"] or {first["kind"], row["kind"]} <= {"expense", "refund"})
+                    and (row["review_status"] != "reviewed" or row == first)]
+    else:
+        affected = [lookup[transaction_id]]
+
+    return affected
+
+
+def _label_rows(history, affected, category):
+    pending = category == "Uncategorised"
+    history.loc[affected, "category"] = category
+    history.loc[affected, "subcategory"] = "Needs review" if pending else "Manual selection"
+    history.loc[affected, "category_source"] = "dashboard_manual"
+    history.loc[affected, "rule_id"] = "manual_review" if pending else "dashboard_manual"
+    history.loc[affected, "confidence"] = "0" if pending else "1"
+    history.loc[affected, "review_status"] = "review" if pending else "reviewed"
+    history.loc[affected, "quality_flag"] = history.loc[affected, "quality_flag"].map(
+        lambda flags: _review_flags(flags, pending))
+
+
 def update_transaction_category(
-    history_path: Path,
-    categories_path: Path,
-    reconciliation_path: Path,
-    output_path: Path,
-    transaction_id: str,
-    category: str,
-    apply_to_future: bool = False,
-    apply_to_merchant: bool = False,
+    history_path: Path, categories_path: Path, reconciliation_path: Path, output_path: Path,
+    transaction_id: str, category: str, apply_to_future: bool = False, apply_to_merchant: bool = False,
+    *, selected_expenses=None, group_ids=None, grouping="merchant", groups=None, undo=None, undo_token=None,
 ) -> Dict[str, object]:
-    """Persist a dashboard category edit and rebuild the dashboard."""
+    """Save one edit or undo the server's last write if its exact revision is still current."""
+    paths = [history_path, categories_path, output_path]
     with ledger_lock(history_path):
+        recover_category_edit(paths)
         if (history_path.parent / ".pending-statement-import").exists():
             raise ValueError("An import was interrupted. Run Update before editing categories.")
-        return _update_transaction_category(
-            history_path, categories_path, reconciliation_path, output_path,
-            transaction_id, category, apply_to_future, apply_to_merchant,
-        )
+        before = _snapshot(paths)
+        if undo_token is not None:
+            if not undo_token or not undo or undo["token"] != undo_token or undo["revision"] != _revision(before):
+                raise ValueError("That change can no longer be undone. Reload the dashboard.")
+            _commit_category_edit(before, undo["before"])
+            rows = undo["rows"]
+            undo.clear()
+            return {"rows": rows}
 
-
-def _update_transaction_category(
-    history_path: Path, categories_path: Path, reconciliation_path: Path,
-    output_path: Path, transaction_id: str, category: str,
-    apply_to_future: bool, apply_to_merchant: bool,
-) -> Dict[str, object]:
-    selected_category = str(category).strip()
-    history = load_history(history_path)
-    if history.empty or "transaction_id" not in history.columns:
-        raise ValueError("The transaction ledger is empty or has no transaction IDs")
-    if selected_category not in dashboard_category_options(history):
-        raise ValueError(f"Unknown category: {selected_category}")
-
-    transaction_key = str(transaction_id).strip()
-    matches = history["transaction_id"].astype(str).eq(transaction_key)
-    if int(matches.sum()) != 1:
-        raise ValueError(f"Expected exactly one transaction for ID {transaction_key}")
-
-    row_index = history.index[matches][0]
-    merchant_value = str(history.at[row_index, "merchant"])
-    if pd.isna(history.at[row_index, "merchant"]):
-        merchant_value = ""
-    kind_value = str(history.at[row_index, "kind"])
-    merchant_key = normalize_merchant(merchant_value)
-    if apply_to_merchant and not _merchant_identity(merchant_value):
-        raise ValueError("Cannot apply a category to a merchant with no name")
-    affected = (
-        history.index[history["merchant"].fillna("").map(normalize_merchant).eq(merchant_key)]
-        if apply_to_merchant else [row_index]
-    )
-    for index in affected:
-        history.at[index, "category"] = selected_category
-        history.at[index, "subcategory"] = "Manual selection"
-        history.at[index, "category_source"] = "dashboard_manual"
-        history.at[index, "rule_id"] = "dashboard_manual"
-        history.at[index, "confidence"] = 1.0
-        history.at[index, "review_status"] = "reviewed"
-        existing_quality = history.at[index, "quality_flag"]
-        quality_flags = [] if pd.isna(existing_quality) else str(existing_quality).split(";")
-        history.at[index, "quality_flag"] = ";".join(
-            flag for flag in quality_flags if flag and flag != "needs_category_review"
-        )
-
-    _save_history_atomically(history_path, history)
-
-    # Saving one transaction is the default. Add a merchant override only when
-    # the user explicitly opts in to applying this category to future imports.
-    future_rule_saved = bool(apply_to_future and _merchant_identity(merchant_value) and kind_value == "expense")
-    if future_rule_saved:
-        category_config = load_known_categories(categories_path)
-        manual_overrides = category_config.setdefault("manual_overrides", {})
-        manual_overrides[merchant_key] = {
-            "canonical_merchant": merchant_value,
-            "category": selected_category,
-            "subcategory": "Manual selection",
-        }
-        _write_text_atomically(
-            categories_path,
-            json.dumps(category_config, ensure_ascii=False, indent=2) + "\n",
-        )
-
-    reconciliation = load_reconciliation(reconciliation_path)
-    # Category edits do not change balances or investment valuations.
-    net_worth = _previous_net_worth(output_path)
-    build_dashboard(history, output_path, reconciliation, net_worth)
-    return {
-        "transaction_id": transaction_key,
-        "category": selected_category,
-        "merchant": merchant_value,
-        "updated_count": len(affected),
-        "updated_transaction_ids": history.loc[affected, "transaction_id"].astype(str).tolist(),
-        "apply_to_merchant": bool(apply_to_merchant),
-        "apply_to_future": future_rule_saved,
-    }
+        # Keep original amounts and identifiers verbatim, including leading zeroes.
+        history = pd.read_csv(history_path, dtype=str, keep_default_na=False)
+        for column in EXPECTED_COLUMNS:
+            if column not in history:
+                history[column] = ""
+        if history.empty or history.transaction_id.duplicated().any() or history.transaction_id.eq("").any():
+            raise ValueError("Transaction IDs must be present and unique")
+        if (groups is None and category not in dashboard_category_options(history)) or grouping not in ("merchant", "abn"):
+            raise ValueError("Unknown category or grouping")
+        statements = load_reconciliation(reconciliation_path)
+        rows = _dashboard_records(history, statements)
+        lookup = {row["transaction_id"]: index for index, row in enumerate(rows)}
+        if groups is not None:
+            if (not isinstance(groups, list) or not groups or len(groups) > 100
+                    or apply_to_merchant or apply_to_future):
+                raise ValueError("Expected one to 100 complete groups")
+            allowed = dashboard_category_options(history)
+            affected = []
+            for group in groups:
+                if (not isinstance(group, dict) or group.get("category") not in allowed
+                        or group.get("grouping") != "merchant" or not group.get("group_ids")
+                        or group.get("selected_expenses") != group["group_ids"] or group.get("apply_to_future")):
+                    raise ValueError("Invalid batch selection")
+                indices = _edit_indices(rows, lookup, group.get("transaction_id"), group["category"],
+                                        group["selected_expenses"], group["group_ids"], "merchant", False, False)
+                if set(indices).intersection(affected):
+                    raise ValueError("Duplicate group in batch")
+                affected.extend(indices)
+                _label_rows(history, indices, group["category"])
+        else:
+            affected = _edit_indices(rows, lookup, transaction_id, category, selected_expenses,
+                                     group_ids, grouping, apply_to_future, apply_to_merchant)
+            _label_rows(history, affected, category)
+        first = rows[lookup[transaction_id]] if groups is None else rows[affected[0]]
+        after = dict(before)
+        if apply_to_future:
+            if first["kind"] != "expense" or category in ("Income", "Transfers", "Uncategorised"):
+                raise ValueError("Only expense categories can be remembered")
+            config = load_known_categories(categories_path)
+            if group_ids is None and not first["account_id"] and first["merchant_key"] and not first["abn"]:
+                # Compatibility with classic, account-less ledgers.
+                config["manual_overrides"][normalize_merchant(first["merchant"])] = {
+                    "canonical_merchant": first["merchant"], "category": category, "subcategory": "Manual selection"}
+            else:
+                for index in affected if group_ids is not None else [lookup[transaction_id]]:
+                    config.setdefault("expense_rules", {})[_rule_key(rows[index], grouping)] = category
+            after[categories_path] = (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode()
+        after[history_path] = history.to_csv(index=False).encode()
+        with tempfile.NamedTemporaryFile(dir=output_path.parent, suffix=".tmp", delete=False) as handle:
+            stage = Path(handle.name)
+        try:
+            build_dashboard(_ordered_history(history), stage, statements, _editor_net_worth(output_path))
+            after[output_path] = stage.read_bytes()
+        finally:
+            stage.unlink(missing_ok=True)
+        result = dict(transaction_id=transaction_id, category=category, merchant=first["merchant"],
+                      updated_count=len(affected), updated_transaction_ids=[rows[i]["transaction_id"] for i in affected],
+                      apply_to_merchant=apply_to_merchant, apply_to_future=apply_to_future)
+        _commit_category_edit(before, after)
+        if undo is not None:
+            token = os.urandom(24).hex()
+            undo.update(token=token, revision=_revision(after), before=before, rows=[rows[i] for i in affected])
+            result["undo_token"] = token
+        return result
 
 
 def load_reconciliation(path: Path) -> List[Dict[str, object]]:
@@ -2237,12 +2400,7 @@ def transaction_accounts(data: pd.DataFrame, statements: List[Dict[str, object]]
     return result
 
 
-def build_dashboard(
-    df: pd.DataFrame,
-    output_path: Path,
-    reconciliation: Optional[List[Dict[str, object]]] = None,
-    net_worth: Optional[Dict[str, object]] = None,
-) -> None:
+def _dashboard_records(df, reconciliation):
     data = df.reindex(columns=EXPECTED_COLUMNS).copy()
     for column in ("debit", "credit", "signed_amount", "amount", "confidence"):
         data[column] = pd.to_numeric(data[column], errors="coerce").fillna(0.0)
@@ -2255,12 +2413,95 @@ def build_dashboard(
     data["account"] = transaction_accounts(data, statements)
 
     records = data.to_dict(orient="records")
-    category_options = dashboard_category_options(data)
-    all_reconciled = bool(reconciliation) and all(bool(row.get("reconciled")) for row in reconciliation)
-    statement_start = min((str(row.get("statement_start")) for row in reconciliation), default="")
-    statement_end = max((str(row.get("statement_end")) for row in reconciliation), default="")
+    prior = defaultdict(set)
+    for row in records:
+        row.update(_review_metadata(row))
+        if (row["kind"] == "expense" and row["remember_eligible"] and row["review_status"] == "reviewed"
+                and row["category_source"] == "dashboard_manual"
+                and row["category"] not in ("", "Uncategorised", "Income", "Transfers")):
+            prior[_rule_key(row, "merchant")].add(row["category"])
+    for row in records:
+        if not row["review_eligible"]:
+            continue
+        if row["category"] not in ("", "Uncategorised", "Income", "Transfers"):
+            row["suggested_category"] = row["category"]
+        elif row["remember_eligible"] and row["category_source"] == "unmatched":
+            choices = prior.get(_rule_key(row, "merchant"), set())
+            if len(choices) == 1:
+                row["suggested_category"] = next(iter(choices))
+    return records
+
+
+def _with_broker_coverage(net_worth, snapshots):
+    if snapshots:
+        net_worth = dict(net_worth or {"available": False, "problems": []})
+        net_worth["investmentStatements"] = [
+            {**{key: item[key] for key in (
+                "provider", "account_label", "statement_start", "statement_end", "currency", "closing_value", "checks"
+            )}, "holding_count": len(item["holdings"]),
+             "coverage_id": item.get("account_id") or item["account_label"],
+             "reconciled": item.get("reconciled") is True}
+            for item in sorted(snapshots.values(), key=lambda item: item["statement_end"], reverse=True)
+        ]
+    return net_worth
+
+
+def _editor_net_worth(output_path):
+    existing = _previous_net_worth(output_path)
+    log = output_path.parent / "statement_import_log.json"
+    if not log.exists():
+        return existing
+    return _with_broker_coverage(existing, investment_snapshots(load_import_log(log)["files"]))
+
+
+def _ordered_history(history):
+    return history.sort_values(
+        ["date", "source_page", "transaction_id"], kind="stable",
+        key=lambda col: pd.to_numeric(col, errors="coerce") if col.name == "source_page" else col,
+    )
+
+
+def render_editor(history_path, reconciliation_path, output_path):
+    """Serve the current source and local data without publishing, rebuilding prices or writing to disk."""
+    root = history_path.parent
+    watched = [history_path, reconciliation_path, output_path, root / "statement_import_log.json"]
+
+    def revision():
+        if any((root / name).exists() for name in (".statement-import-category", ".pending-statement-import")):
+            raise ValueError("Import or edit in progress")
+        return [p.stat().st_mtime_ns if p.exists() else None for p in watched]
+
+    before = revision()
+    history = _ordered_history(load_history(history_path))
+    statements = load_reconciliation(reconciliation_path)
+    net_worth = _editor_net_worth(output_path)
+    if before != revision():
+        raise ValueError("Dashboard changed during rendering")
+    return _render_dashboard(history, output_path, statements, net_worth)
+
+
+def build_dashboard(
+    df: pd.DataFrame,
+    output_path: Path,
+    reconciliation: Optional[List[Dict[str, object]]] = None,
+    net_worth: Optional[Dict[str, object]] = None,
+) -> None:
+    output_path.write_text(_render_dashboard(df, output_path, reconciliation, net_worth), encoding="utf-8")
+
+
+def _render_dashboard(df, output_path, reconciliation, net_worth):
+    reconciliation = reconciliation or []
+    statements = [dict(summary, account=statement_account(summary)) for summary in reconciliation]
+    records = _dashboard_records(df, reconciliation)
+    category_options = dashboard_category_options(df)
+    brokers = (net_worth or {}).get("investmentStatements") or []
+    periods = [*reconciliation, *brokers]
+    all_reconciled = bool(periods) and all(row.get("reconciled") is True for row in periods)
+    statement_start = min((str(row["statement_start"]) for row in periods if row.get("statement_start")), default="")
+    statement_end = max((str(row["statement_end"]) for row in periods if row.get("statement_end")), default="")
     generated_at = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
-    account_names = sorted({item["account"] for item in statements})
+    account_names = sorted({item["account"] for item in statements}
+                           | {item["account_label"] for item in brokers if item.get("account_label")})
 
     subtitle_parts = []
     if account_names:
@@ -2282,12 +2523,14 @@ def build_dashboard(
         "CATEGORY_OPTIONS_JSON": _safe_json(category_options),
         "NET_WORTH_JSON": _safe_json(net_worth or {"available": False, "problems": []}),
         "PLOTLY_JS": get_plotlyjs(),
+        "WEB_TOOLS": DASHBOARD_TEMPLATE_PATH.with_name("web_tools.js").read_text(encoding="utf-8"),
+        "DISPLAY_RATES": _safe_json(read_rates()),
     }
     template = DASHBOARD_TEMPLATE_PATH.read_text(encoding="utf-8")
     # One pass, so placeholders inside inserted data are never expanded.
     document = re.sub(r"__([A-Z_]+)__", lambda match: values.get(match.group(1), match.group(0)), template)
     document = "\n".join(line.rstrip() for line in document.splitlines()) + "\n"
-    output_path.write_text(document, encoding="utf-8")
+    return document
 
 
 def load_net_worth_settings(path: Optional[str]) -> Dict[str, object]:
@@ -2430,6 +2673,7 @@ def main() -> None:
     history_path.parent.mkdir(parents=True, exist_ok=True)
     with ledger_lock(history_path):
         if args.recategorise_unmatched:
+            recover_category_edit([history_path, Path(args.categories_file), Path(args.output_html)])
             if (history_path.parent / ".pending-statement-import").exists():
                 raise ValueError("An import was interrupted. Run Update before recategorising.")
             history = load_history(history_path)
@@ -2456,6 +2700,7 @@ def run_import(args: argparse.Namespace) -> bool:
     import_log_path = Path(args.import_log_file).resolve()
     output_path = Path(args.output_html).resolve()
 
+    recover_category_edit([history_path, categories_path, output_path])
     recover_import(history_path, reconciliation_path, import_log_path)
     category_config = CategoryMatcher(load_known_categories(categories_path))
     history = load_history(history_path)
@@ -2662,6 +2907,7 @@ def run_import(args: argparse.Namespace) -> bool:
             outcome.update(status="review", detail=str(exc))
             print(f"  Needs attention — {exc}", flush=True)
 
+    _apply_future_rules(records, category_config)
     new_frame = pd.DataFrame(records, columns=EXPECTED_COLUMNS)
     if not new_frame.empty:
         history = pd.concat([history, new_frame], ignore_index=True)
@@ -2700,15 +2946,7 @@ def run_import(args: argparse.Namespace) -> bool:
         )
         for problem in net_worth.get("problems", []):
             print(f"Net worth: {problem}")
-    if snapshots:
-        if net_worth is None:
-            net_worth = {"available": False, "problems": []}
-        net_worth["investmentStatements"] = [
-            {**{key: item[key] for key in (
-                "provider", "account_label", "statement_start", "statement_end", "currency", "closing_value", "checks"
-            )}, "holding_count": len(item["holdings"])}
-            for item in sorted(snapshots.values(), key=lambda item: item["statement_end"], reverse=True)
-        ]
+    net_worth = _with_broker_coverage(net_worth, snapshots)
     build_dashboard(dashboard_frame, output_path, summaries, net_worth)
     if args.archive:
         archived = 0

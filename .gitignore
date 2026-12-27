@@ -32,3 +32,6 @@ site/
 # Local tooling
 .DS_Store
 .vscode/
+ios/.build/
+ios/.swiftpm/
+xcuserdata/
