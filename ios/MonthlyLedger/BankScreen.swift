@@ -41,7 +41,7 @@ final class FeedSession: ObservableObject {
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-FeedFixture") {
                 try store.seedFeedTest()
-                let json = #"{"accounts":[{"id":"demo","bank":"BOQ","name":"Example","currency":"AUD","from":"2025-01-31","to":"2025-02-01","closingMinor":750,"transactions":[{"id":"a","date":"2025-02-01","description":"Coffee","amountMinor":-250,"status":"POSTED"}]}]}"#
+                let json = #"{"accounts":[{"id":"demo","bank":"BOQ","name":"Example","lastFour":"1111","currency":"AUD","from":"2025-02-01","to":"2025-02-01","closingMinor":750,"transactions":[{"id":"a","date":"2025-02-01","description":"Coffee","amountMinor":-250,"status":"POSTED"}]}]}"#
                 try receive(JSONDecoder().decode(BankFeed.self, from: Data(json.utf8)), source: "Example", store: store)
             }
             #endif
@@ -64,6 +64,10 @@ final class FeedSession: ObservableObject {
     }
 
     func apply(_ account: BankFeed.Account, key: String, store: LedgerStore) {
+        guard BankFeed(accounts: accounts).unique(account) else {
+            results[account.id] = "Held for review · Missing or ambiguous identity"
+            return
+        }
         do {
             let count = try store.applyFeed(account, key: key, source: source)
             results[account.id] = "Added \(count) posted"
@@ -187,7 +191,7 @@ struct BankScreen: View {
         if let link = store.ledger.feedLinks?[session.source + ":" + account.id], link.from > account.from {
             Text("Earlier rows before " + link.from + " outside continuous statement coverage were skipped.")
         }
-        Text("\(session.source) · \(account.currency) · \(account.id.suffix(6))\n\(account.from) – \(account.to)")
+        Text("\(session.source) · \(account.currency) · \(account.identity ?? "Identity unavailable")\n\(account.from) – \(account.to)")
         if let result = session.results[account.id] { Text(result)
             if result.hasPrefix("Held") {
                 Text("Compare posted dates and amounts to the PDF. Retry after the next bank update. For delayed postings, keep the original history and check the next statement before resuming.")
@@ -200,25 +204,36 @@ struct BankScreen: View {
                 }
             }
         }
+        let linkKey = session.source + ":" + account.id
+        if store.ledger.feedLinks?[linkKey]?.wroteStatement == false {
+            Button("Remove unused match") {
+                do {
+                    try store.releaseUnusedLink(linkKey)
+                    mapping[account.id] = nil
+                    session.results[account.id] = nil
+                } catch { session.message = "Match retained. Review account history." }
+            }
+        }
         if account.currency != "AUD" {
             Text("Unsupported currency. Only AUD bank accounts can sync.")
         } else if account.closingMinor == nil {
             Text("Balance unavailable. Retry later.")
-        } else if session.source == "CSV", let link = store.ledger.feedLinks?["CSV:" + account.id] {
-            Button("Confirm CSV to " + label(link.accountID)) {
-                session.apply(account, key: link.accountID, store: store)
+        } else if BankFeed(accounts: session.accounts).unique(account),
+                  let key = store.ledger.verifiedKey(for: account) {
+            let link = store.ledger.feedLinks?[session.source + ":" + account.id]
+            if let link, link.accountID != key {
+                Text("Held · Previous mapping conflicts with this PDF. Review imported history before changing accounts.")
+            } else if link == nil {
+                Button("Match to " + label(key)) { mapping[account.id] = key }
+                if mapping[account.id] == key {
+                    Button("Confirm import to " + label(key)) { session.apply(account, key: key, store: store) }
+                    Button("Cancel match") { mapping[account.id] = nil }
+                }
+            } else if session.source == "CSV" {
+                Button("Confirm CSV to " + label(key)) { session.apply(account, key: key, store: store) }
             }
-        } else if store.ledger.feedLinks?[session.source + ":" + account.id] == nil {
-            let keys = Set(store.ledger.statements.map(\.accountID)).sorted()
-            if keys.isEmpty { Text("Import a recent PDF first.") }
-            ForEach(keys, id: \.self) { key in
-                let ambiguous = keys.filter { label($0) == label(key) }.count > 1
-                Button("Match to " + label(key) + (ambiguous ? " · ambiguous" : "")) { mapping[account.id] = key }
-                    .disabled(ambiguous)
-            }
-            if let key = mapping[account.id] {
-                Button("Confirm import to " + label(key)) { session.apply(account, key: key, store: store) }
-            }
+        } else {
+            Text("Held · Need one matching bank and masked account on both sides. Check sharing and import the correct PDF.")
         }
     }
 }

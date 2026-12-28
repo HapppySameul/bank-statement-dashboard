@@ -14,9 +14,12 @@ final class BankFeedUITests: XCTestCase {
         }
         app.buttons["Sync All"].tap()
         if fresh {
-            XCTAssertTrue(app.buttons["Match to BOQ test"].waitForExistence(timeout: 5))
-            app.buttons["Match to BOQ test"].tap()
-            app.buttons["Confirm import to BOQ test"].tap()
+            XCTAssertTrue(app.buttons["Match to BOQ ••1111"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Match to BOQ ••2222"].exists)
+            app.buttons["Match to BOQ ••1111"].tap()
+            app.buttons["Cancel match"].tap()
+            app.buttons["Match to BOQ ••1111"].tap()
+            app.buttons["Confirm import to BOQ ••1111"].tap()
             XCTAssertTrue(app.staticTexts["Added 1 posted"].waitForExistence(timeout: 5))
         }
         app.buttons["Sync All"].tap()

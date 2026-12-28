@@ -52,7 +52,7 @@ export async function snapshot(get, now = new Date()) {
   const accounts = []
   const ids = new Set()
   for (const account of await pages(get, '')) {
-    const { accountId, providerId, displayName, providerName } = account
+    const { accountId, providerId, providerName } = account
     check(/^[\w~-]+=*$/.test(field(accountId)) && !ids.has(accountId))
     ids.add(accountId)
     const path = '/' + accountId
@@ -63,7 +63,9 @@ export async function snapshot(get, now = new Date()) {
       : await pages(get, path + '/transactions', { oldestDate: from, newestDate: to })
     const currency = balance ? field(balance.currency) : rows.find(row => row.currency)?.currency ?? 'UNKNOWN'
     const id = createHash('sha256').update(JSON.stringify([field(providerId), accountId])).digest('hex')
-    const summary = { id, name: field(displayName), bank: field(providerName), currency, from, to }
+    const lastFour = typeof account.maskedNumber === 'string'
+      ? /^(?=[0-9 -]*[xX*•#])[0-9xX*•# -]*([0-9]{4})$/.exec(account.maskedNumber.trim())?.[1] : undefined
+    const summary = { id, lastFour, name: 'Bank account', bank: field(providerName), currency, from, to }
     if (currency !== 'AUD') {
       accounts.push({ ...summary, transactions: [] })
       continue

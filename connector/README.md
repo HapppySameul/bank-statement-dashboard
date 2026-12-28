@@ -31,6 +31,8 @@ node server.mjs
 
 [OpenAPI contract](https://openfeed.au/openapi.yaml). The paired client uses POST /connect, GET /sync and DELETE /connection over HTTPS with bearer pairing. Only GET callbacks are unpaired. OAuth uses discovery, PAR, S256 PKCE, state, signed ID token and nonce verification, PS256 DPoP and a separate app assertion key. Only signing keys, subject, grant ID and refresh token persist inside the vault. Sessions serialize. HTTP 409 means retry after the current operation, 401 means check pairing or reconnect, 402 means check credits, 403 means check disclosure, 429 means wait and 502 means upstream or data validation failed.
 
+For matching, the connector returns the bank name, an opaque stable ID and only the last four digits of a recognized masked number. It omits provider display names and the full mask. An absent or unrecognized mask leaves the account in review. Update both the connector and app together.
+
 Sync requests the last 90 Sydney calendar days inclusive, following offsets on both collections. The window is requested coverage, never proof of completeness. Banking transactions may lag by about four hours while current balances can be cached for about 15 minutes. Missing current balance blocks reconciliation of that account. Retry later and compare against the official statement. Non-AUD accounts return only metadata with no transactions or balance. Missing essential transaction data, conflicting currencies, duplicate IDs and invalid pages conservatively stop a snapshot. Use statement fallback for older history, unresolved gaps or unsupported accounts. This bridge cannot verify whether a specific ING, HSBC, BOQ/myBOQ or CBA product supplies complete data.
 
 ## Optional local MCP

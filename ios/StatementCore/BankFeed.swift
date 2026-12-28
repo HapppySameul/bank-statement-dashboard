@@ -7,6 +7,28 @@ struct BankFeed: Codable {
         let id, bank, name, currency, from, to: String
         let closingMinor: Int64?
         var transactions: [Row]
+        var lastFour: String? = nil
+
+        var issuer: String? {
+            switch bank.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+            case "BOQ", "MYBOQ", "BANK OF QUEENSLAND", "BANK OF QUEENSLAND LIMITED": return "BOQ"
+            case "CBA", "COMMBANK", "COMMONWEALTH BANK", "COMMONWEALTH BANK OF AUSTRALIA": return "CBA"
+            case "ING", "ING AUSTRALIA", "ING BANK (AUSTRALIA) LIMITED": return "ING"
+            case "HSBC", "HSBC AUSTRALIA", "HSBC BANK AUSTRALIA LIMITED": return "HSBC"
+            default: return nil
+            }
+        }
+
+        var identity: String? {
+            guard let issuer, let lastFour, lastFour.utf8.count == 4,
+                  lastFour.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return issuer + " ••" + lastFour
+        }
+    }
+
+    func unique(_ account: Account) -> Bool {
+        guard let identity = account.identity else { return false }
+        return accounts.filter { $0.identity == identity }.map(\.id) == [account.id]
     }
 
     struct Row: Codable, Equatable {
@@ -17,7 +39,7 @@ struct BankFeed: Codable {
     // Deliberately narrow CSV dialect. A single account and explicit coverage per file.
     static func csv(_ text: String) throws -> Self {
         let lines = text.split(whereSeparator: \.isNewline)
-        guard lines.first == "account,bank,name,currency,from,to,closingMinor,id,date,description,status,amountMinor",
+        guard lines.first == "account,bank,lastFour,currency,from,to,closingMinor,id,date,description,status,amountMinor",
               lines.count > 1, !text.contains("\"") else { throw ImportError.incomplete }
         var header = [String]()
         var rows = [Row]()
@@ -28,8 +50,8 @@ struct BankFeed: Codable {
             guard f.starts(with: header) else { throw ImportError.incomplete }
             rows.append(Row(id: f[7], date: f[8], description: f[9], status: f[10], amountMinor: cents))
         }
-        return Self(accounts: [Account(id: header[0], bank: header[1], name: header[2], currency: header[3],
-            from: header[4], to: header[5], closingMinor: Int64(header[6]), transactions: rows)])
+        return Self(accounts: [Account(id: header[0], bank: header[1], name: "Bank account", currency: header[3],
+            from: header[4], to: header[5], closingMinor: Int64(header[6]), transactions: rows, lastFour: header[2])])
     }
 }
 
@@ -37,9 +59,25 @@ struct FeedLink: Codable {
     let accountID, bank, from, to: String
     let synced: Date
     let posted: [BankFeed.Row]
+    var wroteStatement: Bool? = nil
 }
 
 extension Ledger {
+    mutating func releaseUnusedLink(_ linkKey: String) throws {
+        guard feedLinks?[linkKey]?.wroteStatement == false,
+              !statements.contains(where: { $0.feedSource == linkKey }) else { throw ImportError.overlap }
+        feedLinks?.removeValue(forKey: linkKey)
+        if feedLinks?.isEmpty == true { feedLinks = nil }
+    }
+
+    func verifiedKey(for account: BankFeed.Account) -> String? {
+        guard let identity = account.identity else { return nil }
+        let keys = Set(statements.filter { $0.feedSource == nil && $0.accountLabel == identity }.map(\.accountID))
+        guard keys.count == 1, let key = keys.first,
+              statements.allSatisfy({ $0.accountID != key || $0.accountLabel == identity }) else { return nil }
+        return key
+    }
+
     // Only append to an explicitly matched, independently balanced statement.
     // Never rebuild historical rows, whose positions identify manual edits.
     mutating func accept(_ account: BankFeed.Account, matching key: String, source: String,
@@ -47,7 +85,7 @@ extension Ledger {
         let linkKey = source + ":" + account.id
         let link = feedLinks?[linkKey]
         let history = statements.filter { $0.accountID == key }
-        guard !account.id.isEmpty, !account.bank.isEmpty, !account.name.isEmpty,
+        guard verifiedKey(for: account) == key, !account.id.isEmpty, !account.bank.isEmpty, !account.name.isEmpty,
               let last = history.max(by: { $0.end < $1.end }),
               link.map({ $0.accountID == key && $0.bank == account.bank }) ?? true,
               !(feedLinks ?? [:]).contains(where: {
@@ -121,7 +159,8 @@ extension Ledger {
                                     cents: row.amountMinor, balanceCents: balance, sourcePage: 0))
         }
         guard closing == balance else { throw ImportError.unreconciled }
-        if account.to > last.end || !rows.isEmpty {
+        let writing = account.to > last.end || !rows.isEmpty
+        if writing {
             let continuePeriod = extend && fresh.first?.date == last.end
             let statement = Statement(accountID: key, accountLabel: last.accountLabel,
                 start: continuePeriod ? last.start : next, end: account.to,
@@ -132,7 +171,8 @@ extension Ledger {
         }
         if feedLinks == nil { feedLinks = [:] }
         feedLinks?[linkKey] = FeedLink(accountID: key, bank: account.bank, from: covered,
-            to: account.to, synced: now, posted: previous.filter { $0.date < covered } + posted)
+            to: account.to, synced: now, posted: previous.filter { $0.date < covered } + posted,
+            wroteStatement: writing || (link != nil && link?.wroteStatement != false))
         return fresh.count
     }
 }

@@ -3,15 +3,15 @@ import XCTest
 
 final class BankFeedTests: XCTestCase {
     let csv = """
-    account,bank,name,currency,from,to,closingMinor,id,date,description,status,amountMinor
-    1,BOQ,Test,AUD,2025-02-01,2025-02-02,950,a,2025-02-01,Purchase,POSTED,-100
-    1,BOQ,Test,AUD,2025-02-01,2025-02-02,950,b,2025-02-02,Transfer,POSTED,-200
-    1,BOQ,Test,AUD,2025-02-01,2025-02-02,950,c,2025-02-02,Refund,POSTED,150
-    1,BOQ,Test,AUD,2025-02-01,2025-02-02,950,d,2025-02-02,Hold,PENDING,-500
+    account,bank,lastFour,currency,from,to,closingMinor,id,date,description,status,amountMinor
+    1,BOQ,1234,AUD,2025-02-01,2025-02-02,950,a,2025-02-01,Purchase,POSTED,-100
+    1,BOQ,1234,AUD,2025-02-01,2025-02-02,950,b,2025-02-02,Transfer,POSTED,-200
+    1,BOQ,1234,AUD,2025-02-01,2025-02-02,950,c,2025-02-02,Refund,POSTED,150
+    1,BOQ,1234,AUD,2025-02-01,2025-02-02,950,d,2025-02-02,Hold,PENDING,-500
     """
     func fixture() throws -> Ledger {
         var ledger = Ledger()
-        _ = try ledger.add(Statement(accountID: "pdf", accountLabel: "BOQ", start: "2025-02-01",
+        _ = try ledger.add(Statement(accountID: "pdf", accountLabel: "BOQ ••1234", start: "2025-02-01",
             end: "2025-02-01", openingCents: 1100, closingCents: 1000,
             transactions: [Transaction(date: "2025-02-01", description: "Purchase", cents: -100, balanceCents: 1000)]))
         return ledger
@@ -35,7 +35,7 @@ final class BankFeedTests: XCTestCase {
     func testRollingFeedAndLateCorrection() throws {
         var ledger = try fixture()
         let rolling = csv.replacingOccurrences(of: "AUD,2025-02-01", with: "AUD,2025-01-01")
-            + "\n1,BOQ,Test,AUD,2025-01-01,2025-02-02,950,z,2025-01-02,Old,POSTED,100"
+            + "\n1,BOQ,1234,AUD,2025-01-01,2025-02-02,950,z,2025-01-02,Old,POSTED,100"
         let account = try BankFeed.csv(rolling).accounts[0]
         XCTAssertEqual(try ledger.accept(account, matching: "pdf", source: "test"), 2)
         XCTAssertEqual(ledger.feedLinks?["test:1"]?.from, "2025-02-01")
@@ -57,7 +57,7 @@ final class BankFeedTests: XCTestCase {
         }
         let feed = BankFeed.Account(id: "example", bank: "BOQ", name: "Demo", currency: "AUD", from: pdf.start,
             to: next, closingMinor: pdf.closingCents + 1, transactions: rows + [
-                .init(id: "interest", date: next, description: "Interest", status: "POSTED", amountMinor: 1)])
+                .init(id: "interest", date: next, description: "Interest", status: "POSTED", amountMinor: 1)], lastFour: "1234")
         XCTAssertEqual(try ledger.accept(feed, matching: pdf.accountID, source: "test"), 1)
         XCTAssertEqual(try ledger.add(pdf), .duplicate)
         XCTAssertEqual(ledger.statements.first, pdf)
@@ -73,5 +73,37 @@ final class BankFeedTests: XCTestCase {
             XCTAssertNil(ledger.feedLinks)
             XCTAssertEqual(ledger.statements.count, 1)
         }
+    }
+}
+
+extension BankFeedTests {
+    func testEqualBalanceWrongAccount() throws {
+        var ledger = Ledger()
+        for digits in ["1111", "2222"] {
+            _ = try ledger.add(Statement(accountID: digits, accountLabel: "BOQ ••" + digits,
+                start: "2025-01-01", end: "2025-01-31", openingCents: 1000, closingCents: 1000, transactions: []))
+        }
+        let raw = #"{"id":"demo","bank":"BOQ","name":"Savings","lastFour":"1111","currency":"AUD","from":"2025-02-01","to":"2025-02-01","closingMinor":749,"transactions":[{"id":"a","date":"2025-02-01","description":"Coffee","amountMinor":-251,"status":"POSTED"}]}"#
+        let account = try JSONDecoder().decode(BankFeed.Account.self, from: Data(raw.utf8))
+        var other = account
+        other.lastFour = nil
+        XCTAssertThrowsError(try ledger.accept(other, matching: "1111", source: "Openfeed"))
+        let collision = try JSONDecoder().decode(BankFeed.Account.self, from: Data(raw.replacingOccurrences(of: "demo", with: "demo2").utf8))
+        XCTAssertFalse(BankFeed(accounts: [account, collision]).unique(account))
+        var ambiguous = ledger
+        _ = try ambiguous.add(Statement(accountID: "third", accountLabel: "BOQ ••1111", start: "2025-01-01", end: "2025-01-31", openingCents: 1000, closingCents: 1000, transactions: []))
+        XCTAssertThrowsError(try ambiguous.accept(account, matching: "1111", source: "Openfeed"))
+        XCTAssertNil(ambiguous.feedLinks)
+        let before = ledger.statements
+        let empty = BankFeed.Account(id: "demo", bank: "BOQ", name: "Test", currency: "AUD", from: "2025-01-31", to: "2025-01-31", closingMinor: 1000, transactions: [], lastFour: "2222")
+        XCTAssertEqual(try ledger.accept(empty, matching: "2222", source: "Openfeed"), 0)
+        try ledger.releaseUnusedLink("Openfeed:demo")
+        XCTAssertThrowsError(try ledger.accept(account, matching: "2222", source: "Openfeed"))
+        XCTAssertNil(ledger.feedLinks)
+        XCTAssertTrue(ledger.statements == before)
+        XCTAssertEqual(try ledger.accept(account, matching: "1111", source: "Openfeed"), 1)
+        XCTAssertEqual(try ledger.accept(account, matching: "1111", source: "Openfeed"), 0)
+        XCTAssertThrowsError(try ledger.releaseUnusedLink("Openfeed:demo"))
+        XCTAssertEqual(ledger.statements.last?.closingCents, 749)
     }
 }

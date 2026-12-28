@@ -291,6 +291,13 @@ final class LedgerStore: ObservableObject {
         try saveLedger(updated)
     }
 
+    func releaseUnusedLink(_ key: String) throws {
+        guard !isImporting, sample == nil else { throw BankConnection.Failure.busy }
+        var updated = ledger
+        try updated.releaseUnusedLink(key)
+        try saveLedger(updated)
+    }
+
     func applyFeed(_ account: BankFeed.Account, key: String, source: String) throws -> Int {
         guard !isImporting, sample == nil else { throw BankConnection.Failure.busy }
         var updated = ledger
@@ -303,7 +310,9 @@ final class LedgerStore: ObservableObject {
     func seedFeedTest() throws {
         guard !hasStatements else { return }
         var updated = Ledger()
-        _ = try updated.add(Statement(accountID: "synthetic", accountLabel: "BOQ test", start: "2025-01-01",
+        _ = try updated.add(Statement(accountID: "synthetic", accountLabel: "BOQ ••1111", start: "2025-01-01",
+            end: "2025-01-31", openingCents: 1000, closingCents: 1000, transactions: []))
+        _ = try updated.add(Statement(accountID: "other", accountLabel: "BOQ ••2222", start: "2025-01-01",
             end: "2025-01-31", openingCents: 1000, closingCents: 1000, transactions: []))
         try saveLedger(updated)
     }

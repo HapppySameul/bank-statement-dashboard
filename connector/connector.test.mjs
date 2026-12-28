@@ -8,7 +8,7 @@ import { openfeed } from './auth.mjs'
 import { vault, generate, importKey, publicKey } from './vault.mjs'
 import { handler } from './server.mjs'
 
-const account = { accountId: 'demo=', providerName: 'Test Bank', providerId: 'test', displayName: 'Example' }
+const account = { accountId: 'demo=', providerName: 'Test Bank', providerId: 'test', displayName: 'Example', maskedNumber: 'XXXX0099' }
 const transaction = { accountId: 'demo=', transactionId: 't', status: 'POSTED', amount: '-3.1200',
   description: 'Test', postedDateTime: '2026-06-01T16:00:00Z', currency: 'AUD' }
 function page(data, offset = 0, next) {
@@ -28,6 +28,13 @@ test('paginates accounts and transactions, preserves raw padding and decimal pre
   const now = new Date('2026-06-03T00:00Z')
   const first = await snapshot(get, now)
   assert.deepEqual(first, await snapshot(get, now))
+  assert.equal(first.accounts[0].lastFour, '0099')
+  assert.doesNotMatch(JSON.stringify(first), /XXXX|Example/)
+  for (const maskedNumber of [null, '12345678', 'XXXX123', 'XXXX12AB']) {
+    const held = await snapshot(url => url.pathname.endsWith('/accounts')
+      ? page([{ ...account, maskedNumber }]) : get(url), now)
+    assert.equal(held.accounts[0].lastFour, undefined)
+  }
   assert.equal(first.accounts[0].closingMinor, 2000)
   assert.deepEqual(first.accounts[0].transactions, [
     { id: 't', amountMinor: -312, description: 'Test', status: 'POSTED', date: '2026-06-02' }])
