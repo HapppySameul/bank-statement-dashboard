@@ -362,7 +362,9 @@ extension MonthlyReviewUITests {
         {"version":1,"batch":"\(batch)","results":[{"id":"\(id)","category":"Groceries","confidence":"high","mixed":false,"explanation":"Shop","sources":["https://example.org"]}]}
         """
         var opening = false
-        let pasted = String(response.map { character -> Character in
+        let formatted = smart ? response.replacingOccurrences(of: "https://example.org",
+            with: #"[https://example.org](https://example.org)","<https://example.org/menu-items>"#) : response
+        let pasted = String(formatted.map { character -> Character in
             guard smart && character == "\"" else { return character }
             opening.toggle()
             return opening ? "“" : "”"

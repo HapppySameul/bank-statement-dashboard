@@ -145,9 +145,26 @@ extension CategoryReviewTests {
         {"version":1,"batch":"\(batch.batch)","results":[\(row)]}
         """
         XCTAssertTrue(try exchange.validate(valid, for: batch)[0].bulkEligible)
+        let url = "https://example.org"
+        for wrapped in ["<\(url)>", "[\(url)](\(url))", "[Menu](\(url))", "  \(url)  "] {
+            let result = try exchange.validate(valid.replacingOccurrences(of: url, with: wrapped), for: batch)[0]
+            XCTAssertEqual(result.sources, [url])
+            XCTAssertTrue(result.bulkEligible)
+        }
+        for unsafe in ["javascript:alert(1)", "http://example.org", "https://admin@example.org",
+                       "https://example.org:443", "https://127.0.0.1", "https://host.LOCAL",
+                       "https://example.org/bad–path", "https://example.org/%ZZ",
+                       "[https://other.org](https://example.org)", "[Menu](https://x.internal)"] {
+            let result = try exchange.validate(valid.replacingOccurrences(of: url, with: unsafe), for: batch)[0]
+            XCTAssertTrue(result.sources.isEmpty, unsafe)
+            XCTAssertEqual(result.omitted, 1)
+            XCTAssertEqual(result.confidence, .low)
+            XCTAssertFalse(result.bulkEligible)
+        }
+        XCTAssertThrowsError(try exchange.validate(valid.replacingOccurrences(of: "[\"https://example.org\"]", with: "[1]"), for: batch))
         XCTAssertThrowsError(try exchange.validate(valid, for: session.makeBatch()))
         for (old, new) in [(row, row + "," + row), ("Dining & Takeaway", "Income"), ("high","maybe"),
-                           ("https:", "javascript:"), ("example.org","user@example.com"), ("1,", "2,"),
+                           ("1,", "2,"),
                            (id.uuidString, UUID().uuidString), ("false", "false,\"mixed\":true"),
                            ("false", "false,\"extra\":0"), ("false", "1"), (row, "")] {
             XCTAssertThrowsError(try exchange.validate(valid.replacingOccurrences(of: old, with: new), for: batch))
@@ -257,7 +274,6 @@ extension CategoryReviewTests {
                     curly.replacingOccurrences(of: "“batch”", with: "“batch\""),
                     curly.replacingOccurrences(of: "“version”:1", with: "“version”:1,“version”:1"),
                     curly.replacingOccurrences(of: "Shopping", with: "Income"),
-                    curly.replacingOccurrences(of: "https:", with: "http:"),
                     curly.replacingOccurrences(of: "false", with: "0"),
                     curly.replacingOccurrences(of: "]}", with: "],}"),
                     curly.replacingOccurrences(of: batch.batch.uuidString, with: UUID().uuidString)] {

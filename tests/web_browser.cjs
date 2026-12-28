@@ -104,6 +104,13 @@ const {chromium}=require('playwright');
   await click('.aiRound');
   const large=JSON.parse((await p.inputValue('#promptBatch')).split('\n').at(-1));
   assert.equal(large.businesses.length,45);
+  const unsafe={version:1,batch:large.batch,results:[{id:large.businesses[0].id,category:'Groceries',
+    confidence:'high',mixed:false,explanation:'Synthetic',sources:['https://x.local','https://user@example.org','https://example.org:443']}]};
+  await p.fill('#replyBatch',JSON.stringify(unsafe)); await click('#validateBatch');
+  assert.match(await p.innerText('#answers'),/Removed 3 unusable/);
+  assert.doesNotMatch(await p.innerText('#answers'),/https:/);
+  await click('#includeSingles');
+  assert.equal(await p.isEnabled('#saveBatch'),false);
   await p.reload();
   await wait('.manualRound');
   await tab('Overview');
@@ -192,7 +199,7 @@ const {chromium}=require('playwright');
   await p.fill('#replyBatch',JSON.stringify({...reply,batch:'wrong'})); await click('#validateBatch');
   assert.equal(await p.locator('#saveBatch').count(),0);
   for (const malformed of [
-    JSON.stringify(reply).replace('https://example.org','https://example.local'),
+    JSON.stringify(reply).replace('["https://example.org"]','[1]'),
     JSON.stringify(reply).replace('"version":1','"version":1,"version":1'),
     JSON.stringify({...reply,results:[reply.results[0],reply.results[0]]}),
     JSON.stringify(reply).replace('Groceries','Private category'),
@@ -210,8 +217,8 @@ const {chromium}=require('playwright');
     let text=JSON.stringify({...reply,results:[result]});
     if(result===reply.results[0]) {
       const fence=String.fromCharCode(96).repeat(3);
-      text=fence+'json\n'+text.replace('Groceries','Dining &amp; Takeaway').replace(/"([^"]*)"/g,'“$1”')+'\n'+fence;
-    } else text=text.replace('Synthetic','A “quoted” description } {');
+      text=fence+'json\n'+text.replace('https://example.org','[Menu](https://example.org)').replace('Groceries','Dining &amp; Takeaway').replace(/"([^"]*)"/g,'“$1”')+'\n'+fence;
+    } else text=text.replace('https://example.org','<https://example.org>').replace('Synthetic','A “quoted” description } {');
     const ticks=String.fromCharCode(96).repeat(3);
     text='[Example](url) {"sample":1,}\n'+ticks+'json\n{"unused":"}"}\n'+ticks+'\nHere is the reply\n'+text+'\nPlease review.';
     await p.fill('#replyBatch',text); await click('#validateBatch');

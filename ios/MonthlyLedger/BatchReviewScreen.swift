@@ -95,7 +95,10 @@ struct BatchReviewScreen: View {
                     Button("Review received results") { answers = received }
                 }
                 Text("Paste the entire AI reply, including any commentary.").font(.footnote)
-                TextEditor(text: $reply).frame(minHeight: 90).font(.caption.monospaced())
+                PasteButton(payloadType: String.self) { values in
+                    if let text = values.first { reply = text }
+                }.buttonBorderShape(.capsule)
+                TextEditor(text: $reply).frame(height: 110).font(.caption.monospaced())
                     .keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
                     .accessibilityLabel("Paste AI reply")
                 Button("Validate and preview") {
@@ -129,6 +132,9 @@ struct BatchReviewScreen: View {
                 }
                 ProgressView(value: Double(choices.count + rejected.count), total: Double(answers.count))
                 Text("\(choices.count) accepted · \(rejected.count) rejected · \(answers.count) total")
+                if answers.contains(where: { $0.omitted > 0 }) {
+                    Text("Some sources were unusable. Affected suggestions need individual review.").font(.callout.bold())
+                }
                 Text("Check sources independently. Only high-confidence, sourced single payments qualify for bulk selection. Use Manual Review to split groups. No future rules will be saved.").font(.footnote)
                 Button("Select eligible singles") {
                     for answer in answers where answer.bulkEligible && !rejected.contains(answer.id) &&
@@ -147,7 +153,11 @@ struct BatchReviewScreen: View {
                         }
                         Text("\(answer.category) · \(answer.confidence.rawValue) confidence")
                         Text(verbatim: answer.explanation).font(.callout)
-                        ForEach(answer.sources, id: \.self) { link in
+                        if answer.omitted > 0 {
+                            Label("Removed \(answer.omitted) unusable source(s). Confidence set to low. Check manually.", systemImage: "exclamationmark.triangle")
+                                .font(.callout)
+                        }
+                        ForEach(Array(answer.sources.enumerated()), id: \.offset) { _, link in
                             Text(verbatim: link).font(.caption).textSelection(.enabled)
                         }
                         DisclosureGroup("Check \(group.items.count) expenses") {
