@@ -7,6 +7,7 @@ import FoundationModels
 /// Research is an explicit action. Only StoreKit sees the product identifier.
 /// The optional registry link contains only a checksum-validated ABN.
 struct MerchantResearchScreen: View {
+    let review: CategoryReview
     let item: CategoryReview.Item
     let categories: [String]
     let suggest: (String) -> Void
@@ -32,6 +33,7 @@ struct MerchantResearchScreen: View {
     var body: some View {
         NavigationStack {
             Form {
+                RecommendationHelp(review: review, item: item, select: suggest)
                 Section("Public business lookup") {
                     Text(item.merchant).textSelection(.enabled)
                     if let number = item.abn,
@@ -44,7 +46,7 @@ struct MerchantResearchScreen: View {
                         Text("Enter the public trading name in your browser.").font(.footnote)
                     }
                 }
-                Section("AI category suggestion") {
+                Section("Optional on-device research") {
                     Text("Uses the merchant name and optional business details on this iPhone. You confirm every choice.")
                     if !available {
                         Text("Requires iOS 26 or later and an available Apple Intelligence model in a supported language.")
@@ -161,5 +163,86 @@ struct MerchantResearchScreen: View {
             if result == nil { message = "No clear suggestion. Choose a category or skip this group." }
         }
         #endif
+    }
+}
+
+// Read the validated recommendation first, independently of StoreKit or model availability.
+private struct RecommendationHelp: View {
+    let review: CategoryReview
+    let item: CategoryReview.Item
+    let select: (String) -> Void
+    @EnvironmentObject private var advice: ReviewAdviceStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var request: MerchantBatch?
+    @State private var session: MerchantSession?
+    @State private var prompt = ""
+    @State private var reply = ""
+    @State private var status = ""
+
+    var body: some View {
+        Section("AI help · " + item.merchant) {
+            if let answer = advice.cache.recommendation(for: item) {
+                Text("Saved suggestion · " + answer.category).font(.headline)
+                    .accessibilityIdentifier("help.recommendation")
+                Text("\(answer.confidence.rawValue) confidence" + (answer.mixed ? " · mixed purchases" : ""))
+                Text(verbatim: answer.explanation)
+                if answer.omitted > 0 { Text("Unusable sources removed. Check manually.") }
+                ForEach(Array(answer.sources.enumerated()), id: \.offset) { _, link in
+                    Text(verbatim: link).font(.caption).textSelection(.enabled)
+                }
+                Text(verbatim: item.date + " · " + item.account + " · " + item.description).font(.caption)
+                Text("Select for this payment only, then confirm the category. No future rule.")
+                Button("Select " + answer.category) {
+                    select(answer.category)
+                    dismiss()
+                }.accessibilityIdentifier("help.select")
+            } else {
+                if let category = item.suggestion {
+                    Text("Local suggestion · " + category).font(.headline)
+                    Text(verbatim: item.reason)
+                }
+                if let request {
+                    Text("No AI reply yet. Copy all \(request.businesses.count) unanswered public groups into a separate Codex task. Only recognized names, ABNs, categories and random IDs are shared.")
+                    DisclosureGroup("Inspect request") { Text(verbatim: prompt).font(.caption) }
+                    Button("Confirm and copy request") {
+                        UIPasteboard.general.setItems([["public.utf8-plain-text": prompt]], options: [.localOnly: true])
+                        status = "Copied. Paste the entire reply below."
+                    }.accessibilityIdentifier("help.copy")
+                    PasteButton(payloadType: String.self) { if let text = $0.first { reply = text } }
+                    TextEditor(text: $reply).frame(height: 90).autocorrectionDisabled()
+                        .accessibilityLabel("Paste AI reply")
+                    Button("Validate recommendations") { receive(request) }.disabled(reply.isEmpty)
+                } else if session != nil {
+                    Text("This payment stays local. The merchant is unverified, has conflicting choices or has already been reviewed. Check the details before choosing manually.")
+                        .accessibilityIdentifier("help.local")
+                }
+                if !status.isEmpty { Text(verbatim: status) }
+                Button("Return to manual categories") { dismiss() }
+            }
+        }.onAppear {
+            guard session == nil, advice.cache.recommendation(for: item) == nil else { return }
+            let current = advice.resume(MerchantSession(review))
+            session = current
+            guard current.groups.contains(where: { $0.items.contains(where: { $0.id == item.id }) }) else { return }
+            prepare(current.makeBatch(resuming: true).remaining(after: advice.cache.restored(in: current)))
+        }
+    }
+
+    private func prepare(_ next: MerchantBatch) {
+        do {
+            prompt = try CodexExchange().request(next)
+            request = next
+        } catch { status = error.localizedDescription }
+    }
+
+    private func receive(_ batch: MerchantBatch) {
+        guard let session else { return }
+        do {
+            let results = try CodexExchange().validate(reply, for: batch)
+            advice.cache.record(results, session: session)
+            reply = ""
+            prepare(batch.remaining(after: results))
+            status = "Received \(results.count). Copy the remaining request for missing suggestions."
+        } catch { status = error.localizedDescription }
     }
 }

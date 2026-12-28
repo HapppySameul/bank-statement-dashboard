@@ -120,7 +120,7 @@ struct ReviewCardsScreen: View {
                             Spacer()
                             Button { panel = .research } label: {
                                 Label("AI help", systemImage: "sparkles").font(.subheadline.weight(.medium))
-                            }.accessibilityLabel("Merchant research and AI help")
+                            }.buttonStyle(.bordered).accessibilityLabel("Merchant research and AI help")
                         }
                         if group.items.count > 1 && group.suggestion == nil && selected == nil {
                             Text("Mixed or missing suggestions. Check the payments or split the group.")
@@ -166,17 +166,23 @@ struct ReviewCardsScreen: View {
         .sheet(item: $panel) { sheet in
             switch sheet {
             case .inspect:
-                PaymentPreview(group: group, selection: $selectedID)
+                PaymentPreview(group: group, selection: Binding(get: { selectedID }, set: {
+                    if selectedID != $0 { assisted = nil }
+                    selectedID = $0
+                }))
             case .more:
                 CategoryPickerSheet(choices: choices) { name in
                     panel = nil
                     choose(name, group, itemID: selected?.id)
                 }
             case .research:
-                MerchantResearchScreen(item: selected ?? group.first, categories: choices) { assisted = $0 }
+                MerchantResearchScreen(review: review, item: selected ?? group.first, categories: choices) { category in
+                    if group.items.count > 1 { selectedID = (selected ?? group.first).id }
+                    remember = false
+                    assisted = category
+                }
             }
         }
-        .onChange(of: selectedID) { _, _ in assisted = nil }
     }
 
     private func progressBar(_ progress: ReviewRound.Progress) -> some View {

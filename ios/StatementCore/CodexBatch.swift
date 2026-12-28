@@ -7,7 +7,7 @@ protocol MerchantReviewProvider {
 
 struct MerchantAnswer: Codable, Identifiable {
     enum Confidence: String, Codable { case low, medium, high }
-    let id: UUID
+    var id: UUID
     var category: String
     var confidence: Confidence
     let mixed: Bool
@@ -16,6 +16,15 @@ struct MerchantAnswer: Codable, Identifiable {
     var omitted = 0
     private enum CodingKeys: String, CodingKey {
         case id, category, confidence, mixed, explanation, sources
+    }
+
+    func holdReason(payments: Int) -> String? {
+        if omitted > 0 { return "Unusable evidence removed" }
+        if mixed { return "Mixed purchases" }
+        if sources.isEmpty { return "No supporting links" }
+        if confidence != .high { return "\(confidence.rawValue.capitalized) confidence" }
+        if payments != 1 { return "Check all \(payments) payments" }
+        return nil
     }
 
     var bulkEligible: Bool { confidence == .high && !mixed && !sources.isEmpty }
@@ -53,8 +62,28 @@ struct MerchantBatch: Encodable {
 // The mapping to local rows is deliberately not Codable.
 struct MerchantSession {
     let groups: [CategoryReview.Group]
+    struct Exclusion: Identifiable {
+        let group: CategoryReview.Group
+        let reason: String
+        var id: String { group.id }
+    }
+    let excluded: [Exclusion]
     let pendingCount: Int
-    let ids: [String: UUID]
+    private(set) var ids: [String: UUID]
+    private var token = UUID()
+
+    // Keep an outstanding reply valid across sheets and saves only for unchanged groups.
+    mutating func resume(from previous: MerchantSession?) {
+        guard let previous, categories == previous.categories else { return }
+        let old = Dictionary(uniqueKeysWithValues: previous.groups.map { ($0.id, $0) })
+        for group in groups {
+            guard let prior = old[group.id], Self.publicBrand(group) == Self.publicBrand(prior),
+                  group.first.abn == prior.first.abn,
+                  Set(group.items.map(\.id)) == Set(prior.items.map(\.id)) else { continue }
+            ids[group.id] = previous.ids[group.id]
+            token = previous.token
+        }
+    }
     let categories: [String]
 
     init(_ review: CategoryReview) {
@@ -63,13 +92,23 @@ struct MerchantSession {
         })
         let pending = review.groups(by: .merchant)
         pendingCount = pending.count
-        groups = pending.filter { group in
-            !reviewed.contains(group.id) && group.items.allSatisfy(\.isExpense) &&
-                Set(group.items.compactMap(\.suggestion)).count <= 1
-        }
-        ids = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, UUID()) })
-        categories = DashboardPayload.deviceCategories.filter { review.categories.contains($0) &&
+        let allowed = DashboardPayload.deviceCategories.filter { review.categories.contains($0) &&
             !["Income", "Transfers", "Uncategorised"].contains($0) }
+        categories = allowed
+        var kept = [Exclusion]()
+        groups = pending.filter { group in
+            let reason: String
+            if !group.items.allSatisfy(\.isExpense) { reason = "Non-expense · use list review" }
+            else if reviewed.contains(group.id) { reason = "Previously reviewed payments" }
+            else if Set(group.items.compactMap(\.suggestion)).count > 1 { reason = "Conflicting local suggestions" }
+            else if Self.publicBrand(group) == nil { reason = "Unverified or private name" }
+            else if allowed.isEmpty { reason = "No standard categories" }
+            else { return true }
+            kept.append(Exclusion(group: group, reason: reason))
+            return false
+        }
+        excluded = kept
+        ids = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, UUID()) })
     }
 
     static let brands = TransactionClassifier.publicBusinessNames.filter { $0 != "David Jones" } + [
@@ -92,29 +131,37 @@ struct MerchantSession {
         return name
     }
 
-    func makeBatch() -> MerchantBatch {
+    func makeBatch(resuming: Bool = false) -> MerchantBatch {
         let businesses = groups.compactMap { group -> MerchantBatch.Business? in
             guard !categories.isEmpty, let name = Self.publicBrand(group) else { return nil }
             return .init(id: ids[group.id]!, name: name, abn: group.first.abn)
         }
-        return MerchantBatch(categories: categories, businesses: businesses.shuffled())
+        return MerchantBatch(batch: resuming ? token : UUID(), categories: categories, businesses: businesses.shuffled())
     }
 
-    func applying(_ choices: [UUID: String], to edits: DashboardEdits, in payload: DashboardPayload) throws -> DashboardEdits {
+    func applying(_ choices: [UUID: String], payments: [String: String] = [:], to edits: DashboardEdits, in payload: DashboardPayload) throws -> DashboardEdits {
         var updated = edits
-        let selected = groups.filter { choices[ids[$0.id]!] != nil }
-        guard !selected.isEmpty, selected.count == choices.count else { throw MerchantBatch.Failure.stale }
+        guard !choices.isEmpty || !payments.isEmpty,
+              Set(choices.keys).isSubset(of: Set(ids.values)) else { throw MerchantBatch.Failure.stale }
         let rows = try payload.transactionRows()
         let current = try MerchantSession(CategoryReview(rawRows: rows, names: payload.categoryNames(), edits: edits))
         let available = Dictionary(uniqueKeysWithValues: current.groups.map { ($0.id, $0) })
         var labels = [String: String]()
-        for group in selected {
-            guard let category = choices[ids[group.id]!], current.categories.contains(category),
+        for group in groups {
+            let whole = choices[ids[group.id]!]
+            let individual = group.items.filter { payments[$0.id] != nil }
+            if whole == nil && individual.isEmpty { continue }
+            guard whole == nil || individual.isEmpty,
                   let fresh = available[group.id], let brand = Self.publicBrand(fresh),
                   brand == Self.publicBrand(group),
                   Set(group.items.map(\.id)) == Set(fresh.items.map(\.id)) else { throw MerchantBatch.Failure.stale }
-            for item in fresh.items { labels[item.id] = category }
+            for item in fresh.items {
+                guard let label = whole ?? payments[item.id] else { continue }
+                guard current.categories.contains(label) else { throw MerchantBatch.Failure.category }
+                labels[item.id] = label
+            }
         }
+        guard Set(payments.keys).isSubset(of: Set(labels.keys)) else { throw MerchantBatch.Failure.stale }
         try updated.applyReviewedBatch(labels, rows: rows)
         return updated
     }
@@ -259,5 +306,69 @@ struct CodexExchange: MerchantReviewProvider {
               !["local", "localhost", "internal", "lan", "home", "onion", "arpa", "invalid"].contains(String(suffix)),
               url.url != nil else { return nil }
         return link
+    }
+}
+
+
+// In-memory only. A recommendation can be shown on its original payments,
+// never on a new import or a different account with the same merchant name.
+struct MerchantAdvice: Codable {
+    private struct Entry: Codable {
+        let name: String
+        let omitted: Int
+        let answer: MerchantAnswer
+        let members: Set<String>
+        var declined = false
+    }
+    private var entries = [String: Entry]()
+
+    mutating func record(_ answers: [MerchantAnswer], session: MerchantSession) {
+        let index = Dictionary(uniqueKeysWithValues: answers.map { ($0.id, $0) })
+        for group in session.groups {
+            guard let id = session.ids[group.id], let answer = index[id] else { continue }
+            entries[group.id] = Entry(name: group.first.merchant, omitted: answer.omitted, answer: answer, members: Set(group.items.map(\.id)))
+        }
+    }
+
+    mutating func decline(_ group: CategoryReview.Group, _ value: Bool) {
+        guard matches(group) else { return }
+        entries[group.id]?.declined = value
+    }
+
+    private func matches(_ group: CategoryReview.Group) -> Bool {
+        guard let entry = entries[group.id] else { return false }
+        return entry.name == group.first.merchant && entry.members == Set(group.items.map(\.id))
+    }
+
+    func declined(_ group: CategoryReview.Group) -> Bool {
+        matches(group) && entries[group.id]?.declined == true
+    }
+
+    func recommendation(for item: CategoryReview.Item) -> MerchantAnswer? {
+        let key = CategoryReview.groupingKey(id: item.id, merchant: item.key, abn: item.abn,
+                                              order: .merchant, expense: item.isExpense)
+        guard let entry = entries[key], entry.name == item.merchant,
+              entry.members.contains(item.id), DashboardPayload.deviceCategories.contains(entry.answer.category) else { return nil }
+        var answer = entry.answer
+        answer.omitted = entry.omitted
+        return answer
+    }
+
+    func restored(in session: MerchantSession) -> [MerchantAnswer] {
+        session.groups.compactMap { group in
+            guard matches(group), let entry = entries[group.id],
+                  session.categories.contains(entry.answer.category), let id = session.ids[group.id] else { return nil }
+            var answer = entry.answer
+            answer.omitted = entry.omitted
+            answer.id = id
+            return answer
+        }
+    }
+}
+
+extension MerchantBatch {
+    func remaining(after answers: [MerchantAnswer]) -> MerchantBatch {
+        let done = Set(answers.map(\.id))
+        return MerchantBatch(batch: batch, categories: categories, businesses: businesses.filter { !done.contains($0.id) })
     }
 }

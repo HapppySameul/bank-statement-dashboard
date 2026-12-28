@@ -49,11 +49,18 @@ const {chromium}=require('playwright');
   await p.evaluate(()=>transactions.forEach(row=>row.merchant='Unknown'));
   await click('.aiRound');
   assert.equal(await p.locator('#copyBatch').count(),0);
+  await p.locator('#roundBody summary').first().click();
+  await click('[data-local]');
+  await click('#manualAI');
+  assert.match(await p.innerText('#manualAdvice'),/No imported recommendation/);
+  assert.equal(await p.locator('#openResearch').count(),0);
   await click('#pauseRound');
   await p.evaluate(names=>{
     const base=transactions[0];
     names.forEach((merchant,i)=>transactions.push({...base,merchant,merchant_key:merchant,
       transaction_id:'synthetic-'+i,abn:''}));
+    names.slice(0,5).forEach((merchant,i)=>transactions.push({...base,merchant,merchant_key:merchant,
+      transaction_id:'repeat-'+i,abn:''}));
   },[
     "13cabs",
     "7-Eleven",
@@ -104,13 +111,33 @@ const {chromium}=require('playwright');
   await click('.aiRound');
   const large=JSON.parse((await p.inputValue('#promptBatch')).split('\n').at(-1));
   assert.equal(large.businesses.length,45);
-  const unsafe={version:1,batch:large.batch,results:[{id:large.businesses[0].id,category:'Groceries',
+  const repeated=large.businesses.filter(b=>['13cabs','7-Eleven','7-Eleven Fuel','AAMI Insurance','AGL Energy'].includes(b.name));
+  const singles=large.businesses.filter(b=>!repeated.includes(b));
+  const unsafe={version:1,batch:large.batch,results:[{id:singles[0].id,category:'Groceries',
     confidence:'high',mixed:false,explanation:'Synthetic',sources:['https://x.local','https://user@example.org','https://example.org:443']}]};
   await p.fill('#replyBatch',JSON.stringify(unsafe)); await click('#validateBatch');
   assert.match(await p.innerText('#answers'),/Removed 3 unusable/);
   assert.doesNotMatch(await p.innerText('#answers'),/https:/);
-  await click('#includeSingles');
+  assert.equal(await p.isEnabled('#includeSingles'),false);
   assert.equal(await p.isEnabled('#saveBatch'),false);
+  const more={version:1,batch:large.batch,results:[...singles.slice(1,6),...repeated,...singles.slice(6,11)]
+    .map(({id},i)=>({id,category:'Shopping',confidence:i<9?'high':'low',mixed:i>=9,
+      explanation:'Fixture',sources:['https://example.org']}))};
+  await p.fill('#replyBatch',JSON.stringify(more)); await click('#validateBatch');
+  assert.equal(await p.locator('#answers article').count(),16);
+  assert.match(await p.innerText('#reviewCounts'),/5 eligible · 11 held/);
+  assert.match(await p.innerText('#answers'),/Repeated merchant/);
+  assert.match(await p.innerText('#answers'),/Mixed use/);
+  assert.equal(await p.locator('#answers article').filter({hasText:'Mixed use'}).locator('[data-single]').count(),2);
+  await click('#includeSingles');
+  assert.equal(await p.locator('[data-include]:checked').count(),5);
+  await click('#pauseRound'); await click('.aiRound');
+  const rest=JSON.parse((await p.inputValue('#promptBatch')).split('\n').at(-1));
+  assert.equal(rest.batch,large.batch);
+  assert.equal(rest.businesses.length,29);
+  assert(!rest.businesses.some(b=>[...unsafe.results,...more.results].some(r=>r.id===b.id)));
+  await p.fill('#replyBatch',JSON.stringify(more)); await click('#validateBatch');
+  assert.equal(await p.locator('#answers article').count(),16);
   await p.reload();
   await wait('.manualRound');
   await tab('Overview');
@@ -188,6 +215,10 @@ const {chromium}=require('playwright');
   assert.equal(await snapshot(),original);
   await p.setViewportSize({width:375,height:780});
   await click('.aiRound');
+  await click('#backManual');
+  await click('#manualAI');
+  assert.match(await p.innerText('#manualAdvice'),/separate Codex task/);
+  await click('#openResearch');
   assert.equal(await p.locator('.publicName').count(),0);
   assert.equal(await p.isEnabled('#copyBatch'),true);
   await click('#copyBatch');
@@ -235,13 +266,26 @@ const {chromium}=require('playwright');
   await p.locator('[data-edit]').first().selectOption('Travel');
   assert.equal(await p.locator('[data-label]').first().innerText(),'Travel');
   await click('#saveBatch'); await wait('#undoRound:enabled');
+  assert.match(await p.innerText('#reviewCounts'),/2 groups applied \(2 payments\)/);
+  assert.equal(await p.locator('#copyBatch').count(),0);
   await click('#undoRound'); await wait('#undoRound:disabled');
+  await click('#backManual');
+  await click('#manualAI');
+  assert.match(await p.innerText('#manualAdvice'),/high confidence/);
+  await click('#useAdvice'); await wait('#undoRound:enabled');
+  await click('#undoRound'); await wait('#undoRound:disabled');
+  await p.waitForFunction(()=>{const d=document.querySelector("#round");return d.scrollWidth<=d.clientWidth},null,{timeout:3000});
   assert.equal(await p.evaluate(()=>document.querySelector('#round').scrollWidth<=document.querySelector('#round').clientWidth),true);
   await click('#pauseRound');
   await p.reload(); await wait('.manualRound');
   assert.equal(await snapshot(),original);
   assert.equal(await p.evaluate(()=>transactions.filter(r=>r.review_status==='review').length),2);
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await click('.aiRound');
+  assert.equal(await p.locator('#answers article').count(),2);
+  assert.equal(await p.locator('#copyBatch').count(),0);
+  assert.equal(await p.isEnabled('#saveBatch'),false);
+  await click('#pauseRound');
   await tab('Overview');
   await click('#reviewKpiButton');
   await p.locator('.review-expense').first().check();

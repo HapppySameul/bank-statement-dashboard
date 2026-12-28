@@ -13,6 +13,7 @@ struct CategoryReviewScreen: View {
     @State private var error: String?
     @State private var order = CategoryReview.Order.merchant
     @State private var showingQueue = false
+    @State private var openLocal = false
     @State private var showingBatch = false
     @State private var returningHome = false
     @State private var showingCards = false
@@ -55,9 +56,11 @@ struct CategoryReviewScreen: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(saving) }
             }
         }
-        .fullScreenCover(isPresented: $showingBatch) {
+        .fullScreenCover(isPresented: $showingBatch, onDismiss: {
+            if openLocal { openLocal = false; open(nil) }
+        }) {
             if let review {
-                BatchReviewScreen(payload: payload, initial: edits, review: review) { previous, updated, refreshed in
+                BatchReviewScreen(payload: payload, initial: edits, review: review, manual: { openLocal = true }) { previous, updated, refreshed in
                     guard edits == previous else { throw DashboardError.missingTransaction }
                     try save(edits, updated)
                     undo = nil
@@ -322,7 +325,11 @@ struct CategoryReviewScreen: View {
                         Label("Merchant research · AI help", systemImage: "sparkles")
                     }
                     .sheet(isPresented: $researching) {
-                        MerchantResearchScreen(item: item, categories: categories) { assisted = $0 }
+                        MerchantResearchScreen(review: review, item: item, categories: categories) { category in
+                            single = true
+                            remember = false
+                            assisted = category
+                        }
                     }
                 }
             } header: {

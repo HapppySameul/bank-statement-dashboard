@@ -66,6 +66,7 @@ struct DashboardScreen: View {
         return "setDisplayLabel('\(activeCode)','\(message)'); setLedgerCurrency('\(activeCode)', \(quote)n, \(aud)n)"
     }
 
+    @StateObject private var advice = ReviewAdviceStore()
     @State private var sampleEdits = DashboardEdits()
 
     private var usdDates: [String] {
@@ -266,6 +267,25 @@ struct DashboardScreen: View {
         }
     }
 
+    @ViewBuilder private var reviewSheet: some View {
+        if let report, report.key == reportKey {
+            let isSample = report.key == .sample
+            let edits = report.isDesktop ? store.dashboard.desktopEdits :
+                isSample ? sampleEdits : store.dashboard.deviceEdits
+            CategoryReviewScreen(payload: report.payload, initial: edits, onDashboard: { select(.overview) }) { expected, updated in
+                let current = report.isDesktop ? store.dashboard.desktopEdits :
+                    isSample ? sampleEdits : store.dashboard.deviceEdits
+                guard expected == current, !report.isDesktop || report.payload.generatedAt == store.dashboard.desktop?.generatedAt else { throw DashboardError.missingTransaction }
+                guard report.key == reportKey else { throw DashboardError.missingTransaction }
+                if isSample { sampleEdits = updated }
+                else { try store.saveCategoryReview(updated, desktop: report.isDesktop) }
+                changedCategories = true
+            }
+            .environmentObject(advice)
+            .environment(\.displayMoney, DisplayMoney(code: displayCode, table: rates))
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -311,21 +331,7 @@ struct DashboardScreen: View {
                     Task { await load(source) }
                 }
             }) {
-                if let report, report.key == reportKey {
-                    let isSample = report.key == .sample
-                    let edits = report.isDesktop ? store.dashboard.desktopEdits :
-                        isSample ? sampleEdits : store.dashboard.deviceEdits
-                    CategoryReviewScreen(payload: report.payload, initial: edits, onDashboard: { select(.overview) }) { expected, updated in
-                        let current = report.isDesktop ? store.dashboard.desktopEdits :
-                            isSample ? sampleEdits : store.dashboard.deviceEdits
-                        guard expected == current, !report.isDesktop || report.payload.generatedAt == store.dashboard.desktop?.generatedAt else { throw DashboardError.missingTransaction }
-                        guard report.key == reportKey else { throw DashboardError.missingTransaction }
-                        if isSample { sampleEdits = updated }
-                        else { try store.saveCategoryReview(updated, desktop: report.isDesktop) }
-                        changedCategories = true
-                    }
-                    .environment(\.displayMoney, DisplayMoney(code: displayCode, table: rates))
-                }
+                reviewSheet
             }
             .overlay {
                 if isImporting {
@@ -335,6 +341,11 @@ struct DashboardScreen: View {
                 }
             }
             .task(id: reportKey) {
+                switch reportKey {
+                case .device: advice.reset(scope: "device")
+                case .desktop: advice.reset(scope: "desktop")
+                default: advice.reset()
+                }
                 // Avoid rebuilding the web report for each PDF in a batch.
                 if reportKey == .importing { return }
                 page = .overview
@@ -420,6 +431,7 @@ struct DashboardScreen: View {
                     defer { isImporting = false }
                     do {
                         try await store.importDesktopDashboard(result.get())
+                        advice.reset(scope: "desktop")
                         if source == .desktop { await load(.desktop) }
                         else { source = .desktop }
                         select(.overview)

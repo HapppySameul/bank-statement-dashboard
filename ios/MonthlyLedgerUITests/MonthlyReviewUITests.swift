@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class MonthlyReviewUITests: XCTestCase {
     @MainActor
@@ -326,6 +327,113 @@ final class MonthlyReviewUITests: XCTestCase {
 
 extension MonthlyReviewUITests {
     @MainActor
+    func testManualRequest() {
+        let app = launchDeck()
+        let help = app.buttons["Merchant research and AI help"]
+        XCTAssertTrue(help.waitForExistence(timeout: 8))
+        help.tap()
+        let copy = app.buttons["help.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["Copied. Paste the entire reply below."].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testLargePartial() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-GroupedReviewFixture", "-LargeAdviceFixture"]
+        app.launch()
+        app.buttons["Explore sample"].tap()
+        let review = app.buttons["Review"]
+        XCTAssertTrue(review.waitForExistence(timeout: 20))
+        review.tap()
+        let start = app.buttons["Start AI Review"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        start.tap()
+        func inspect() throws -> (String, Set<String>) {
+            let button = app.buttons["Inspect exact prompt"]
+            XCTAssertTrue(button.waitForExistence(timeout: 8))
+            button.tap()
+            let json = try XCTUnwrap(app.staticTexts["batch.prompt"].label.split(separator: "\n").last)
+            let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            let businesses = try XCTUnwrap(request["businesses"] as? [[String: String]])
+            button.tap()
+            return (try XCTUnwrap(request["batch"] as? String), Set(businesses.compactMap { $0["id"] }))
+        }
+        let (batch, ids) = try inspect()
+        XCTAssertGreaterThan(ids.count, 30)
+        let id = try XCTUnwrap(ids.first)
+        let response = """
+        {"version":1,"batch":"\(batch)","results":[{"id":"\(id)","category":"Shopping","confidence":"low","mixed":true,"explanation":"Mixed","sources":[]}]}
+        """
+        UIPasteboard.general.setItems([["public.utf8-plain-text": response]], options: [.localOnly: true])
+        let paste = app.buttons["Paste"].firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 8))
+        paste.tap()
+        let validate = app.buttons["Validate and preview"]
+        if !validate.isHittable { app.swipeUp() }
+        validate.tap()
+        let next = app.buttons["Copy or import \(ids.count - 1) remaining"]
+        guard next.waitForExistence(timeout: 10) else {
+            capture("Missing continuation", in: app)
+            return XCTFail("Missing continuation. " + app.staticTexts["batch.coverage"].debugDescription.prefix(180))
+        }
+        next.tap()
+        let (same, rest) = try inspect()
+        XCTAssertEqual(same, batch)
+        XCTAssertEqual(rest, ids.subtracting([id]))
+    }
+
+    @MainActor
+    func testSixteen() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-GroupedReviewFixture", "-AdviceFixture"]
+        app.launch()
+        app.buttons["Explore sample"].tap()
+        let review = app.buttons["Review"]
+        XCTAssertTrue(review.waitForExistence(timeout: 20))
+        review.tap()
+        let start = app.buttons["Start AI Review"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        start.tap()
+        let inspect = app.buttons["Inspect exact prompt"]
+        XCTAssertTrue(inspect.waitForExistence(timeout: 10))
+        inspect.tap()
+        let json = try XCTUnwrap(app.staticTexts["batch.prompt"].label.split(separator: "\n").last)
+        let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let businesses = try XCTUnwrap(request["businesses"] as? [[String: String]])
+        XCTAssertEqual(businesses.count, 16)
+        guard businesses.count == 16 else { return }
+        let batch = try XCTUnwrap(request["batch"] as? String)
+        let results: [[String: Any]] = businesses.map { business in
+            let high = ["skybus","kfc","decathlon","bunnings","klook","opal","miniso","jetstar","amcal"].contains(business["name"]!.lowercased())
+            return ["id":business["id"]!, "category":"Shopping", "confidence":high ? "high":"low",
+                    "mixed":!high, "explanation":"Test", "sources":["https://example.org"]]
+        }
+        app.navigationBars["AI-assisted Review"].buttons["Done"].tap()
+        start.tap()
+        let data = try JSONSerialization.data(withJSONObject: ["version":1, "batch":batch, "results":results])
+        UIPasteboard.general.setItems([["public.utf8-plain-text": String(decoding: data, as: UTF8.self)]],
+                                      options: [.localOnly: true])
+        let paste = app.buttons["Paste"].firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 8))
+        paste.tap()
+        let validate = app.buttons["Validate and preview"]
+        if !validate.isHittable { app.swipeUp() }
+        validate.tap()
+        let coverage = app.staticTexts["batch.coverage"]
+        XCTAssertTrue(coverage.waitForExistence(timeout: 8))
+        XCTAssertEqual(coverage.label, "16 of 16 groups answered · 5 bulk eligible · 11 held")
+        app.buttons["Select eligible singles"].tap()
+        app.buttons["Confirm 5 groups"].tap()
+        let undo = app.buttons["Undo batch"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["5 payments applied · 11 groups still pending"].exists)
+        undo.tap()
+        XCTAssertTrue(coverage.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testCodexBatch() throws { try importCodex(smart: false) }
 
     @MainActor
@@ -383,6 +491,18 @@ extension MonthlyReviewUITests {
         undo.tap()
         app.navigationBars["AI-assisted Review"].buttons["Done"].tap()
         ai.tap()
-        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Select eligible singles"].waitForExistence(timeout: 8))
+        XCTAssertFalse(copy.exists)
+        app.navigationBars["AI-assisted Review"].buttons["Done"].tap()
+        app.buttons["Manual Review"].tap()
+        let help = app.buttons["Merchant research and AI help"]
+        XCTAssertTrue(help.waitForExistence(timeout: 8))
+        help.tap()
+        XCTAssertTrue(app.staticTexts["help.recommendation"].waitForExistence(timeout: 6))
+        app.buttons["help.select"].tap()
+        XCTAssertTrue(app.buttons["card.category.Groceries"].waitForExistence(timeout: 6))
+        app.buttons["review.skip"].tap()
+        help.tap()
+        XCTAssertTrue(app.staticTexts["help.local"].waitForExistence(timeout: 6))
     }
 }

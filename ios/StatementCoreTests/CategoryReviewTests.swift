@@ -180,6 +180,14 @@ extension CategoryReviewTests {
         XCTAssertEqual(session.groups.count, 2)
         let group = try XCTUnwrap(session.groups.first { $0.items.count == 2 })
         let choices = [try XCTUnwrap(session.ids[group.id]): "Shopping"]
+        let single = [group.first.id: "Health"]
+        let split = try session.applying([:], payments: single, to: edits, in: report)
+        let splitItems = try CategoryReview(report, edits: split).items
+        XCTAssertEqual(splitItems.filter { $0.tier == .confirmed }.map(\.id), [group.first.id])
+        XCTAssertEqual(splitItems.map(\.amount), before.items.map(\.amount))
+        XCTAssertThrowsError(try session.applying(choices, payments: single, to: edits, in: report))
+        XCTAssertThrowsError(try session.applying([:], payments: ["unknown":"Shopping"], to: edits, in: report))
+        XCTAssertThrowsError(try session.applying([:], payments: single, to: split, in: report))
         let updated = try session.applying(choices, to: edits, in: report)
         let after = try CategoryReview(report, edits: updated)
         XCTAssertEqual(after.items.filter { $0.tier == .confirmed }.count, 2)
@@ -209,11 +217,41 @@ extension CategoryReviewTests {
         return try MerchantSession(CategoryReview(rawRows: rows, names: DashboardPayload.deviceCategories, edits: DashboardEdits()))
     }
 
+    func testAdviceResumeAndMembership() throws {
+        let names = Array(MerchantSession.brands.prefix(45))
+        let first = try sampleSession(names)
+        let batch = first.makeBatch(resuming: true)
+        let answers = batch.businesses.prefix(16).map {
+            MerchantAnswer(id: $0.id, category: "Shopping", confidence: .low, mixed: true,
+                           explanation: "Mixed", sources: [], omitted: 1)
+        }
+        var advice = MerchantAdvice()
+        advice.record(answers, session: first)
+        let rejected = try XCTUnwrap(first.groups.first { first.ids[$0.id] == answers[0].id })
+        advice.decline(rejected, true)
+        advice = try JSONDecoder().decode(MerchantAdvice.self, from: JSONEncoder().encode(advice))
+        var resumed = try sampleSession(names)
+        resumed.resume(from: first)
+        XCTAssertTrue(advice.declined(rejected))
+        let cached = advice.restored(in: resumed)
+        XCTAssertEqual(cached.count, 16)
+        XCTAssertTrue(cached.allSatisfy { !$0.bulkEligible && $0.omitted == 1 })
+        let rest = resumed.makeBatch(resuming: true).remaining(after: cached)
+        XCTAssertEqual(rest.batch, batch.batch)
+        XCTAssertEqual(Set(rest.businesses.map(\.id)), Set(batch.businesses.dropFirst(16).map(\.id)))
+        let changedName = batch.businesses[0].name
+        var changed = try sampleSession(names + [changedName])
+        changed.resume(from: resumed)
+        XCTAssertFalse(changed.groups.contains(where: advice.declined))
+        XCTAssertEqual(advice.restored(in: changed).count, 15)
+        XCTAssertFalse(changed.ids.values.contains(answers[0].id))
+    }
+
     func testAutomaticBatchSizesAndPartialReplies() throws {
         let generic = try payload([("Uber", -11), ("Uber", -13)])
         XCTAssertTrue(try MerchantSession(CategoryReview(generic, edits: DashboardEdits())).makeBatch().businesses.isEmpty)
-        for count in [0, 1, 2, 45] {
-            let session = try sampleSession(Array(MerchantSession.brands.prefix(count)) + ["Jane Citizen", "Coles 12345"])
+        for count in [0, 1, 2, 16, 45, Set(MerchantSession.brands.map { $0.lowercased() }).count] {
+            let session = try sampleSession(Array(Set(MerchantSession.brands.map { $0.lowercased() }).sorted().prefix(count)) + ["Jane Citizen", "Coles 12345"])
             let batch = session.makeBatch()
             XCTAssertEqual(batch.businesses.count, count)
             XCTAssertEqual(session.pendingCount - count, 2)
