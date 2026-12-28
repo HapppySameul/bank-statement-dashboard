@@ -17,6 +17,8 @@ struct DashboardScreen: View {
         var isDesktop: Bool { key == .desktop }
     }
 
+    @StateObject private var feed = FeedSession()
+    @State private var showingBanks = false
     @ObservedObject var store: LedgerStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var isPickingFiles = false
@@ -93,6 +95,9 @@ struct DashboardScreen: View {
     @ViewBuilder
     private var importActions: some View {
         Group {
+            Button { showingBanks = true } label: {
+                Label("Bank sync", systemImage: "building.columns")
+            }.disabled(store.sample != nil)
             Button { isPickingFiles = true } label: {
                 Label("Import PDFs", systemImage: "doc.badge.plus")
             }.accessibilityIdentifier("statements.pdf")
@@ -239,6 +244,7 @@ struct DashboardScreen: View {
                 Button("Import PDFs") { isPickingFiles = true }
                     .buttonStyle(.borderedProminent)
                     .disabled(store.isImporting || store.storageError != nil)
+                Button("Connect Bank") { showingBanks = true }
                 Button("Explore sample") { store.showSample() }
             }
         } else if let report, report.key == reportKey {
@@ -374,6 +380,13 @@ struct DashboardScreen: View {
                 }
             }
             .sheet(isPresented: $store.presentingResults) { ImportReportScreen(store: store) }
+            .sheet(isPresented: $showingBanks) { BankScreen(store: store, session: feed) }
+            .task(id: scenePhase) {
+                while scenePhase == .active && !Task.isCancelled {
+                    await feed.refreshIfDue(store)
+                    do { try await Task.sleep(for: .seconds(900)) } catch { break }
+                }
+            }
             .sheet(isPresented: $managingPasswords) { SavedPasswordsScreen() }
             .task { await store.drainInbox() }
             .onChange(of: scenePhase) { _, phase in

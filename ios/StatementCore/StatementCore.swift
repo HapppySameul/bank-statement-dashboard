@@ -21,6 +21,7 @@ struct Statement: Codable, Equatable, Identifiable, Sendable {
     let openingCents: Int64
     let closingCents: Int64
     let transactions: [Transaction]
+    var feedSource: String? = nil
 
     var id: String { "\(accountID)/\(start)/\(end)" }
 }
@@ -60,6 +61,20 @@ struct Ledger: Codable, Sendable {
 
     private var investments: [BrokerageStatement]?
     private var importedPDFs: Set<String>?
+    mutating func appendFeed(_ statement: Statement, replacing old: Statement?) throws {
+        if let old, let index = statements.firstIndex(of: old) {
+            guard old.feedSource != nil, old.feedSource == statement.feedSource,
+                  old.accountID == statement.accountID, old.start == statement.start,
+                  old.end <= statement.end, statement.transactions.starts(with: old.transactions)
+            else { throw ImportError.overlap }
+            if old.end < statement.end { statements[index] = statement; keepClosing(old) }
+            else { statements[index] = statement }
+        } else {
+            _ = try add(statement)
+        }
+    }
+
+    var feedLinks: [String: FeedLink]?
 
     struct CashSnapshot: Codable, Sendable, Equatable {
         let id: String

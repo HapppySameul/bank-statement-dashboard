@@ -112,3 +112,25 @@ Build the MonthlyLedger scheme with the app and LedgerShare extension signed by 
 2. Select a folder containing a subfolder, the same PDF twice, two locked exports and a damaged statement. Correct the first password, remember it and retry it on the remaining locked files. Verify that the good files import once and the failed file stays available for retry.
 3. Close and reopen the app. Import a different protected PDF for the same account. Test authentication, update and deletion in Saved passwords. A PDF already imported will skip the password check, so use a fresh export.
 4. Compare account dates, printed balances, printed totals, symbols, quantities, native currencies and the AUD total with the source PDFs. Enter closing-date USD rates for the converted total. Reimport the folder in reverse order and verify the same totals. Check a scan carefully before approving the result.
+
+## Private bank sync preview
+
+Bank sync is off by default. See the [private connector setup and consent checklist](../connector/README.md). There is no public server. Keep the pairing key private. The iPhone stores it in device-only Keychain accessible while unlocked. Sign in only on the provider's site. Confirm coverage individually for ING Australia, HSBC Australia, BOQ/myBOQ and Commonwealth Bank. This version accepts AUD bank accounts only.
+
+1. Import a recent verified PDF for each account, ending within the connector's 90-day window. Import older history first. Open **Statements → Bank sync** or **Connect Bank** on an empty ledger.
+2. Enter the private HTTPS origin and pairing key. Choose **Connect Bank** and complete personal consent in Safari. Return and tap **Sync All**. Check bank, account, dates and posted rows. Match each account to its correct statement label and confirm. Identical masked labels are blocked. A confirmed mapping persists with the ledger even after disconnect. There is no automatic remapping or undo, so leave uncertain matches unconfirmed.
+3. Future syncs apply eligible mapped accounts independently. Enable refresh to attempt sync about every six hours while the app is active. iOS suspension and a sleeping or unreachable connector delay updates. A successful fetch does not guarantee full coverage. Check the last successful date range, held accounts and missing accounts. Compare against official statements.
+4. Only posted movements count. Signed cents flow through existing local classification, transfer pairing and review. Each append must reconcile from the prior closing balance to the provider's current balance. Same-day additions append after existing rows to preserve manual labels. Source page 0 indicates a feed row. Transaction IDs and source mappings stay in the protected ledger. Earlier feed rows outside contiguous PDF coverage are skipped.
+5. A mismatch, missing balance, ambiguous PDF overlap, changed ID, changed row or backdated posting can block an account. No automatic deletion or recalculation of historical rows occurs. Retry after bank data catches up. Check the next official statement before proceeding. An overlapping PDF can itself be rejected. Persistent conflicts require manual reconciliation outside this preview. Do not create a second mapping to bypass a hold. ING savings interest can be omitted and HSBC inward NPP detail can be missing. See the [CDR rectification schedule](https://www.cdr.gov.au/for-providers/rectification-schedules/rectification-schedule-active-data-holders-gaps).
+6. **Disconnect** requests token revocation. Check sharing directly at Openfeed and the bank as well. Forgetting pairing alone leaves server tokens active. Imported ledger history is retained.
+
+### CSV fallback
+
+Use **Import bank CSV** with a normalized UTF-8 file up to 10 MB, one account, no quoting or embedded commas, signed integer cents and ISO dates. Repeat the same coverage and independently verified closing balance on each line. Keep account and transaction IDs stable across exports. Confirm every CSV import. Native bank-specific CSV dialects require conversion. Example synthetic file for a PDF closing at 1000 cents on 31 January:
+
+```csv
+account,bank,name,currency,from,to,closingMinor,id,date,description,status,amountMinor
+demo,BOQ,Example,AUD,2025-02-01,2025-02-01,750,a,2025-02-01,Coffee,POSTED,-250
+```
+
+Simulator verification uses **BankFeedUITests** in a clean, disposable simulator. It seeds a synthetic closing balance, confirms a mapping, syncs twice and opens Accounts to check reconciliation. **BankFeedTests** also covers a generated PDF. Never run fixture launch arguments against a personal ledger.

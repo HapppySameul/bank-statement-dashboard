@@ -1,0 +1,10 @@
+{
+  "dependencies": {
+    "openid-client": "6.9.1"
+  },
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "private": true
+}

@@ -291,6 +291,24 @@ final class LedgerStore: ObservableObject {
         try saveLedger(updated)
     }
 
+    func applyFeed(_ account: BankFeed.Account, key: String, source: String) throws -> Int {
+        guard !isImporting, sample == nil else { throw BankConnection.Failure.busy }
+        var updated = ledger
+        let count = try updated.accept(account, matching: key, source: source)
+        try saveLedger(updated)
+        return count
+    }
+
+    #if targetEnvironment(simulator)
+    func seedFeedTest() throws {
+        guard !hasStatements else { return }
+        var updated = Ledger()
+        _ = try updated.add(Statement(accountID: "synthetic", accountLabel: "BOQ test", start: "2025-01-01",
+            end: "2025-01-31", openingCents: 1000, closingCents: 1000, transactions: []))
+        try saveLedger(updated)
+    }
+    #endif
+
     private func saveLedger(_ updated: Ledger) throws {
         if storageError != nil { throw CocoaError(.fileWriteUnknown) }
         let data = try JSONEncoder().encode(updated)
