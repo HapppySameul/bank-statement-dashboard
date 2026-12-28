@@ -242,7 +242,18 @@ extension CategoryReviewTests {
         XCTAssertEqual(try read(preserved).first?.explanation, #"She said “hello” and "yes"."#)
         XCTAssertEqual(try read(preserved.replacingOccurrences(of: "\"batch\"", with: "“batch”")).first?.explanation,
                        #"She said “hello” and "yes"."#)
-        for bad in [curly + " prose", "text\n" + plain, String(curly.dropLast()),
+        let stale = plain.replacingOccurrences(of: batch.batch.uuidString, with: UUID().uuidString)
+        let other = plain.replacingOccurrences(of: "Shopping", with: "Health")
+        let quoted = plain.replacingOccurrences(of: "Public menu", with: #"Menu } \" { \\ }"#)
+        let preface = "Here's an example.\n```json\n{\"example\":{\"x\":1}}\n```\nResults\n```json\n"
+        XCTAssertEqual(try read(preface + quoted + "\n```\nAll done.").count, 18)
+        XCTAssertEqual(try read(stale + "\nActual results\n" + entity + " end").count, 18)
+        XCTAssertEqual(try read("text\n" + plain + " prose").count, 18)
+        XCTAssertThrowsError(try read(plain + "\n" + other)) { error in
+            XCTAssertEqual(error as? MerchantBatch.Failure, .ambiguous)
+        }
+        XCTAssertEqual(try read("[link](url) {\"sample\":1,} " + plain).count, 18)
+        for bad in ["[" + plain + "]", "[" + plain, plain + "}", "No results", "{\"wrapper\":" + plain + "}", stale, plain + "\n" + plain, String(curly.dropLast()),
                     curly.replacingOccurrences(of: "“batch”", with: "“batch\""),
                     curly.replacingOccurrences(of: "“version”:1", with: "“version”:1,“version”:1"),
                     curly.replacingOccurrences(of: "Shopping", with: "Income"),

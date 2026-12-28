@@ -367,8 +367,9 @@ extension MonthlyReviewUITests {
             opening.toggle()
             return opening ? "“" : "”"
         })
-        editor.typeText(pasted)
-        XCTAssertEqual(editor.value as? String, pasted)
+        let entire = smart ? "Here are the results.\n```json\n" + pasted + "\n```\nPlease review." : pasted
+        editor.typeText(entire)
+        XCTAssertEqual(editor.value as? String, entire)
         let validate = app.buttons["Validate and preview"]
         if !validate.isHittable { app.swipeUp() }
         validate.tap()

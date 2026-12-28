@@ -198,7 +198,10 @@ const {chromium}=require('playwright');
     JSON.stringify(reply).replace('Groceries','Private category'),
     JSON.stringify(reply).replace('Groceries','Dining &amp;amp; Takeaway'),
     JSON.stringify(reply).replace('"version"', '“version"'),
-    JSON.stringify(reply)+' trailing text'
+    'No results here', JSON.stringify([reply]), '['+JSON.stringify(reply), JSON.stringify(reply)+'}',
+    'Results '+JSON.stringify(reply).slice(0,-1),
+    JSON.stringify({wrapper:reply}),
+    JSON.stringify(reply)+' revised '+JSON.stringify(reply).replace('Groceries','Travel')
   ]) {
     await p.fill('#replyBatch',malformed); await click('#validateBatch');
     assert.equal(await p.locator('#saveBatch').count(),0);
@@ -208,11 +211,13 @@ const {chromium}=require('playwright');
     if(result===reply.results[0]) {
       const fence=String.fromCharCode(96).repeat(3);
       text=fence+'json\n'+text.replace('Groceries','Dining &amp; Takeaway').replace(/"([^"]*)"/g,'“$1”')+'\n'+fence;
-    } else text=text.replace('Synthetic','A “quoted” description');
+    } else text=text.replace('Synthetic','A “quoted” description } {');
+    const ticks=String.fromCharCode(96).repeat(3);
+    text='[Example](url) {"sample":1,}\n'+ticks+'json\n{"unused":"}"}\n'+ticks+'\nHere is the reply\n'+text+'\nPlease review.';
     await p.fill('#replyBatch',text); await click('#validateBatch');
   }
   assert.equal(await p.locator('[data-label]').first().innerText(),'Dining & Takeaway');
-  assert.match(await p.innerText('#answers'),/A “quoted” description/);
+  assert.match(await p.innerText('#answers'),/A “quoted” description } {/);
   assert.equal(await p.isEnabled('#saveBatch'),false);
   await click('#includeSingles');
   assert.equal(await p.locator('[data-include]:checked').count(),2);

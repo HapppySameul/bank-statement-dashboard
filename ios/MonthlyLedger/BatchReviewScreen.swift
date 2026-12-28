@@ -94,10 +94,10 @@ struct BatchReviewScreen: View {
                     Text("\(received.count) of \(total) received. Copy the remaining request above or review now.")
                     Button("Review received results") { answers = received }
                 }
-                Text("Paste the JSON reply below").font(.footnote)
+                Text("Paste the entire AI reply, including any commentary.").font(.footnote)
                 TextEditor(text: $reply).frame(minHeight: 90).font(.caption.monospaced())
                     .keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .accessibilityLabel("Paste JSON reply")
+                    .accessibilityLabel("Paste AI reply")
                 Button("Validate and preview") {
                     do {
                         let done = Set(received.map(\.id))

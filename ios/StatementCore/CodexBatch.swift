@@ -29,11 +29,12 @@ struct MerchantBatch: Encodable {
     let businesses: [Business]
 
     enum Failure: LocalizedError {
-        case invalid, stale, syntax, category, source, duplicate
+        case invalid, stale, syntax, category, source, duplicate, ambiguous
         var errorDescription: String? {
             switch self {
             case .invalid: return "Check the result fields, confidence, mixed flag and 1–300 character explanation."
-            case .syntax: return "Copy one complete JSON object using Copy code. Leave out surrounding commentary."
+            case .syntax: return "No complete review found. Paste the full reply including the results object."
+            case .ambiguous: return "Several reviews match this batch. Paste just the one you want to preview."
             case .category: return "Use only the exact category names in this request."
             case .source: return "Use up to three public HTTPS links per result, without credentials or ports."
             case .duplicate: return "Remove duplicate fields or repeated result IDs."
@@ -130,22 +131,27 @@ struct CodexExchange: MerchantReviewProvider {
         let results: [MerchantAnswer]
     }
 
-    // Only change delimiters outside ordinary JSON strings. Reject ambiguous
-    // nesting instead of guessing where an explanation ends.
-    private func pastedJSON(_ text: String) throws -> (Data, Int) {
-        var input = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fence = String(repeating: "\u{60}", count: 3)
-        if input.hasPrefix(fence) {
-            let newline: (Character) -> Bool = { $0 == "\n" || $0 == "\r\n" }
-            guard let first = input.firstIndex(where: newline), let last = input.lastIndex(where: newline),
-                  first < last, [fence, fence + "json"].contains(input[..<first].lowercased()),
-                  input[input.index(after: last)...] == fence else { throw MerchantBatch.Failure.syntax }
-            input = String(input[input.index(after: first)..<last])
-        }
+    // Scan outer objects only. Braces in strings are data, and nested
+    // objects must never be promoted out of an invalid envelope.
+    func validate(_ text: String, for batch: MerchantBatch) throws -> [MerchantAnswer] {
+        guard text.utf8.count <= max(100_000, batch.businesses.count * 8192) else { throw MerchantBatch.Failure.syntax }
+        let expected = Set(batch.businesses.map(\.id))
+        var match: [MerchantAnswer]?
+        var failure: MerchantBatch.Failure = .syntax
+        var closers = [Unicode.Scalar]()
+        var malformed = false
         var output = String.UnicodeScalarView()
         var end: Unicode.Scalar?
         var escaped = false, comma = false, fields = 0
-        for scalar in input.unicodeScalars {
+        for scalar in text.unicodeScalars {
+            if closers.isEmpty {
+                guard scalar != "}" && scalar != "]" else { throw MerchantBatch.Failure.syntax }
+                guard scalar == "{" || scalar == "[" else { continue }
+                malformed = scalar == "["
+                output = String.UnicodeScalarView()
+                fields = 0
+                comma = false
+            }
             if let closing = end {
                 if escaped { escaped = false }
                 else if scalar == "\\" { escaped = true }
@@ -158,8 +164,13 @@ struct CodexExchange: MerchantReviewProvider {
                 }
             } else if !scalar.properties.isWhitespace {
                 // Foundation accepts trailing commas and collapses duplicate keys.
-                if comma && (scalar == "]" || scalar == "}") { throw MerchantBatch.Failure.syntax }
+                if comma && (scalar == "]" || scalar == "}") { malformed = true }
                 comma = scalar == ","
+                if scalar == "{" { closers.append("}") }
+                if scalar == "[" { closers.append("]") }
+                if scalar == "}" || scalar == "]" {
+                    guard closers.popLast() == scalar else { throw MerchantBatch.Failure.syntax }
+                }
                 if scalar == ":" { fields += 1 }
                 if scalar == "\"" || scalar == "“" {
                     end = scalar == "\"" ? "\"" : "”"
@@ -168,14 +179,25 @@ struct CodexExchange: MerchantReviewProvider {
                 }
             }
             output.append(scalar)
+            if closers.isEmpty {
+                if malformed { continue }
+                let candidate: [MerchantAnswer]
+                do {
+                    candidate = try validateObject(Data(String(output).utf8), fields: fields, batch: batch, expected: expected)
+                } catch let reason as MerchantBatch.Failure {
+                    failure = reason
+                    continue
+                }
+                guard match == nil else { throw MerchantBatch.Failure.ambiguous }
+                match = candidate
+            }
         }
-        guard end == nil else { throw MerchantBatch.Failure.syntax }
-        return (Data(String(output).utf8), fields)
+        guard closers.isEmpty else { throw MerchantBatch.Failure.syntax }
+        guard let match else { throw failure }
+        return match
     }
 
-    func validate(_ text: String, for batch: MerchantBatch) throws -> [MerchantAnswer] {
-        guard text.utf8.count <= max(100_000, batch.businesses.count * 8192) else { throw MerchantBatch.Failure.syntax }
-        let (data, fields) = try pastedJSON(text)
+    private func validateObject(_ data: Data, fields: Int, batch: MerchantBatch, expected: Set<UUID>) throws -> [MerchantAnswer] {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw MerchantBatch.Failure.syntax
         }
@@ -187,7 +209,7 @@ struct CodexExchange: MerchantReviewProvider {
         let ids = Set(reply.results.map(\.id))
         guard fields == 3 + 6 * rows.count, ids.count == rows.count else { throw MerchantBatch.Failure.duplicate }
         guard reply.version == batch.version, reply.batch == batch.batch,
-              ids.isSubset(of: Set(batch.businesses.map(\.id))) else { throw MerchantBatch.Failure.stale }
+              ids.isSubset(of: expected) else { throw MerchantBatch.Failure.stale }
         return try reply.results.map { answer in
             var result = answer
             // Accept only the exact HTML-escaped spelling of a known label.
