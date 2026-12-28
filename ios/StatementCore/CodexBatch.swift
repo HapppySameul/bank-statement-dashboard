@@ -8,7 +8,7 @@ protocol MerchantReviewProvider {
 struct MerchantAnswer: Codable, Identifiable {
     enum Confidence: String, Codable { case low, medium, high }
     let id: UUID
-    let category: String
+    var category: String
     let confidence: Confidence
     let mixed: Bool
     let explanation: String
@@ -29,11 +29,15 @@ struct MerchantBatch: Encodable {
     let businesses: [Business]
 
     enum Failure: LocalizedError {
-        case invalid, stale
+        case invalid, stale, syntax, category, source, duplicate
         var errorDescription: String? {
             switch self {
-            case .invalid: return "Invalid reply. Check the JSON format, categories and HTTPS sources."
-            case .stale: return "Batch mismatch or duplicate. Use the complete reply for this batch."
+            case .invalid: return "Check the result fields, confidence, mixed flag and 1–300 character explanation."
+            case .syntax: return "Copy one complete JSON object using Copy code. Leave out surrounding commentary."
+            case .category: return "Use only the exact category names in this request."
+            case .source: return "Use up to three public HTTPS links per result, without credentials or ports."
+            case .duplicate: return "Remove duplicate fields or repeated result IDs."
+            case .stale: return "Use this open request’s version, batch and remaining IDs."
 
             }
         }
@@ -126,32 +130,83 @@ struct CodexExchange: MerchantReviewProvider {
         let results: [MerchantAnswer]
     }
 
-    func validate(_ text: String, for batch: MerchantBatch) throws -> [MerchantAnswer] {
-        let data = Data(text.utf8)
-        guard data.count <= max(100_000, batch.businesses.count * 8192),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object.count == 3, let rows = object["results"] as? [[String: Any]],
-              rows.allSatisfy({ $0.count == 6 }),
-              let reply = try? JSONDecoder().decode(Reply.self, from: data) else { throw MerchantBatch.Failure.invalid }
-        // Count structural colons outside strings because Foundation collapses duplicate keys.
-        var quoted = false, escaped = false, fields = 0
-        for byte in data {
-            if escaped { escaped = false }
-            else if byte == 92 { escaped = true }
-            else if byte == 34 { quoted.toggle() }
-            else if !quoted && byte == 58 { fields += 1 }
+    // Only change delimiters outside ordinary JSON strings. Reject ambiguous
+    // nesting instead of guessing where an explanation ends.
+    private func pastedJSON(_ text: String) throws -> (Data, Int) {
+        var input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fence = String(repeating: "\u{60}", count: 3)
+        if input.hasPrefix(fence) {
+            let newline: (Character) -> Bool = { $0 == "\n" || $0 == "\r\n" }
+            guard let first = input.firstIndex(where: newline), let last = input.lastIndex(where: newline),
+                  first < last, [fence, fence + "json"].contains(input[..<first].lowercased()),
+                  input[input.index(after: last)...] == fence else { throw MerchantBatch.Failure.syntax }
+            input = String(input[input.index(after: first)..<last])
         }
-        guard fields == 3 + 6 * rows.count, reply.version == batch.version, reply.batch == batch.batch,
-              !reply.results.isEmpty, Set(reply.results.map(\.id)).count == reply.results.count,
-              Set(reply.results.map(\.id)).isSubset(of: Set(batch.businesses.map(\.id))) else { throw MerchantBatch.Failure.stale }
-        for result in reply.results {
-            guard batch.categories.contains(result.category), (1...300).contains(result.explanation.count),
-                  !result.explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  result.sources.count <= 3, result.sources.allSatisfy(Self.safeSource) else {
+        var output = String.UnicodeScalarView()
+        var end: Unicode.Scalar?
+        var escaped = false, comma = false, fields = 0
+        for scalar in input.unicodeScalars {
+            if let closing = end {
+                if escaped { escaped = false }
+                else if scalar == "\\" { escaped = true }
+                else if scalar == closing {
+                    end = nil
+                    output.append("\"")
+                    continue
+                } else if closing == "”" && (scalar == "“" || scalar == "\"") {
+                    throw MerchantBatch.Failure.syntax
+                }
+            } else if !scalar.properties.isWhitespace {
+                // Foundation accepts trailing commas and collapses duplicate keys.
+                if comma && (scalar == "]" || scalar == "}") { throw MerchantBatch.Failure.syntax }
+                comma = scalar == ","
+                if scalar == ":" { fields += 1 }
+                if scalar == "\"" || scalar == "“" {
+                    end = scalar == "\"" ? "\"" : "”"
+                    output.append("\"")
+                    continue
+                }
+            }
+            output.append(scalar)
+        }
+        guard end == nil else { throw MerchantBatch.Failure.syntax }
+        return (Data(String(output).utf8), fields)
+    }
+
+    func validate(_ text: String, for batch: MerchantBatch) throws -> [MerchantAnswer] {
+        guard text.utf8.count <= max(100_000, batch.businesses.count * 8192) else { throw MerchantBatch.Failure.syntax }
+        let (data, fields) = try pastedJSON(text)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw MerchantBatch.Failure.syntax
+        }
+        guard object.count == 3, let rows = object["results"] as? [[String: Any]],
+              rows.allSatisfy({ $0.count == 6 }),
+              let reply = try? JSONDecoder().decode(Reply.self, from: data), !reply.results.isEmpty else {
+            throw MerchantBatch.Failure.invalid
+        }
+        let ids = Set(reply.results.map(\.id))
+        guard fields == 3 + 6 * rows.count, ids.count == rows.count else { throw MerchantBatch.Failure.duplicate }
+        guard reply.version == batch.version, reply.batch == batch.batch,
+              ids.isSubset(of: Set(batch.businesses.map(\.id))) else { throw MerchantBatch.Failure.stale }
+        return try reply.results.map { answer in
+            var result = answer
+            // Accept only the exact HTML-escaped spelling of a known label.
+            // Do not unescape explanations, links, identifiers or arbitrary text.
+            if !batch.categories.contains(result.category) {
+                guard let label = batch.categories.first(where: {
+                    $0.replacingOccurrences(of: "&", with: "&amp;") == result.category
+                }) else { throw MerchantBatch.Failure.category }
+                result.category = label
+            }
+            guard (1...300).contains(result.explanation.count),
+                  !result.explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw MerchantBatch.Failure.invalid
             }
+            guard result.sources.count <= 3, result.sources.allSatisfy(Self.safeSource) else {
+                throw MerchantBatch.Failure.source
+            }
+            return result
         }
-        return reply.results
     }
 
     private static func safeSource(_ link: String) -> Bool {

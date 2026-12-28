@@ -211,3 +211,46 @@ extension CategoryReviewTests {
         }
     }
 }
+
+extension CategoryReviewTests {
+    func testDotReplyTypography() throws {
+        let batch = try sampleSession(Array(MerchantSession.brands.prefix(18))).makeBatch()
+        let rows = batch.businesses.map { business in
+            """
+            {"id":"\(business.id)","category":"Shopping","confidence":"high","mixed":false,"explanation":"Public menu","sources":["https://www.dominos.com.au/menu/"]}
+            """
+        }.joined(separator: ",")
+        let plain = """
+        {"version":1,"batch":"\(batch.batch)","results":[\(rows)]}
+        """
+        func read(_ input: String) throws -> [MerchantAnswer] {
+            try CodexExchange().validate(input, for: batch)
+        }
+        XCTAssertEqual(try read(plain).count, 18)
+        let curly = plain.replacingOccurrences(of: #""([^"]*)""#, with: "“$1”", options: .regularExpression)
+        XCTAssertEqual(try read(curly).count, 18)
+        XCTAssertEqual(try read("```json\r\n" + curly + "\r\n```").count, 18)
+        let separator = plain.replacingOccurrences(of: "Public menu", with: "A\u{2028}B")
+        XCTAssertEqual(try read("```json\n" + separator + "\n```").first?.explanation, "A\u{2028}B")
+        let entity = curly.replacingOccurrences(of: "Shopping", with: "Dining &amp; Takeaway")
+            .replacingOccurrences(of: "Public menu", with: "Food &amp; drink")
+        XCTAssertEqual(try read(entity).first?.category, "Dining & Takeaway")
+        XCTAssertEqual(try read(entity).first?.explanation, "Food &amp; drink")
+        XCTAssertThrowsError(try read(entity.replacingOccurrences(of: "&amp;", with: "&amp;amp;")))
+        let detail = #"She said “hello” and \"yes\"."#
+        let preserved = plain.replacingOccurrences(of: "Public menu", with: detail)
+        XCTAssertEqual(try read(preserved).first?.explanation, #"She said “hello” and "yes"."#)
+        XCTAssertEqual(try read(preserved.replacingOccurrences(of: "\"batch\"", with: "“batch”")).first?.explanation,
+                       #"She said “hello” and "yes"."#)
+        for bad in [curly + " prose", "text\n" + plain, String(curly.dropLast()),
+                    curly.replacingOccurrences(of: "“batch”", with: "“batch\""),
+                    curly.replacingOccurrences(of: "“version”:1", with: "“version”:1,“version”:1"),
+                    curly.replacingOccurrences(of: "Shopping", with: "Income"),
+                    curly.replacingOccurrences(of: "https:", with: "http:"),
+                    curly.replacingOccurrences(of: "false", with: "0"),
+                    curly.replacingOccurrences(of: "]}", with: "],}"),
+                    curly.replacingOccurrences(of: batch.batch.uuidString, with: UUID().uuidString)] {
+            XCTAssertThrowsError(try read(bad))
+        }
+    }
+}

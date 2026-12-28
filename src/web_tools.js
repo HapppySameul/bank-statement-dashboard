@@ -628,25 +628,56 @@ async function enableReview() {
         sync();
         message.textContent='Check suggestions and sources before confirming. No future rules.';
         answers.scrollIntoView();
-      } catch { message.textContent='Invalid or stale reply. Check IDs, categories and HTTPS sources.'; dlg.scrollTop=0; }
+      } catch(error) { message.textContent=error instanceof ReplyError ? error.message : 'Check the JSON structure and result fields.'; dlg.scrollTop=0; }
     };
   }
 
+  class ReplyError extends Error {}
+  function pastedJSON(input) {
+    const fence=/^\x60{3}(?:json)?\r?\n([\s\S]*)\r?\n\x60{3}$/i.exec(input.trim());
+    const body=fence?fence[1]:input.trim();
+    let end='', escaped=false, output='';
+    for(const char of body) {
+      if(end) {
+        if(escaped) escaped=false;
+        else if(char==='\\') escaped=true;
+        else if(char===end) { end=''; output+='"'; continue; }
+        else if(end==='”' && (char==='“' || char==='"')) throw new ReplyError('Ambiguous quotes. Use Copy code.');
+      } else if(char==='"' || char==='“') {
+        end=char==='"'?'"':'”';
+        output+='"';
+        continue;
+      }
+      output+=char;
+    }
+    return output;
+  }
+
   function validateReply(text,batch) {
-    if (text.length>Math.max(100000,batch.businesses.length*8192)) throw Error();
-    const data=JSON.parse(text), ids=new Set(batch.businesses.map(b=>b.id));
+    if (text.length>Math.max(100000,batch.businesses.length*8192)) throw new ReplyError('Reply too long. Request a smaller subset.');
+    text=pastedJSON(text);
+    let data;
+    try { data=JSON.parse(text); }
+    catch { throw new ReplyError('Use Copy code to paste one complete JSON object without commentary.'); }
+    const ids=new Set(batch.businesses.map(b=>b.id));
     const colonCount=text.replace(/"(?:[^"\\]|\\.)*"/g,'').split(':').length-1;
     if (colonCount!==3+6*data.results.length || data.version!==1 || data.batch!==batch.batch ||
-        !Array.isArray(data.results) || !data.results.length || data.results.length>ids.size) throw Error();
+        !Array.isArray(data.results) || !data.results.length || data.results.length>ids.size) throw new ReplyError('Check the version, batch, result count and duplicate fields.');
     for (const r of data.results) {
-      if (!ids.delete(r.id) || !batch.categories.includes(r.category) ||
+      if (!ids.delete(r.id)) throw new ReplyError('Use only remaining IDs from this batch, once each.');
+      if (!batch.categories.includes(r.category)) {
+        const label=batch.categories.find(c=>c.replaceAll('&','&amp;')===r.category);
+        if(!label) throw new ReplyError('Use exact category names from the request.');
+        r.category=label;
+      }
+      if (
           !['high','medium','low'].includes(r.confidence) || typeof r.mixed!=='boolean' ||
           typeof r.explanation!=='string' || !r.explanation.trim() || r.explanation.length>300 ||
           !Array.isArray(r.sources) || r.sources.length>3) throw Error();
       for(const link of r.sources) {
         if (typeof link!=='string' || link.length>512 ||
             !/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#][^\s\\]*)?$/i.test(link) ||
-            new URL(link).hostname.endsWith('.local')) throw Error();
+            new URL(link).hostname.endsWith('.local')) throw new ReplyError('Use public HTTPS links without credentials or ports.');
       }
     }
     return data.results;

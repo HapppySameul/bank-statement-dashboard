@@ -326,7 +326,13 @@ final class MonthlyReviewUITests: XCTestCase {
 
 extension MonthlyReviewUITests {
     @MainActor
-    func testCodexBatch() throws {
+    func testCodexBatch() throws { try importCodex(smart: false) }
+
+    @MainActor
+    func testCodexSmartQuotes() throws { try importCodex(smart: true) }
+
+    @MainActor
+    private func importCodex(smart: Bool) throws {
         let app = XCUIApplication()
         app.launchArguments = ["-GroupedReviewFixture"]
         app.launch()
@@ -352,12 +358,21 @@ extension MonthlyReviewUITests {
         inspect.tap()
         let editor = app.textViews.firstMatch
         editor.tap()
-        editor.typeText("""
+        let response = """
         {"version":1,"batch":"\(batch)","results":[{"id":"\(id)","category":"Groceries","confidence":"high","mixed":false,"explanation":"Shop","sources":["https://example.org"]}]}
-        """)
+        """
+        var opening = false
+        let pasted = String(response.map { character -> Character in
+            guard smart && character == "\"" else { return character }
+            opening.toggle()
+            return opening ? "“" : "”"
+        })
+        editor.typeText(pasted)
+        XCTAssertEqual(editor.value as? String, pasted)
         let validate = app.buttons["Validate and preview"]
         if !validate.isHittable { app.swipeUp() }
         validate.tap()
+        XCTAssertFalse(app.alerts["Review stopped"].exists)
         app.buttons["Accept Groceries for all 18"].tap()
         app.buttons["Confirm 1 groups"].tap()
         let undo = app.buttons["Undo batch"]
