@@ -55,7 +55,8 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         if not self._host_is_allowed():
             return
-        cues = {"/api/reward/complete": "ReviewComplete.wav", "/api/reward/milestone": "ReviewMilestone.wav"}
+        cues = {"/api/reward/reveal": "ReviewReveal.wav",
+                "/api/reward/complete": "ReviewComplete.wav", "/api/reward/milestone": "ReviewMilestone.wav"}
         cue = cues.get(urlsplit(self.path).path)
         if cue:
             path = Path(__file__).resolve().parents[1] / "ios" / "MonthlyLedger" / cue

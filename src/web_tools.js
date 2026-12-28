@@ -178,7 +178,7 @@ async function enableReview() {
     try {
       context??=new AudioContext();
       void context.resume().catch(()=>{});
-      for(const cue of ['milestone','complete']) if(!clips.has(cue)) {
+      for(const cue of ['reveal','milestone','complete']) if(!clips.has(cue)) {
         clips.set(cue,fetch('/api/reward/'+cue,{redirect:'error'})
           .then(r=>r.arrayBuffer()).then(buffer=>context.decodeAudioData(buffer)).catch(()=>null));
       }
@@ -266,7 +266,7 @@ async function enableReview() {
       message.textContent=(milestone?'★ Milestone · ':'✓ ')+saved.size+' saved · '+state.run+' groups in a row';
       card();
       if (!reducedMotion.matches) message.animate([{transform:'scale(.94)',opacity:.3},{transform:'none',opacity:1}],{duration:350});
-      if(milestone && groups(state.mode).length) reward('milestone');
+      if(saved.size) reward(milestone?'milestone':'reveal');
     } catch(error) { message.textContent=error.message; }
     finally { lock(false); }
   }

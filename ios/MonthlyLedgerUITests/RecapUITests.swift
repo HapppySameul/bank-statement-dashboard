@@ -102,3 +102,23 @@ extension RecapUITests {
         }
     }
 }
+
+extension RecapUITests {
+    @MainActor
+    func testThreeReveals() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-GroupedReviewFixture", "-reviewSoundEffects", "YES"]
+        app.launch()
+        app.buttons["Explore sample"].tap()
+        XCTAssertTrue(app.buttons["Review"].waitForExistence(timeout: 20))
+        app.buttons["Review"].tap()
+        app.buttons["Manual Review"].tap()
+        for category in ["Groceries", "Health", "Shopping"] {
+            app.buttons["card.category." + category].tap()
+        }
+        XCTAssertTrue(app.staticTexts["All cards reviewed"].waitForExistence(timeout: 5))
+        app.buttons["Finish Review"].tap()
+        XCTAssertTrue(app.buttons["Finish Review"].waitForNonExistence(timeout: 4))
+        app.buttons["Back to Dashboard"].tap()
+    }
+}

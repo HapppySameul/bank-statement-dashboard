@@ -432,7 +432,7 @@ private extension ReviewCardsScreen {
                 review = latest
                 let nextCards = latest.cards(in: session.order)
                 let complete = nextCards.isEmpty
-                feedback.advance(!complete && earned.milestone != nil ? .milestone : .confirm) {
+                feedback.advance(earned.milestone != nil ? .milestone : .confirm) {
                     round = updated
                     groups = nextCards
                     clearCard()

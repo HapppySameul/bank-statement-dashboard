@@ -60,8 +60,13 @@ struct ReviewFeedback: DynamicProperty {
     }
 
     func advance(_ action: Action, update: () -> Void) {
-        if enabled && (action == .milestone || action == .finish) {
-            ReviewAudio.shared.play(action == .finish ? "ReviewComplete" : "ReviewMilestone")
+        if enabled {
+            switch action {
+            case .skip: break
+            case .confirm: ReviewAudio.shared.play("ReviewReveal")
+            case .milestone: ReviewAudio.shared.play("ReviewMilestone")
+            case .finish: ReviewAudio.shared.play("ReviewComplete")
+            }
         }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.34), update)
     }

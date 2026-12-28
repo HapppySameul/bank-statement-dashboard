@@ -134,6 +134,23 @@ const {chromium}=require('playwright');
   await p.selectOption('#fxCode','AUD');
   await tab('Review');
   await click('.manualRound');
+  // Observe real decoded buffers while retaining Web Audio playback.
+  await p.evaluate(()=>{
+    window.played=[];
+    const start=AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start=function(...args) {
+      window.played.push(Math.round(this.buffer.duration*1000));
+      return start.apply(this,args);
+    };
+  });
+  for(const muted of [false,true,false]) {
+    if(muted) await click('#soundRound');
+    await click('[data-choice]');
+    await wait('#undoRound:enabled');
+    await click('#undoRound');
+    await wait('#undoRound:disabled');
+    if(muted) await click('#soundRound');
+  }
   await p.selectOption('#scope','0');
   await click('[data-choice]');
   await wait('#undoRound:enabled');
@@ -150,6 +167,7 @@ const {chromium}=require('playwright');
   assert.equal(await p.innerText('.hero-recap strong'),'0');
   await click('#again');
   await click('#skip');
+  assert.deepEqual(await p.evaluate(()=>window.played),[680,680,680,1500]);
   await click('#pauseRound');
   await p.reload();
   await click('.manualRound');
