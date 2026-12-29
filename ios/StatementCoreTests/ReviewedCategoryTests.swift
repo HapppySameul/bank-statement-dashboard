@@ -76,3 +76,29 @@ final class ReviewedCategoryTests: XCTestCase {
         XCTAssertTrue(matches.isEmpty)
     }
 }
+
+extension ReviewedCategoryTests {
+    func testTransferEditThenClearAfterReload() throws {
+        let ledger = try example(["Out", "In"])
+        var rows = try ledger.transactionRows()
+        var edits = DashboardEdits()
+        for i in rows.indices {
+            rows[i]["kind"] = i == 0 ? "outgoing_transfer" : "incoming_transfer"
+            rows[i]["direction"] = i == 0 ? "debit" : "credit"
+            rows[i]["signed_amount"] = i == 0 ? -100 : 100
+            rows[i]["credit"] = i == 0 ? 0 : 100
+            rows[i]["debit"] = i == 0 ? 100 : 0
+            let payload = try source(ledger, rows: rows)
+            for category in ["Travel", "Uncategorised"] {
+                _ = try edits.save(category, for: XCTUnwrap(rows[i]["transaction_id"] as? String),
+                                   in: payload, allFromMerchant: false, forFuture: false)
+                edits = try JSONDecoder().decode(DashboardEdits.self, from: JSONEncoder().encode(edits))
+                let output = edits.applying(to: rows[i])
+                XCTAssertEqual(output["category"] as? String, category)
+                XCTAssertEqual(output["kind"] as? String, rows[i]["kind"] as? String)
+                XCTAssertEqual(output["direction"] as? String, rows[i]["direction"] as? String)
+                XCTAssertEqual(output["signed_amount"] as? Int, i == 0 ? -100 : 100)
+            }
+        }
+    }
+}

@@ -41,6 +41,13 @@ const {chromium}=require('playwright');
       await p.waitForFunction(name=>document.querySelector('.nav a.active')?.ariaLabel===name,name);
       await p.waitForTimeout(370);
       assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,name+' at '+width);
+      if(name==='Overview' && width<=390) {
+        assert(await p.evaluate(()=>{
+          const bounds=selector=>document.querySelector(selector).getBoundingClientRect();
+          const gap=bounds('#spending').top-bounds('.accounts-card').bottom;
+          return gap>=0 && gap<32 && bounds('#spending').bottom<=bounds('.grid-2-3').top;
+        }),'Spending directly follows My accounts');
+      }
       if(width===390) await p.screenshot({path:process.argv[4]+'/'+name+'.png'});
     }
   }

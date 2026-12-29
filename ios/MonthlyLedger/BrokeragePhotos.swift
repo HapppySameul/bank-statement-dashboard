@@ -34,65 +34,22 @@ struct BrokeragePhotos: View {
                             }
                         }
                     }
-                    Text("Paste an image or text. For tables, separate columns with tabs or | and use headers such as Ticker, Value, Qty or Weight.").font(.caption)
                     if reading { ProgressView("Reading on this device…") }
-                    Text("Use one complete total per broker for the same day. Compare each image with the draft. Add missed positions by hand. Only reviewed values are saved.")
-                        .font(.footnote)
-                    TextField("Snapshot date YYYY-MM-DD", text: $date)
+                    if scans.isEmpty {
+                        Text("Read locally. Compare the draft before saving. Paste an image or a table with Ticker and Value or Weight columns.")
+                            .font(.footnote)
+                        Button("Enter manually") { scans.append(.init()) }
+                    } else {
+                        Text("Accounts \(scans.count) · Holdings \(scans.reduce(0) { $0 + $1.positions.count }) · Replaces brokerage snapshot")
+                            .font(.subheadline)
+                        TextField("Snapshot date YYYY-MM-DD", text: $date)
+                    }
                 }
                 ForEach($scans) { $scan in
-                    Section {
-                        if let image = images[scan.id] {
-                            DisclosureGroup("Compare screenshot") {
-                                Image(uiImage: image).resizable().scaledToFit()
-                            }
-                        }
-                        if !scan.observed.isEmpty {
-                            DisclosureGroup("Observed text · check unresolved rows") {
-                                Text(scan.observed).font(.caption.monospaced()).textSelection(.enabled)
-                            }
-                        }
-                        if !scan.warning.isEmpty { Text(scan.warning).foregroundStyle(.orange) }
-                        if !scan.suggestion.isEmpty { Text("Detected \(scan.suggestion)").font(.caption) }
-                        Picker("Broker", selection: $scan.broker) {
-                            Text("Choose").tag("")
-                            ForEach(BrokerageScan.brokers + ["Other"], id: \.self) { Text($0).tag($0) }
-                        }
-                        if scan.broker == "Other" { TextField("Broker name", text: $scan.other) }
-                        TextField("Account label or group", text: $scan.account)
-                        if scan.broker == "IBKR" {
-                            Toggle("This total covers all my IBKR accounts once", isOn: $scan.combined)
-                        }
-                        Picker("Currency", selection: $scan.currency) {
-                            Text("Choose").tag("")
-                            ForEach(["AUD","USD","CNY"], id: \.self) { Text($0).tag($0) }
-                        }
-                        amount("Account total", $scan.total)
-                        if !scan.available.isEmpty { Text("可用 · \(scan.available) available. Enter only verified cash below.") }
-                        amount("Cash", $scan.cash)
-                        amount("Reported market value", $scan.market)
-                        Text("Use only values in the account currency. Percentage values are derived from total and rounded to cents. Leave unknown fields blank. Exclude buying power and P&L.")
-                            .font(.footnote)
-                        ForEach($scan.positions) { $position in
-                            VStack(alignment: .leading) {
-                                TextField("Symbol or code", text: $position.symbol)
-                                amount("Market value", $position.value)
-                                amount("Or % of account total", $position.weight)
-                                TextField("Exchange or MIC if known", text: $position.exchange)
-                                TextField("Quote currency if known", text: $position.quote)
-                                amount("Quantity", $position.quantity)
-                                Button("Remove position", role: .destructive) {
-                                    scan.positions.removeAll { $0.id == position.id }
-                                }.buttonStyle(.borderless)
-                            }
-                        }
-                        Button("Add position") { scan.positions.append(.init()) }
-                        Toggle("I checked this account, currency and date", isOn: $scan.checked)
-                        Button("Remove screenshot", role: .destructive) {
-                            let id = scan.id
-                            images[id] = nil
-                            scans.removeAll { $0.id == id }
-                        }
+                    ScanCard(scan: $scan, image: images[scan.id]) {
+                        let id = scan.id
+                        images[id] = nil
+                        scans.removeAll { $0.id == id }
                     }
                 }
                 let foreign = Set(scans.map(\.currency)).subtracting(["","AUD"]).sorted()
@@ -135,6 +92,23 @@ struct BrokeragePhotos: View {
                 reading = false
                 selection = []
             }
+            #if targetEnvironment(simulator)
+            .onAppear {
+                if let fixture = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("-ScanDraft") }), scans.isEmpty {
+                    date = "2025-01-01"
+                    var scan = BrokerageScan()
+                    if fixture != "-ScanDraftEmpty" {
+                        scan = .pasted("Betashares Direct\nHOLDINGS\nTEST|A$60.00\nDEMO|A$40.00")
+                        if fixture == "-ScanDraftFull" {
+                            scan.total = "100.00"
+                            scan.account = "Sample"
+                            scan.warning = ""
+                        }
+                    }
+                    scans = [scan]
+                }
+            }
+            #endif
             .privacySensitive()
         }
     }
@@ -155,6 +129,144 @@ struct BrokeragePhotos: View {
     private func amount(_ label: String, _ value: Binding<String>) -> some View {
         LabeledContent(label) {
             TextField(label, text: value).multilineTextAlignment(.trailing).keyboardType(.numbersAndPunctuation)
+        }
+    }
+}
+
+private struct ScanCard: View {
+    @Binding var scan: BrokerageScan
+    let image: UIImage?
+    let remove: () -> Void
+    private var unresolved: Int {
+        [scan.broker, scan.currency, scan.account, scan.total].filter(\.isEmpty).count +
+        scan.positions.filter { $0.symbol.isEmpty || ($0.value.isEmpty && $0.weight.isEmpty) }.count +
+        (scan.positions.isEmpty ? 1 : 0)
+    }
+
+    var body: some View {
+        Section {
+            HStack {
+                Picker("Broker", selection: $scan.broker) {
+                    Text("Broker").tag("")
+                    ForEach(BrokerageScan.brokers + ["Other"], id: \.self) { Text($0).tag($0) }
+                }
+                Picker("Currency", selection: $scan.currency) {
+                    Text("Currency").tag("")
+                    ForEach(["AUD","USD","CNY"], id: \.self) { Text($0).tag($0) }
+                }
+            }.labelsHidden().pickerStyle(.menu)
+            if scan.broker == "Other" { TextField("Broker name", text: $scan.other) }
+            LabeledContent("Account total") {
+                TextField("Account total", text: $scan.total).multilineTextAlignment(.trailing).keyboardType(.numbersAndPunctuation)
+            }
+            TextField(scan.individual ? "Distinct account ID" : "Account label or group", text: $scan.account)
+            if unresolved > 0 || !scan.warning.isEmpty {
+                Text("\(unresolved) unresolved · \(scan.positions.count) holdings").font(.headline).foregroundStyle(.orange)
+                if !scan.warning.isEmpty { Text(scan.warning).font(.footnote) }
+            }
+            NavigationLink {
+                ScanAssistance(scan: $scan)
+            } label: {
+                Label("AI help with this scan", systemImage: "sparkles").foregroundStyle(.tint)
+            }
+            if image != nil || !scan.observed.isEmpty {
+                DisclosureGroup("Compare screenshot and text") {
+                    if let image { Image(uiImage: image).resizable().scaledToFit() }
+                    Text(scan.observed).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
+            if !scan.positions.isEmpty {
+                ForEach($scan.positions) { $position in
+                    PositionRow(position: $position, total: scan.total) {
+                        scan.positions.removeAll { $0.id == position.id }
+                    }
+                }
+            }
+            Button("Add position") { scan.positions.append(.init()) }
+            if scan.broker == "IBKR" && !scan.individual {
+                Toggle("This total covers all my IBKR accounts once", isOn: $scan.combined)
+            }
+            DisclosureGroup("Cash, market value and account coverage") {
+                Toggle("Individual account with a distinct ID", isOn: $scan.individual)
+                    .onChange(of: scan.individual) { _, _ in scan.combined = false; scan.checked = false }
+                if !scan.available.isEmpty { Text("Available funds are not verified cash.") }
+                TextField("Cash", text: $scan.cash)
+                TextField("Reported market value", text: $scan.market)
+                Text("Use one combined total or separate IDs. Never mix the two. Only enter amounts in account currency.").font(.footnote)
+            }
+            if let warning = scan.reconciliationWarning {
+                Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            if scan.total.isEmpty && scan.positions.contains(where: { !$0.weight.isEmpty }) {
+                Text("Allocation preview only. Enter a verified total to convert percentages to amounts.").font(.footnote)
+            }
+            Toggle("I checked this account, currency and date", isOn: $scan.checked)
+            Button("Remove screenshot", role: .destructive, action: remove)
+        }
+        .onChange(of: scan.reconciliationWarning) { _, _ in scan.checked = false }
+    }
+}
+
+private struct ScanAssistance: View {
+    @Binding var scan: BrokerageScan
+    @Environment(\.dismiss) private var dismiss
+    @State private var reply = ""
+    @State private var problem = ""
+
+    var body: some View {
+        Form {
+            Text("Nothing is sent automatically. If you choose to share a screenshot with an AI service, hide identifiers first. The service can see your financial data.")
+            Button("Copy extraction prompt") { UIPasteboard.general.string = BrokerageScan.aiPrompt }
+            DisclosureGroup("Read prompt") { Text(BrokerageScan.aiPrompt).textSelection(.enabled) }
+            Section("Paste the whole reply") {
+                TextEditor(text: $reply).frame(minHeight: 130).accessibilityLabel("AI reply")
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
+                Button("Fill missing fields") {
+                    do {
+                        scan = try scan.fillingMissing(from: reply)
+                        problem = ""
+                        reply = ""
+                        dismiss()
+                    } catch { problem = error.localizedDescription }
+                }.disabled(reply.isEmpty)
+            }
+        }
+        .navigationTitle("AI help")
+    }
+}
+
+private struct PositionRow: View {
+    @Binding var position: BrokerageScan.Position
+    let total: String
+    let remove: () -> Void
+
+    private var allocation: String {
+        if !position.weight.isEmpty { return position.weight + "%" }
+        guard let raw = BrokerageScan.amount(total), let base = Double(raw), base > 0,
+              let part = BrokerageScan.amount(position.value), let value = Double(part) else { return "—" }
+        return (value / base).formatted(.percent.precision(.fractionLength(1)))
+    }
+
+    var body: some View {
+        DisclosureGroup {
+            TextField("Symbol or code", text: $position.symbol)
+            TextField("Market value", text: $position.value)
+            TextField("Or % of account total", text: $position.weight)
+            TextField("Quantity", text: $position.quantity)
+            TextField("Exchange or MIC if known", text: $position.exchange)
+            TextField("Quote currency if known", text: $position.quote)
+            Button("Remove position", role: .destructive, action: remove)
+        } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(position.symbol.isEmpty ? "Edit holding" : position.symbol).bold()
+                    if !position.quantity.isEmpty { Text(position.quantity + " units").font(.caption) }
+                }
+                Spacer()
+                Text(position.value.isEmpty ? "—" : position.value)
+                Text(allocation).foregroundStyle(.secondary)
+            }.monospacedDigit()
         }
     }
 }

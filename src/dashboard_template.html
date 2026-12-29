@@ -122,6 +122,7 @@
     .delta { font-weight:600; white-space:nowrap; } .delta.good { color:var(--good); } .delta.bad { color:var(--bad); } .delta.flat { color:var(--ink-3); }
 
     /* Overview bento */
+    .overview > #spending { grid-column:1 / -1; min-width:0; }
     .overview { display:grid; grid-template-columns:minmax(0,1fr) 380px; gap:18px; align-items:start; margin-bottom:34px; }
     .overview-main, .overview-side { display:grid; gap:18px; min-width:0; }
     .hero { display:grid; grid-template-columns:minmax(0,1fr) 230px; padding:0; overflow:hidden; }
@@ -406,7 +407,7 @@
       .stat strong { font-size:1.3rem; letter-spacing:-.025em; margin:0; text-align:right; }
       .stat small { grid-column:1 / -1; font-size:.76rem; }
       .overview-main, .overview-side { display:contents; }
-      .hero { order:1; } .accounts-card { order:2; } .grid-2-3 { order:3; } .grid-3 { order:4; } .history-card { order:5; }
+      .hero { order:1; } .accounts-card { order:2; } #overview #spending { order:3; margin-top:0; min-width:0; } .grid-2-3 { order:4; } .grid-3 { order:5; } .history-card { order:6; }
       .grid-2-3, .grid-3, .grid-2 { grid-template-columns:minmax(0,1fr); gap:14px; } .grid-3 > :last-child { grid-column:auto; }
       .tips ul { max-width:none; } .mosaic { display:none; }
       .wallet-scroll { margin:0 -18px; padding:0 18px 4px; }
@@ -854,7 +855,7 @@
     document.documentElement.classList.add(nativeDashboard?'ledger-ios':'ledger-web');
     // Preserve the original chart nodes, links and selection handlers.
     for (const [parent,child] of [['overview','spending']]) {
-      byId(parent).append(byId(child));
+      byId(parent).querySelector(".overview").append(byId(child));
       document.querySelector('.nav a[href="#'+child+'"]').remove();
     }
     const controls=document.querySelector('.topbar-actions');
@@ -932,7 +933,8 @@
     // parser's transaction kind, so a transfer recategorised as Rent becomes
     // spending and a purchase recategorised as Transfers drops out.
     function flowOf(row) {
-      const manual=row.category_source==='dashboard_manual' || row.category_source==='merchant_rule';
+      const manual=!!row.category && row.category!=='Uncategorised' &&
+        (row.category_source==='dashboard_manual' || row.category_source==='merchant_rule');
       const isCredit=Number(row.credit)>0;
       if (row.category==='Uncategorised' && row.kind==='unknown') return 'pending';
       if (manual && (row.category==='Transfers' || row.category==='Investments')) return 'transfer';
@@ -1438,6 +1440,21 @@
           ranges.push({start:a,end:b});
         } else {
           if (a<last.end) overlap=true;
+          if (a===last.end) {
+            const left=items.find(r=>r.statement_end===a && r.statement_start<a);
+            const right=items.find(r=>r.statement_start===a && r.statement_end===b);
+            // Accept a shared cut-off only with a verified carry-forward and
+            // complete records showing activity on at most one side.
+            const activity=r=>transactions.filter(t=>t.account===r.account &&
+              t.statement_start===r.statement_start && t.statement_end===r.statement_end);
+            const shared=a<b && left && left.reconciled && right.reconciled &&
+              Number.isFinite(left.closing_balance) && left.closing_balance===right.opening_balance &&
+              [left,right].some(r=>{
+                const tx=activity(r);
+                return tx.length===r.transaction_count && !tx.some(t=>t.date===a);
+              });
+            if(!shared) overlap=true;
+          }
           if (b>last.end) last.end=b;
         }
       }
@@ -2422,6 +2439,20 @@
       draw();
     }
 
+    function brokerIdentity(a) {
+      const label=s=>typeof s==='string' && s.trim().length>0;
+      const check=ok=>{ if(!ok) throw Error('Invalid broker coverage'); };
+      const compact=s=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+      const id=compact(a.broker);
+      const brands=[/ibkr|interactivebrokers/,/betashares/,/guotaihaitong|国泰海通/].filter(re=>re.test(id));
+      check(id && brands.length<=1 && [undefined,'individual','combined'].includes(a.coverage));
+      const key=brands[0]?.source || id;
+      const separate=a.coverage==='individual' && label(a.account_id);
+      const accountID=separate?compact(a.account_id):'';
+      check(a.coverage!=='individual' || (accountID && !a.combined && !/combined|allaccounts|consolidated/i.test(compact([a.broker,a.account_hint,a.account_id].join(' ')))));
+      return {key,accountID};
+    }
+
     // A reviewed snapshot replaces the entire brokerage component in this card only.
     function brokeragePreview(doc, banks) {
       const validDate=d=>typeof d==='string' && /^\d{4}-\d\d-\d\d$/.test(d) &&
@@ -2437,16 +2468,16 @@
       check(doc.version===1 && validDate(day) && label(doc.source) && validDate(fx.as_of) &&
         fx.as_of<=day && label(fx.source) && fx.aud_per_unit.AUD===1 &&
         Array.isArray(accounts) && accounts.length>0 && accounts.length<=100);
-      const seen=new Set();
+      const seen=new Map();
+
       let total=0;
       const rows=accounts.map(a=>{
         check(label(a.broker) && typeof a.currency==='string' && /^[A-Z]{3}$/.test(a.currency));
-        const id=a.broker.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
-        check(id.length>0);
-        const key=/^(ibkr|interactivebrokers)/.test(id)?'ibkr':
-          /^betashares/.test(id)?'betashares':/^(guotaihaitong|国泰海通)/.test(id)?'guotaihaitong':id;
-        check(!seen.has(key)); // Require one combined total per broker.
-        seen.add(key);
+        const {key,accountID}=brokerIdentity(a);
+        const prior=seen.get(key);
+        if(prior && (!accountID || prior.has('') || prior.has(accountID)))
+          throw Error('Possible duplicate broker. Use a single total or distinct account_id values with coverage set to individual. Never mix combined and individual totals.');
+        seen.set(key,(prior||new Set()).add(accountID));
         const rate=fx.aud_per_unit[a.currency], value=cents(a.account_value);
         check(Number.isFinite(rate) && rate>0);
         // Round each converted account to AUD cents, including negative balances.
@@ -2466,7 +2497,7 @@
           (h.reported_weight_percent==null?'':' derived from '+esc(h.reported_weight_percent)+'% of account')+
           (h.exchange&&h.quote_currency?' · '+esc(h.exchange)+' '+esc(h.quote_currency):' · listing unresolved')+
           (h.quantity==null?'':' · '+esc(h.quantity)+' units')).join(' · ');
-        return `<p><strong>${esc(a.broker)} ${esc(a.account_hint||'')}</strong> · ${a.currency} ${money(value)} × ${rate} = AUD ${money(aud)}<br>${detail}<br>${esc(a.source_ref||doc.source)} ${esc(a.source_status||'')} ${esc(a.currency_status||'')}</p>`;
+        return `<p><strong>${esc(a.broker)} ${esc(a.account_hint||a.account_id||'')}</strong> · ${a.currency} ${money(value)} × ${rate} = AUD ${money(aud)}<br>${detail}<br>${esc(a.source_ref||doc.source)} ${esc(a.source_status||'')} ${esc(a.currency_status||'')}</p>`;
       });
       const subtotal=total;
       const cash=banks.map(b=>{
@@ -2485,16 +2516,18 @@
 
     function snapshotBanks(rows) {
       const latest=new Map(), banks=[], skipped=[];
+      const verified=s=>s.reconciled===true && (s.currency??s.account_currency)==='AUD' &&
+        [s.currency,s.account_currency].every(c=>c===undefined||c==='AUD');
       for(const s of rows) {
         const key=s.coverage_id ?? (s.account_id || s.account);
         const prior=latest.get(key);
         if(!prior || prior.statement_end<s.statement_end) latest.set(key,s);
         else if(prior.statement_end===s.statement_end &&
-          (s.reconciled===false || prior.closing_balance!==s.closing_balance || (prior.currency||'AUD')!==(s.currency||'AUD')))
+          (!verified(s) || prior.closing_balance!==s.closing_balance))
           latest.set(key,{...prior,conflict:true});
       }
       for(const s of latest.values()) {
-        if(s.conflict || !Number.isFinite(s.closing_balance) || (s.currency && s.currency!=='AUD') || s.reconciled===false)
+        if(s.conflict || !Number.isFinite(s.closing_balance) || !verified(s))
           skipped.push(s.account);
         else banks.push({name:s.account,date:s.statement_end,value:s.closing_balance});
       }
@@ -2531,9 +2564,14 @@
         status.textContent='';
       }
       function refresh() {
-        drawAllocation(state.active?.doc);
+        let html='', validDoc=state.active?.doc;
+        if(state.active) {
+          try { html=show(state.active.doc); }
+          catch { validDoc=null; html='<p>Saved snapshot needs review. Check account coverage and replace it.</p>'; }
+        }
+        drawAllocation(validDoc);
         if(state.active) byId('brokerageImport').open=false;
-        current.innerHTML=state.active?show(state.active.doc)+
+        current.innerHTML=state.active?html+
           state.active.matches.map(([name,target])=>'<p>'+esc(name)+' → '+esc(target)+'</p>').join(''):'';
         undo.hidden=!state.active;
         undo.textContent=state.previous?'Undo replacement':'Remove snapshot';
@@ -2576,6 +2614,7 @@
           } catch { status.textContent='Unable to open photos. Try again.'; }
           finally { photos.disabled=false; }
         };
+        if(window.openHoldingsScan) photos.click();
       }
       byId('brokerageReview').onclick=async()=>{
         clearPreview();
@@ -2589,26 +2628,29 @@
             status.textContent='Older snapshot. Remove the newer one first.';
             return;
           }
-          const omitted=state.active?.doc.accounts.filter(old=>!doc.accounts.some(a=>a.broker===old.broker))||[];
+          const omitted=state.active?.doc.accounts.filter(old=>{
+            try { return !doc.accounts.some(a=>snapshotKey(brokerIdentity(a))===snapshotKey(brokerIdentity(old))); }
+            catch { return true; }
+          })||[];
           if(omitted.length) {
             preview.insertAdjacentHTML('beforeend','<label><input type="checkbox"> Replace the whole snapshot and exclude these prior brokers · '+
-              esc(omitted.map(a=>a.broker).join(', '))+'</label><br>');
+              esc(omitted.map(a=>[a.broker,a.account_id].filter(Boolean).join(' · ')).join(', '))+'</label><br>');
           }
           preview.insertAdjacentHTML('beforeend','<p>Match existing accounts for review. All existing investments are excluded from this estimate. Statement history stays unchanged.</p>');
           for(const name of brokers) {
             const label=document.createElement('label'), picker=document.createElement('select');
             label.textContent=name+' ';
             picker.add(new Option('Choose account…',''));
-            for(const a of doc.accounts) picker.add(new Option(a.broker,a.broker));
+            for(const a of doc.accounts) picker.add(new Option([a.broker,a.account_id].filter(Boolean).join(' · '),String(picker.length)));
             picker.add(new Option('Exclude from estimate','-'));
             label.append(picker);
             preview.append(label,document.createElement('br'));
           }
-          preview.insertAdjacentHTML('beforeend','<label><input type="checkbox"> I checked the totals, currencies and account coverage. Each broker appears once.</label>');
+          preview.insertAdjacentHTML('beforeend','<label><input type="checkbox"> I checked the totals, currencies and account coverage. Each account appears once. No combined total overlaps an individual account.</label>');
           draft=doc;
           apply.hidden=false;
           apply.textContent=state.active?'Replace snapshot':'Use snapshot';
-        } catch { status.textContent='Check version 1 JSON, dates, distinct brokers, amounts and FX rates (500 KB limit).'; }
+        } catch(e) { status.textContent=e.message?.startsWith('Possible duplicate')?e.message:'Check version 1 JSON, dates, distinct brokers, amounts and FX rates (500 KB limit).'; }
         finally { card.disabled=false; }
       };
       apply.onclick=()=>{

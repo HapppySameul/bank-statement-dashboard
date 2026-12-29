@@ -1,6 +1,38 @@
 import XCTest
 
 final class CoverageUITests: XCTestCase {
+    @MainActor func testProcessedPDFRetry() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CleanupFixture"]
+        app.launch()
+        let retry = app.buttons["Retry removal"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 20))
+        let duplicate = app.staticTexts["Identical PDF already imported."]
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 15))
+        if !retry.isHittable { app.swipeUp() }
+        retry.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(duplicate.exists)
+        XCTAssertTrue(app.staticTexts["Imported"].exists)
+    }
+
+    @MainActor func testFirstRunScanHoldings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CoverageFixture", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Import PDFs"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Explore sample"].exists)
+        let scan = app.buttons["Scan holdings"]
+        XCTAssertTrue(scan.exists)
+        if !scan.isHittable { app.swipeUp() }
+        scan.tap()
+        XCTAssertTrue(app.buttons["Choose screenshots"].waitForExistence(timeout: 30))
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.webViews.buttons["Scan screenshots"].waitForExistence(timeout: 10))
+        app.buttons["Overview"].tap()
+        XCTAssertTrue(app.buttons["Scan holdings"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testAccountsGap() {
         let app = XCUIApplication()
         app.launchArguments = ["-CoverageFixture"]

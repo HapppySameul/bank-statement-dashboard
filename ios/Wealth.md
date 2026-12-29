@@ -6,7 +6,9 @@ Open **Wealth → Scan screenshots**. Choose one complete screenshot per broker 
     Ticker|Weight
     EXAMPLE|25%
 
-Review the observed text and image. Check every position, the reporting currency, account scope and date. Enter full values in the account currency. Leave unknown quantities blank. A weight requires an account total and derives a rounded value. Never enter a weight measured against a different denominator. Cash and reported market value are independent. Available buying power is not automatically cash. One photo per broker prevents adding an aggregate to its components. Enter missing rows manually. For multiple IBKR accounts use their combined valuation.
+Review the observed text and image. Check every position, the reporting currency, account scope and date. Enter full values in the account currency. Leave unknown quantities blank. A weight requires an account total and derives a rounded value. Never enter a weight measured against a different denominator. Cash and reported market value are independent. Available buying power is not automatically cash. Use one combined valuation or mark each separate account as individual and enter distinct IDs. In version 1 JSON, each separate account needs `"coverage":"individual"` and a distinct `account_id`. Never mix combined totals and components.
+
+AI help copies a generic prompt only. Sharing a redacted screenshot with an AI service is optional and exposes the visible information to that service. Paste the reply to fill blanks, compare each draft with the original, then preview the replacement and confirm. A percentage allocation requires a verified account total before saving.
 
 The report uses the reviewed value for each broker exactly once, plus the listed latest bank balances. Verify dates, rates (AUD per foreign unit), native amounts and any residual. Complete account matching and confirm before saving. An import replaces the complete brokerage estimate. Undo restores the preceding estimate. Statement history stays separate. Sample and desktop previews do not save to the phone ledger.
 

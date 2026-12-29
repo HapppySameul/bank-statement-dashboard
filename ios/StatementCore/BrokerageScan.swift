@@ -35,7 +35,37 @@ struct BrokerageScan: Identifiable, Sendable {
     var positions: [Position] = []
     var warning = ""
     var combined = false
+    var individual = false
     var checked = false
+
+    var reconciliationWarning: String? {
+        func decimal(_ raw: String, _ precision: Int = 2) -> Decimal? {
+            guard let number = Self.amount(raw, precision: precision), number.count <= 24 else { return nil }
+            return Decimal(string: number, locale: Locale(identifier: "en_US_POSIX"))
+        }
+        guard let base = decimal(total) else { return nil }
+        var sum = Decimal.zero
+        for position in positions {
+            if let weight = decimal(position.weight, 4) {
+                var raw = base * weight / 100
+                var rounded = Decimal.zero
+                NSDecimalRound(&rounded, &raw, 2, .plain)
+                sum += rounded
+            } else if let value = decimal(position.value) { sum += value }
+            else { return "Some holding values are missing. Check the screenshot." }
+        }
+        if let market = decimal(market), !positions.isEmpty, market != sum {
+            return "Holdings differ from reported market value. Check missing or duplicate rows."
+        }
+        if let cash = decimal(cash), let investments = decimal(market) ?? (positions.isEmpty ? nil : sum),
+           investments + cash != base {
+            return "Cash plus investments differs from the account total. Check coverage."
+        }
+        if !positions.isEmpty && sum > base && cash.isEmpty {
+            return "Holdings exceed the total. Check units, currencies and missing cash."
+        }
+        return nil
+    }
 
     static func recognize(_ data: Data) throws -> Self {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -74,7 +104,7 @@ struct BrokerageScan: Identifiable, Sendable {
         var draft = try read(languages)
         if draft.total.isEmpty && draft.suggestion.isEmpty && languages.contains("zh-Hans"),
            let chinese = try? read(["zh-Hans"] + languages.filter { $0 != "zh-Hans" }),
-           !chinese.total.isEmpty || chinese.positions.count > draft.positions.count {
+           !chinese.suggestion.isEmpty || !chinese.total.isEmpty || chinese.positions.count > draft.positions.count {
             draft = chinese
         }
         if !languages.contains("zh-Hans") || !languages.contains(where: { $0.hasPrefix("en") }) {
@@ -124,7 +154,12 @@ struct BrokerageScan: Identifiable, Sendable {
         let text = cells.map(\.key).joined(separator: " ")
         let brands = [["ibkr","interactivebrokers"], ["betashares"], ["国泰海通"]]
         let found = brands.indices.filter { i in brands[i].contains(where: text.contains) }
-        if found.count == 1 { result.suggestion = brokers[found[0]] }
+        guard found.count <= 1 else { return Self(observed: result.observed, warning: "Multiple brokers detected. Crop to one account.") }
+        if let index = found.first, index != 1 || cells.contains(where: { $0.key == "betasharesdirect" }) ||
+            (text.contains("holdings") && cells.contains(where: { $0.text.hasPrefix("A$") })) {
+            result.suggestion = brokers[index]
+            result.broker = result.suggestion
+        }
         let totals = ["netliquidationvalue","netliquidation","accountvalue","portfoliovalue","totalvalue","totalassets","总资产"]
         let cash = ["cash","cashtotal","totalcash","cashbalance","现金余额"]
         let available = ["可用","可用资金"]
@@ -182,6 +217,81 @@ struct BrokerageScan: Identifiable, Sendable {
             }
             break
         }
+        func ticker(_ raw: String) -> Bool {
+            raw.range(of: #"^[A-Z][A-Z0-9.-]{0,9}$"#, options: .regularExpression) != nil &&
+                !["CASH","TOTAL","AUD","USD","CNY"].contains(raw)
+        }
+        // Mobile cards show the ticker and account value above the fund name and return.
+        if result.broker == brokers[1], let index = rows.firstIndex(where: { $0.first?.key == "holdings" }) {
+            func aud(_ raw: String) -> String? {
+                guard raw.hasPrefix("A$") else { return nil }
+                return amount(String(raw.dropFirst(2)))
+            }
+            let headline = rows.prefix(index).compactMap { row in row.count == 1 ? aud(row[0].text) : nil }
+            let portfolioHeader = rows.prefix(index).contains { row in
+                row.count == 2 && row[0].text.hasSuffix("%") && row[1].text.contains("A$")
+            }
+            if headline.count == 1, portfolioHeader, result.total.isEmpty,
+               !rows.prefix(index).flatMap({ $0 }).contains(where: { cash.contains($0.key) || $0.key.contains("p&l") }) {
+                result.total = headline[0]
+            }
+            if result.positions.isEmpty {
+                for row in rows.dropFirst(index+1) where row.count == 2 && ticker(row[0].text) {
+                    guard let value = aud(row[1].text) else {
+                        result.warning = "Unclear holding amount. Check for missing rows."
+                        continue
+                    }
+                    result.positions.append(Position(symbol: row[0].text, value: value))
+                }
+            }
+            if cells.contains(where: { aud($0.text) != nil }) && !text.contains("usd") { result.currency = "AUD" }
+        }
+        if result.broker == brokers[2], text.contains("人民币账户") {
+            result.currency = "CNY"
+            func below(_ label: String) -> String {
+                let matches = cells.filter { $0.key.hasPrefix(label) }
+                guard matches.count == 1, let anchor = matches.first else { return "" }
+                let values = cells.filter { abs($0.box.minX-anchor.box.minX) < 0.05 &&
+                    (0.012...0.05).contains(anchor.box.midY-$0.box.midY) }
+                return values.count == 1 ? amount(values[0].text) ?? "" : ""
+            }
+            if result.total.isEmpty { result.total = below("总资产") }
+            if result.market.isEmpty { result.market = below("总市值") }
+            if result.positions.isEmpty, let header = cells.first(where: { $0.key == "证券代码" }),
+               let price = cells.first(where: { $0.key.hasPrefix("市值") && abs($0.box.midY-header.box.midY)<0.01 }) {
+                for code in cells.sorted(by: { $0.box.midY > $1.box.midY })
+                    where code.box.midY < header.box.midY && abs(code.box.minX-header.box.minX)<0.04 &&
+                    code.text.range(of: #"^[0-9]{6}$"#, options: .regularExpression) != nil {
+                    let nearby = cells.filter { abs($0.box.minX-price.box.minX)<0.05 &&
+                        (0...0.023).contains(code.box.midY-$0.box.midY) }
+                    result.positions.append(Position(symbol: code.text, value: nearby.count == 1 ? amount(nearby[0].text) ?? "" : ""))
+                }
+            }
+        }
+        // IBKR mobile may omit the logo and group exchange, value and units.
+        if result.positions.isEmpty, let index = rows.firstIndex(where: { row in
+            row.count == 3 && row[0].key.hasPrefix("instrument") && row[1].key.hasPrefix("mktval") && row[2].key == "position"
+        }), text.contains("unrealizedp&l"), text.contains("cashbalances"), result.broker.isEmpty || result.broker == brokers[0] {
+            result.broker = brokers[0]
+            result.suggestion = result.broker
+            for row in rows.dropFirst(index+1) {
+                if row.first?.key == "cashbalances" { break }
+                guard row.count >= 4, let symbol = row[0].text.split(separator: " ").first.map(String.init),
+                      ticker(symbol), row[1].box.minX > 0.35, row[1].box.minX < 0.55 else { continue }
+                let parts = row[1].text.split(separator: " ").map(String.init)
+                guard let raw = parts.first, let value = amount(raw), parts.count <= 2 else { continue }
+                let units = parts.count == 2 ? parts[1] : (row[2].box.minX < 0.70 ? row[2].text : "")
+                result.positions.append(Position(symbol: symbol, value: value, quantity: amount(units, precision: 8) ?? ""))
+            }
+            if let line = rows.first(where: { $0.first?.key == "totalcash" }), line.count == 2,
+               line[1].key.hasSuffix("marketvalue"), let raw = line[1].text.split(separator: " ").first {
+                result.cash = amount(String(raw)) ?? ""
+            }
+        }
+        if !result.total.isEmpty && !result.positions.isEmpty && result.currency.isEmpty {
+            let codes = ["AUD","USD","CNY"].filter { code in cells.contains { $0.text == "Base Currency " + code } }
+            if codes.count == 1 { result.currency = codes[0] }
+        }
         if result.total.isEmpty || result.positions.isEmpty || cells.contains(where: { $0.text == "?" }) {
             result.warning = "Incomplete or uncertain scan. Compare with the image and fill missing fields."
         }
@@ -214,12 +324,12 @@ extension BrokerageScan {
         }
         guard !scans.isEmpty, valid(date) else { throw Issue("Enter the screenshots’ date as YYYY-MM-DD. Use one date per snapshot.") }
         var fx: [String:NSDecimalNumber] = ["AUD": .one]
-        var seen = Set<String>()
+        var seen = [String:Set<String>]()
         var accounts: [[String:Any]] = []
         for scan in scans {
             let name = scan.account.trimmingCharacters(in: .whitespacesAndNewlines)
             let broker = (scan.broker == "Other" ? scan.other : scan.broker).trimmingCharacters(in: .whitespacesAndNewlines)
-            let compact = broker.lowercased().filter { $0.isLetter || $0.isNumber }
+            let compact = broker.precomposedStringWithCompatibilityMapping.lowercased().filter { $0.isLetter || $0.isNumber }
             guard !compact.isEmpty, scan.broker != "Other" || !["ibkr","interactivebrokers","betashares","guotaihaitong","国泰海通"].contains(where: compact.contains) else {
                 throw Issue("Choose a listed broker or enter a distinct broker name.")
             }
@@ -227,11 +337,14 @@ extension BrokerageScan {
                   scan.broker != brokers[2] || scan.currency == "CNY" else {
                 throw Issue("Choose a broker, enter an account label and confirm currency. Guotai requires CNY.")
             }
-            guard seen.insert(compact).inserted else {
-                throw Issue("Possible duplicate. Keep one total per broker. Remove extra photos and combine missing positions manually.")
+            let key = scan.individual ? name.precomposedStringWithCompatibilityMapping.lowercased().filter { $0.isLetter || $0.isNumber } : ""
+            guard !scan.individual || (!key.isEmpty && !scan.combined && !["combined","allaccounts","consolidated"].contains(where: key.contains)),
+                  seen[compact].map({ !key.isEmpty && !$0.contains("") && !$0.contains(key) }) ?? true else {
+                throw Issue("Use separate account IDs or one combined total. Check duplicate photos.")
             }
-            guard scan.checked, scan.broker != "IBKR" || scan.combined else {
-                throw Issue("Confirm each photo and IBKR account coverage. Never add individual accounts to a combined total.")
+            seen[compact, default: []].insert(key)
+            guard scan.checked, scan.broker != "IBKR" || scan.combined || scan.individual else {
+                throw Issue("Confirm each photo and IBKR coverage. Never add individual accounts to a combined total.")
             }
             if scan.currency != "AUD" {
                 guard valid(fxDate), fxDate <= date, !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -269,6 +382,10 @@ extension BrokerageScan {
             }
             var account: [String:Any] = ["broker": broker, "account_hint": name, "currency": scan.currency,
                 "account_value": total, "source_ref": "Reviewed capture"]
+            if scan.individual {
+                account["coverage"] = "individual"
+                account["account_id"] = name
+            }
             if !holdings.isEmpty { account["holdings"] = holdings }
             if !scan.cash.isEmpty { account["cash"] = try number(scan.cash) }
             if !scan.market.isEmpty { account["reported_market_value"] = try number(scan.market) }

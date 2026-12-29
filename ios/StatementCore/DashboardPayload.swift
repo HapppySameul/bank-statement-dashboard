@@ -125,7 +125,7 @@ struct DashboardPayload: Codable, Sendable {
                 "coverage_id": coverageIDs[statement.accountID] ?? 0,
                 "account": statement.accountLabel, "statement_start": statement.start, "statement_end": statement.end,
                 "opening_balance": Double(statement.openingCents) / 100,
-                "closing_balance": Double(statement.closingCents) / 100,
+                "currency": "AUD", "closing_balance": Double(statement.closingCents) / 100,
                 "computed_debits": Double(statement.transactions.reduce(0) { $0 + max(0, -$1.cents) }) / 100,
                 "computed_credits": Double(statement.transactions.reduce(0) { $0 + max(0, $1.cents) }) / 100,
                 "reconciled": difference == 0, "transaction_count": statement.transactions.count, "balance_difference": Double(difference) / 100

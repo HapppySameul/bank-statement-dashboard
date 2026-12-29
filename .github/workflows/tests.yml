@@ -32,3 +32,42 @@ jobs:
       - run: python -m pip install -r requirements.txt
 
       - run: python -m pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts playwright@1.66.1
+      - run: PYTHONPATH=src python tests/web_browser.py
+
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt
+      - name: Swift including generated statement PDFs
+        run: |
+          set -eo pipefail
+          export STATEMENT_TEST_FIXTURES="$(mktemp -d)"
+          .venv/bin/python ios/Tests/generate_statement_fixtures.py "$STATEMENT_TEST_FIXTURES"
+          swift test --package-path ios 2>&1 | tee "$RUNNER_TEMP/swift.log"
+          if grep -Ei '([1-9][0-9]* (tests? )?skipped|: skipped)' "$RUNNER_TEMP/swift.log"; then exit 1; fi
+      - name: Build app and share extension and exercise simulator
+        run: |
+          set -eo pipefail
+          device=$(xcrun simctl list devices available -j | python -c 'import json,sys; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if ".iOS-" in k for d in v if d["name"].startswith("iPhone")))')
+          xcodebuild -project ios/MonthlyLedger.xcodeproj -scheme MonthlyLedger \
+            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/Build" \
+            -parallel-testing-enabled NO \
+            -only-testing:MonthlyLedgerUITests/CoverageUITests/testFirstRunScanHoldings \
+            -only-testing:MonthlyLedgerUITests/CoverageUITests/testProcessedPDFRetry \
+            -only-testing:MonthlyLedgerUITests/CoverageUITests/testAccountsGap \
+            -only-testing:MonthlyLedgerUITests/CoverageUITests/testBrokeragePreview \
+            -only-testing:MonthlyLedgerUITests/ScanDraftUITests test
+          test -d "$RUNNER_TEMP/Build/Build/Products/Debug-iphonesimulator/MonthlyLedger.app/PlugIns/LedgerShare.appex"

@@ -17,7 +17,7 @@ struct ImportReportScreen: View {
                         count("Selected", rows.count)
                         count("Imported", rows.filter { $0.status == .imported }.count)
                         count("Skipped", rows.filter { $0.status == .duplicate }.count)
-                        count("Review", rows.filter { $0.status.needsAttention }.count)
+                        count("Review", rows.filter { $0.needsAttention }.count)
                     }
                     if store.isImporting {
                         ProgressView(value: store.progress) {
@@ -42,11 +42,17 @@ struct ImportReportScreen: View {
                                     .lineLimit(2).truncationMode(.middle)
                                 Spacer()
                                 Text(row.status.rawValue)
-                                    .foregroundStyle(row.status.needsAttention ? Color.orange : Color.green)
+                                    .foregroundStyle(row.needsAttention ? Color.orange : Color.green)
                                     .font(.caption.weight(.semibold))
                             }
                             Text(row.message).font(.footnote).foregroundStyle(.secondary)
-                            if row.status.needsAttention, row.job != nil {
+                            if row.cleanupPending {
+                                Label("A processed PDF copy may remain in the protected inbox. Unlock your phone and retry removal. Your ledger is saved.",
+                                      systemImage: "exclamationmark.triangle")
+                                    .font(.footnote).foregroundStyle(.orange)
+                                Button("Retry removal") { Task { await store.retry(row) } }
+                                    .buttonStyle(.borderless).disabled(store.isImporting)
+                            } else if row.needsAttention, row.job != nil {
                                 HStack(spacing: 18) {
                                     switch row.status {
                                     case .locked:

@@ -222,3 +222,21 @@ def test_large_batch_single_undo(ledger):
     assert saved["updated_count"] == 105
     post(port, {"undo_token": saved["undo_token"]}, "undo-category")
     assert snapshot(root) == before
+
+
+def test_cleared_transfers_survive_editor_reload(ledger):
+    port, root, rows = ledger
+    rows[5].update(debit="100", signed_amount="-100", amount="100")
+    rows.append(dict(rows[5], transaction_id="009", kind="incoming_transfer",
+                     signed_amount="100", debit="0", credit="100"))
+    path = root / "bank_transactions.csv"
+    pd.DataFrame(rows).to_csv(path, index=False)
+    for index, category in [(5, "Travel"), (8, "Income")]:
+        row = rows[index]
+        for label in (category, "Uncategorised"):
+            post(port, dict(transaction_id=row["transaction_id"], category=label))
+            saved = pd.read_csv(path, dtype=str, keep_default_na=False).iloc[index]
+            assert saved["category"] == label
+            assert saved["kind"] == row["kind"]
+            assert float(saved["signed_amount"]) == float(row["signed_amount"])
+            assert row["kind"].encode() in request(port, "GET", "/index.html")[1]

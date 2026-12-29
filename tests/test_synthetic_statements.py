@@ -220,6 +220,7 @@ def test_account_aware_import_and_archive(tmp_path, monkeypatch):
     assert len(history) == history.transaction_id.nunique() == history.account_id.nunique() == 2
     summaries = json.loads((tmp_path / "statement_reconciliation.json").read_text())
     assert len(summaries) == 2 and all(item["reconciled"] for item in summaries)
+    assert all(item["account_currency"] == "AUD" for item in summaries)
     assert all(item["computed_credits"] == 12.34 for item in summaries)
     assert len(list((tmp_path / "archive").iterdir())) == 2
     assert not bank_statement_dashboard.discover_statement_files(tmp_path)
@@ -243,6 +244,7 @@ def test_hsbc_identified_accounts_reconcile_independently(tmp_path):
     )
     records, summaries = parse_statement_pdf_with_summary(path, {})
     assert len(summaries) == 2 and all(item["reconciled"] for item in summaries)
+    assert all(item["account_currency"] == "AUD" for item in summaries)
     assert len({row["account_id"] for row in records}) == 2
     assert sorted(item["closing_balance"] for item in summaries) == [60, 90]
 

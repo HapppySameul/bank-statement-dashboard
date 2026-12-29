@@ -19,6 +19,7 @@ struct DashboardScreen: View {
 
     @ObservedObject var store: LedgerStore
     @Environment(\.scenePhase) private var scenePhase
+    @State private var openHoldingsScan = false
     @State private var isPickingFiles = false
     @State private var isPickingFolder = false
     @State private var managingPasswords = false
@@ -235,19 +236,36 @@ struct DashboardScreen: View {
 
     @ViewBuilder private var dashboard: some View {
         if reportKey == .empty {
-            ContentUnavailableView {
-                Label("Monthly Ledger", systemImage: "chart.bar.xaxis")
-            } description: {
-                Text("Import bank or brokerage statements to see your spending, balances and investments.")
-            } actions: {
-                Button("Import PDFs") { isPickingFiles = true }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(store.isImporting || store.storageError != nil)
-                Button("Explore sample") { store.showSample() }
+            ScrollView {
+                VStack(spacing: 18) {
+                    Label("Monthly Ledger", systemImage: "chart.bar.xaxis")
+                        .font(.title.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Import statements or scan brokerage screenshots to get started.")
+                    Button("Import PDFs") { isPickingFiles = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(store.isImporting || store.storageError != nil)
+                    Button {
+                        openHoldingsScan = true
+                        select(.wealth)
+                    } label: {
+                        Label("Scan holdings", systemImage: "viewfinder")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.isImporting || store.storageError != nil || store.dashboardStorageError != nil)
+                    Text("Screenshots are read on this device. Edit and review the figures before saving.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Explore sample") { store.showSample() }
+                }
+                .multilineTextAlignment(.center)
+                .controlSize(.large)
+                .frame(maxWidth: .infinity)
+                .padding(24)
             }
+            .defaultScrollAnchor(.center)
         } else if let report, report.key == reportKey {
             DashboardWebView(html: report.html, currencyScript: currencyScript,
-                             page: page.rawValue, showCurrency: { showingCurrency = true },
+                             page: page.rawValue, openHoldingsScan: openHoldingsScan, showCurrency: { showingCurrency = true },
                              didNavigate: { id in
                                  if let destination = ReportPage(rawValue: id) { page = destination }
                              },
@@ -267,6 +285,7 @@ struct DashboardScreen: View {
                                                        desktop: report.isDesktop, merchant: merchant, future: future)
             }
             .id(source)
+            .onAppear { openHoldingsScan = false }
         } else if problem != nil {
             ContentUnavailableView("Dashboard unavailable", systemImage: "chart.bar.xaxis",
                                    description: Text("Try opening the dashboard again."))
@@ -517,6 +536,7 @@ private struct DashboardWebView: UIViewRepresentable {
     let html: String
     let currencyScript: String
     let page: String
+    let openHoldingsScan: Bool
     let showCurrency: () -> Void
     let didNavigate: (String) -> Void
     let brokerage: ((String?) throws -> String)?
@@ -557,7 +577,8 @@ private struct DashboardWebView: UIViewRepresentable {
         let controller = web.configuration.userContentController
         controller.removeAllUserScripts()
         if pickStatements != nil {
-            controller.addUserScript(WKUserScript(source: "window.canImportStatements=true",
+            let flags = "window.canImportStatements=true;window.openHoldingsScan=\(openHoldingsScan)"
+            controller.addUserScript(WKUserScript(source: flags,
                                                  injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         controller.addUserScript(WKUserScript(source: currencyScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))

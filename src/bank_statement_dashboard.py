@@ -699,7 +699,7 @@ def _parse_ing_open_statement_document(
         "reconciliation_method": "opening_plus_deposits_minus_withdrawals_equals_closing",
         "reconciled": False,
         "bank": "ING",
-        **account_details("ING"),
+        **account_details("ING"), "account_currency": "AUD",
     }
     transactions: List[Dict[str, object]] = []
 
@@ -875,6 +875,7 @@ def _parse_boq_open_statement_document(
         "reconciled": False,
         "bank": "BOQ",
         "account_name": name,
+        "account_currency": "AUD",
         **account_details("BOQ", account_number.group(1) if account_number else "", name),
     }
     transactions: List[Dict[str, object]] = []
@@ -1042,7 +1043,7 @@ def _parse_retail_open_statement_document(
     except ValueError as exc:
         raise ValueError(f"{path.name} ({bank}): {exc}") from exc
     account = account_details(bank, account_number)
-    summary.update(account, statement_start=period[0].isoformat(), statement_end=period[1].isoformat())
+    summary.update(account, account_currency="AUD", statement_start=period[0].isoformat(), statement_end=period[1].isoformat())
     for row in transactions:
         raw = row["raw_description"]
         debit, credit = row["debit"], row["credit"]
@@ -1164,7 +1165,8 @@ def _parse_open_statement_document(
         def hsbc_account(items: List[Tuple[float, str]]) -> Optional[Dict[str, str]]:
             match = re.search(r"\bAccount\s+(\d{6,})\s+Currency\s+([A-Z]{3})\b", _row_text(items), re.I)
             if match:
-                return account_details("HSBC", match.group(1), currency=match.group(2).upper())
+                currency = match.group(2).upper()
+                return dict(account_details("HSBC", match.group(1), currency=currency), account_currency=currency)
             return None
 
         details = current_accounts.get(period, account_details("HSBC"))

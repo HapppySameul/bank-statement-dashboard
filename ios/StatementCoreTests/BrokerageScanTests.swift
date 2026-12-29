@@ -25,7 +25,7 @@ final class BrokerageScanTests: XCTestCase {
             XCTAssertEqual(i == 2 ? scan.available : scan.cash, "34.56")
             XCTAssertEqual(scan.positions.first?.value, "1200.00")
             XCTAssertEqual(scan.positions.first?.quantity, i == 0 ? "12" : "")
-            XCTAssertTrue(scan.broker.isEmpty && scan.currency.isEmpty)
+            XCTAssertTrue(scan.broker == scan.suggestion && scan.currency.isEmpty)
         }
         XCTAssertTrue(parse([["同花顺"],["可用","1"]]).suggestion.isEmpty)
         XCTAssertTrue(parse([["可用","1"]]).cash.isEmpty)
@@ -104,4 +104,50 @@ final class BrokerageScanTests: XCTestCase {
         }
     }
     #endif
+}
+
+extension BrokerageScanTests {
+    func testMobileCardsAndCroppedValues() throws {
+        let scan = parse([["A$150.00"],["+1%","+A$8.00"],["HOLDINGS"],["AAA","A$50.00"],
+                          ["Betashares example","-0.30%"],["BBB","A$100.00"],["CCC","A$1O0"]])
+        XCTAssertEqual(scan.broker, "Betashares Direct")
+        XCTAssertEqual(scan.currency, "AUD")
+        XCTAssertEqual(scan.total, "150.00")
+        XCTAssertEqual(scan.positions.map(\.value), ["50.00","100.00"])
+        XCTAssertTrue(scan.positions.allSatisfy { $0.quantity.isEmpty && $0.weight.isEmpty })
+        XCTAssertTrue(parse([["IBKR"],["Betashares"],["Total Value","20"]]).total.isEmpty)
+        XCTAssertTrue(parse([["HOLDINGS"],["AAA","A$50.00"]]).broker.isEmpty)
+        XCTAssertTrue(BrokerageScan.pasted("Betashares Direct\nCash\nA$25\nHOLDINGS\nABC|A$100").total.isEmpty)
+        let groups = [["Unrealized P&L"],["Instrument","Mkt Val ↑","Position"],
+                      ["XYZ ABC","20 2","1","5%"],["Cash Balances"]]
+        let ib = BrokerageScan.parse(groups.enumerated().flatMap { i, row in
+            row.enumerated().map { j, part in
+                BrokerageScan.Cell(text: part, box: CGRect(x: [0.03,0.42,0.72,0.85][j], y: 0.9-Double(i)*0.1, width: 0.1, height: 0.03))
+            }
+        })
+        XCTAssertEqual(ib.positions.first?.quantity,"2")
+        XCTAssertEqual(ib.positions.first?.value,"20")
+        XCTAssertTrue(ib.total.isEmpty && ib.currency.isEmpty)
+    }
+
+    func testIndividualAccountCoverage() throws {
+        var a = parse(layouts[0])
+        a.account = "U1"
+        a.currency = "AUD"
+        a.checked = true
+        a.individual = true
+        var b = a
+        func export() throws -> String {
+            try BrokerageScan.snapshot([a,b], date: "2025-02-01", rates: [:], fxDate: "", source: "")
+        }
+        XCTAssertThrowsError(try export())
+        b.account = "U2"
+        XCTAssertTrue(try export().contains("individual"))
+        b.individual = false
+        b.combined = true
+        XCTAssertThrowsError(try export())
+        b.broker = "Other"
+        b.other = "My IBKR"
+        XCTAssertThrowsError(try export())
+    }
 }

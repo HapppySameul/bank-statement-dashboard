@@ -95,7 +95,7 @@ enum StatementValuations {
             let end = rows.map(\.date).max()
             return rows.filter { $0.date == end }.map {
                 ["coverage_id": index, "account": $0.name, "statement_end": $0.date,
-                 "closing_balance": dollars($0.cents), "reconciled": !failed.contains($0)]
+                 "currency": "AUD", "closing_balance": dollars($0.cents), "reconciled": !failed.contains($0)]
             }
         }
         return ["available": true, "bankCandidates": bankCandidates, "valuationSource": "statements", "months": months, "asOf": last,

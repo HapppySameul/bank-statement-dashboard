@@ -40,6 +40,9 @@ final class LedgerStore: ObservableObject {
         let status: Status
         let job: ImportEngine.Job?
 
+        var cleanupPending: Bool { !status.needsAttention && job?.queued != nil }
+        var needsAttention: Bool { status.needsAttention || cleanupPending }
+
         init(file: String, message: String, status: Status = .review, job: ImportEngine.Job? = nil) {
             id = job?.id ?? UUID().uuidString
             self.file = file
@@ -107,14 +110,14 @@ final class LedgerStore: ObservableObject {
             #endif
             sample = example
         } catch {
-            importResults = [.init(file: "Sample statement", message: error.localizedDescription)]
+            importResults.append(.init(file: "Sample statement", message: error.localizedDescription))
         }
     }
 
     func hideSample() { sample = nil }
 
     func reportPickerFailure(_ error: Error) {
-        importResults = [.init(file: "Files", message: ImportError.fileAccess.localizedDescription)]
+        importResults.append(.init(file: "Files", message: ImportError.fileAccess.localizedDescription))
         presentingResults = true
     }
 
@@ -130,7 +133,7 @@ final class LedgerStore: ObservableObject {
         let jobs = await Task.detached(priority: .userInitiated) {
             ImportEngine.discover(urls, folders: folders)
         }.value
-        let existing = importResults.filter { $0.status.needsAttention && $0.job?.queued != nil }
+        let existing = importResults.filter { $0.needsAttention && $0.job?.queued != nil }
         importResults = existing
         if jobs.isEmpty {
             importResults.append(.init(file: "Files", message: "No PDFs found. Choose a PDF or folder containing statements."))
@@ -139,15 +142,47 @@ final class LedgerStore: ObservableObject {
         end()
     }
 
+    #if targetEnvironment(simulator)
+    private static let cleanupFixture = ProcessInfo.processInfo.arguments.contains("-CleanupFixture")
+        ? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true) : nil
+    private var denyRemoval = true
+    #endif
+
+    private func inboxForImport() throws -> StatementInbox {
+        #if targetEnvironment(simulator)
+        if let folder = Self.cleanupFixture {
+            let inbox = try StatementInbox(root: folder.appendingPathComponent("Inbox"))
+            let pdf = folder.appendingPathComponent("Synthetic.pdf")
+            if !FileManager.default.fileExists(atPath: pdf.path) {
+                try ExampleStatement.pdf().write(to: pdf)
+                _ = try inbox.enqueue(pdf)
+                _ = try inbox.enqueue(pdf, name: "Synthetic copy.pdf")
+            }
+            return inbox
+        }
+        #endif
+        return try StatementInbox.shared()
+    }
+
     func drainInbox() async {
         if isImporting { waitingForInbox = true; return }
         guard storageError == nil else { return }
         do {
+            let inbox = try inboxForImport()
             let known = Set(importResults.compactMap { $0.job?.queued?.id })
-            let items = try StatementInbox.shared().pending().filter { !known.contains($0.id) }
+            for row in importResults where row.cleanupPending { retryCleanup(row) }
+            for directory in try ProcessedPDF.leftovers(in: inbox.root) where !known.contains(directory.lastPathComponent) {
+                let job = ImportEngine.Job(item: .init(directory: directory, name: "Processed PDF"))
+                do { try ProcessedPDF.remove(directory) }
+                catch {
+                    importResults.append(.init(file: job.name, message: "Previously processed.", status: .duplicate, job: job))
+                    presentingResults = true
+                }
+            }
+            let items = try inbox.pending().filter { !known.contains($0.id) }
             guard !items.isEmpty else { return }
             begin("Checking shared PDFs…")
-            importResults.removeAll { !$0.status.needsAttention }
+            importResults.removeAll { !$0.needsAttention }
             await process(items.map { ImportEngine.Job(item: $0) })
             end()
         } catch {
@@ -162,6 +197,13 @@ final class LedgerStore: ObservableObject {
     func retry(_ outcome: ImportOutcome, password: String? = nil, remember: Bool = false,
                tryOthers: Bool = false) async {
         guard !isImporting, let job = outcome.job else { return }
+        if outcome.cleanupPending {
+            #if targetEnvironment(simulator)
+            denyRemoval = false
+            #endif
+            retryCleanup(outcome)
+            return
+        }
         var jobs = [job]
         if tryOthers, password != nil {
             jobs += importResults.filter { $0.status == .locked && $0.id != job.id }.compactMap(\.job)
@@ -173,6 +215,7 @@ final class LedgerStore: ObservableObject {
 
     func discard(_ result: ImportOutcome) {
         guard !isImporting else { return }
+        if result.cleanupPending { retryCleanup(result); return }
         do {
             try result.job?.queued?.remove()
             scanReviews[result.id] = nil
@@ -228,9 +271,7 @@ final class LedgerStore: ObservableObject {
                 }.value
                 switch result {
                 case .duplicate:
-                    replace(.init(file: job.name, message: "Identical PDF already imported.", status: .duplicate),
-                            previous: original.id)
-                    try? item.remove()
+                    finishProcessed(job, previous: original.id, message: "Identical PDF already imported.", status: .duplicate)
                 case .ready(let reading, let digest):
                     let document = reading.statement
                     var warning = ""
@@ -264,9 +305,27 @@ final class LedgerStore: ObservableObject {
         do { try saveLedger(updated) } catch { throw ImportError.saveFailed }
         if count > 0 { sample = nil }
         let detail = count == 0 ? "All statement periods already imported." : document.summary
-        replace(.init(file: job.name, message: detail + warning, status: count > 0 ? .imported : .duplicate),
-                previous: previous)
-        try? job.queued?.remove()
+        finishProcessed(job, previous: previous, message: detail + warning, status: count > 0 ? .imported : .duplicate)
+    }
+
+    private func retryCleanup(_ row: ImportOutcome) {
+        guard row.cleanupPending, let job = row.job else { return }
+        finishProcessed(job, previous: row.id, message: row.message, status: row.status)
+    }
+
+    private func finishProcessed(_ job: ImportEngine.Job, previous: String, message: String, status: Status) {
+        do {
+            #if targetEnvironment(simulator)
+            if Self.cleanupFixture != nil, denyRemoval, status == .imported {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            #endif
+            if let item = job.queued { try ProcessedPDF.remove(item.directory) }
+            replace(.init(file: job.name, message: message, status: status), previous: previous)
+        } catch {
+            replace(.init(file: job.name, message: message, status: status, job: job), previous: previous)
+            presentingResults = true
+        }
     }
 
     private func report(_ error: Error, job: ImportEngine.Job, previous: String) {
@@ -370,6 +429,12 @@ final class LedgerStore: ObservableObject {
     }
 
     private static func protectedFile(_ name: String) throws -> URL {
+        #if targetEnvironment(simulator)
+        if let folder = cleanupFixture {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder.appendingPathComponent(name)
+        }
+        #endif
         var folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                  appropriateFor: nil, create: true).appending(path: "MonthlyLedger")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

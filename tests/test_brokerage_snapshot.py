@@ -38,7 +38,29 @@ def test_local_snapshot(tmp_path):
         periodRows(dates,'1M').length===4 && periodRows(dates,'MAX').length===4,'period');
       check(groupAllocation([{sleeve:'A',cents:99},{sleeve:'A',cents:102}],'sleeve')[0][1]===201,'aggregate');
       check(document.querySelector('.nav a[href="#net-worth"]').textContent.includes('Wealth'),'nav');
-      const bank={account:'Bank',statement_end:day,closing_balance:15,coverage_id:1};
+      for(const [kind,credit,flow] of [['incoming_transfer',100,'transfer'],['outgoing_transfer',0,'transfer'],['refund',100,'refund'],['expense',0,'expense']]) {
+        const row={kind,credit,debit:credit?0:100,date:day,merchant:'Demo'};
+        updateLocalCategory(row,credit?'Income':'Rent');
+        check(flowOf(row)===(credit?'income':'expense'),'explicit override');
+        updateLocalCategory(row,'Uncategorised');
+        const restored=JSON.parse(JSON.stringify(row));
+        prepare(restored);
+        check(restored.flow===flow && incomeValue(restored)===0 &&
+          spendValue(restored)===(flow==='transfer'?0:credit?-100:100),'cleared flow '+kind);
+      }
+      const bank={account:'Bank',currency:'AUD',reconciled:true,statement_end:day,closing_balance:15,coverage_id:1};
+      for(const change of [{currency:undefined},{currency:'USD'},{account_currency:'USD'},{reconciled:undefined},{reconciled:1},{reconciled:false}]) {
+        for(const rows of [[bank,{...bank,...change}],[{...bank,...change},bank]])
+          check(!snapshotBanks(rows).banks.length,'unverified');
+      }
+      const jan={...bank,statement_start:'2026-01-01',transaction_count:1};
+      const feb={...bank,statement_start:day,statement_end:'2026-02-28',transaction_count:1};
+      const warnings=(a,b)=>statementCoverage([a,b]).warnings.length;
+      check(warnings(jan,feb)===1,'shared day');
+      check(!warnings(jan,{...feb,opening_balance:15,transaction_count:0}),'verified shared boundary');
+      for(const r of [jan,feb]) transactions.push({...r,date:day,debit:5});
+      check(warnings(jan,{...feb,opening_balance:15})===1,'duplicate activity');
+      transactions.splice(-2);
       const other={...bank,coverage_id:2}, conflict={...bank,closing_balance:16};
       for(const rows of [[bank,conflict,other],[conflict,other,bank]]) {
         const {banks,skipped}=snapshotBanks(rows);
@@ -56,7 +78,14 @@ def test_local_snapshot(tmp_path):
         el('Text').dispatchEvent(new Event('input'));
         await el('Review').onclick();
       };
-      for(const bad of [{...doc,accounts:[{...account,broker:'IBKR'},{...account,broker:'Interactive Brokers'}]},
+      const one={broker:'IBKR',currency:'AUD',account_value:100};
+      const two={...one,broker:'My IBKR'};
+      const component={...two,coverage:'individual',account_id:'U2'};
+      const separate=[{...one,coverage:'individual',account_id:'U1'},component];
+      check(brokeragePreview({...doc,accounts:separate},[]).includes('AUD 200.00'),'separate accounts');
+      for(const bad of [{...doc,accounts:[component,{...component,account_id:'Combined'}]},
+          {...doc,accounts:[one,two]},{...doc,accounts:[one,component]},
+          {...doc,accounts:[component,{...component,account_id:'u-2'}]},{...doc,accounts:[{...account,broker:'IBKR'},{...account,broker:'Interactive Brokers'}]},
           {...doc,accounts:[account,account]},{...doc,fx:null},
           {...doc,as_of:'2026-02-31'},{...doc,accounts:[{...account,account_value:null}]}]) {
         await review(bad);
@@ -98,6 +127,9 @@ def test_local_snapshot(tmp_path):
       check(current().includes('AUD 15.02'),'idempotent undo');
       el('Undo').click();
       check(!current() && netWorth.holdings[0].valueAUD===999,'history');
+      await review({...doc,accounts:separate}); confirm();
+      await review({...doc,accounts:[separate[0]]});
+      check(el('Preview').querySelectorAll('input').length===2 && el('Preview').textContent.includes('U2'),'omitted account');
       document.body.textContent='PASS';
     })().catch(e=>document.body.textContent='FAIL '+e.message);
     </script>"""
