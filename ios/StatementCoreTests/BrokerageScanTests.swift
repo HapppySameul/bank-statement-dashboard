@@ -78,17 +78,21 @@ final class BrokerageScanTests: XCTestCase {
     #if os(macOS)
     func testVisionScreenshots() throws {
         for (i,rows) in layouts.enumerated() {
-            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1400, pixelsHigh: 1650,
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2000, pixelsHigh: 1650,
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
             NSColor.white.setFill()
-            NSRect(x: 0,y: 0,width: 1400,height: 1650).fill()
+            NSRect(x: 0,y: 0,width: 2000,height: 1650).fill()
             for (r,row) in rows.enumerated() {
                 for (c,word) in row.enumerated() {
-                    let x = c == 1 && r < 3 ? 800 : 50+c*345
-                    (word as NSString).draw(at: NSPoint(x: x,y: 1450-r*170),
-                        withAttributes: [.font:NSFont.systemFont(ofSize: 48),.foregroundColor:NSColor.black])
+                    // Align each table column by its centre even when the
+                    // system font or the Chinese fallback font changes.
+                    let font = NSFont.systemFont(ofSize: 56, weight: .medium)
+                    let style: [NSAttributedString.Key:Any] = [.font:font,.foregroundColor:NSColor.black]
+                    let width = (word as NSString).size(withAttributes: style).width
+                    let x = row.count < 3 ? CGFloat(80 + c * 1050) : CGFloat(250 + c * 500) - width / 2
+                    (word as NSString).draw(at: NSPoint(x: x,y: CGFloat(1450-r*170)), withAttributes: style)
                 }
             }
             NSGraphicsContext.restoreGraphicsState()
@@ -97,6 +101,7 @@ final class BrokerageScanTests: XCTestCase {
                 try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("sample\(i).png"))
             }
             let scan = try BrokerageScan.recognize(data)
+            if scan.positions.isEmpty { XCTFail("Synthetic layout \(i) produced no positions. OCR: \(scan.observed)") }
             XCTAssertEqual(scan.total, "1234.56", "layout \(i)")
             XCTAssertEqual(i == 2 ? scan.available : scan.cash, "34.56", "layout \(i)")
             XCTAssertEqual(scan.positions.first?.value, "1200.00", "layout \(i)")
