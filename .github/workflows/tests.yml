@@ -40,8 +40,8 @@ jobs:
       - run: npx playwright install chromium --only-shell
       - run: PYTHONPATH=src python tests/web_browser.py
 
-  ios:
-    runs-on: xcode-27
+  swift:
+    runs-on: macos-15
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -59,6 +59,19 @@ jobs:
           .venv/bin/python ios/Tests/generate_statement_fixtures.py "$STATEMENT_TEST_FIXTURES"
           swift test --package-path ios 2>&1 | tee "$RUNNER_TEMP/swift.log"
           if grep -Ei '([1-9][0-9]* (tests? )?skipped|: skipped)' "$RUNNER_TEMP/swift.log"; then exit 1; fi
+
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt
       - name: Build app and share extension and exercise simulator
         run: |
           set -eo pipefail
@@ -70,5 +83,6 @@ jobs:
             -only-testing:MonthlyLedgerUITests/CoverageUITests/testProcessedPDFRetry \
             -only-testing:MonthlyLedgerUITests/CoverageUITests/testAccountsGap \
             -only-testing:MonthlyLedgerUITests/CoverageUITests/testBrokeragePreview \
-            -only-testing:MonthlyLedgerUITests/ScanDraftUITests test
+            -only-testing:MonthlyLedgerUITests/ScanDraftUITests test 2>&1 | tee "$RUNNER_TEMP/ui.log"
+          grep -E 'Executed 8 tests, with 0 failures' "$RUNNER_TEMP/ui.log"
           test -d "$RUNNER_TEMP/Build/Build/Products/Debug-iphonesimulator/MonthlyLedger.app/PlugIns/LedgerShare.appex"
