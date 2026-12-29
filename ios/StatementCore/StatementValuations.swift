@@ -24,7 +24,9 @@ enum StatementValuations {
         let failed = ledger.statements.filter { statement in
             statement.transactions.reduce(statement.openingCents) { $0 + $1.cents } != statement.closingCents
         }.map(Ledger.CashSnapshot.init)
-        var incomplete: [String] = []
+        let incomplete = Set(brokerPeriods.filter {
+            audValue($0.closingCents, for: $0, rates: rates) == nil
+        }.map(\.end)).sorted()
         let months = dates.values.sorted().map { date -> [String: Any] in
             var cash: Int64 = 0
             var cashAccounts: [[String: Any]] = []
@@ -41,7 +43,6 @@ enum StatementValuations {
             let recorded = brokers.compactMap { item in
                 audValue(item.closingCents, for: item, rates: rates)
             }
-            if recorded.count < brokers.count { incomplete.append(date) }
             let investments = recorded.reduce(0, +)
             let complete = cashAccounts.count == bankAccounts.count &&
                 Set(brokers.map(\.accountID)).count == brokerAccounts.count &&

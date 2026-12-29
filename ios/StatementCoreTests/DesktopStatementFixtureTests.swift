@@ -71,9 +71,12 @@ final class DesktopStatementFixtureTests: XCTestCase {
         let reloaded = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(ledger))
         let netWorth = try XCTUnwrap(JSONSerialization.jsonObject(with: DashboardPayload.local(reloaded).netWorth) as? [String: Any])
         let latest = try XCTUnwrap((netWorth["months"] as? [[String: Any]])?.last)
-        XCTAssertEqual(latest["cash"] as? Double, 110)
-        XCTAssertEqual(latest["investments"] as? Double, 100)
-        XCTAssertEqual(latest["netWorth"] as? Double, 210)
+        let months = try XCTUnwrap(netWorth["months"] as? [[String: Any]])
+        XCTAssertTrue(months.contains { $0["cash"] as? Double == 110 })
+        XCTAssertTrue(months.contains { $0["investments"] as? Double == 100 })
+        XCTAssertEqual(latest["date"] as? String, ibkr.end)
+        XCTAssertEqual(latest["complete"] as? Bool, false)
+        XCTAssertEqual(latest["cash"] as? Double, 0)
         let positions = try XCTUnwrap(netWorth["holdings"] as? [[String: Any]])
         XCTAssertTrue(positions.contains { $0["currency"] as? String == "USD" && $0["statementValue"] as? Double == 85 })
         XCTAssertTrue(positions.contains { $0["symbol"] as? String == "EXM" && $0["units"] as? Double == 3.5 })
@@ -84,7 +87,8 @@ final class DesktopStatementFixtureTests: XCTestCase {
         XCTAssertEqual(restoredRates.usdToAUDByDate?.count, 1)
         let converted = StatementValuations.report(restoredRates)
         let convertedLatest = try XCTUnwrap((converted["months"] as? [[String: Any]])?.last)
-        XCTAssertEqual(convertedLatest["netWorth"] as? Double, 367.50)
+        XCTAssertEqual(convertedLatest["complete"] as? Bool, false)
+        XCTAssertEqual(convertedLatest["investments"] as? Double, 157.50)
     }
 
     func testEncryptedFileUsesTheSuppliedPassword() throws {
