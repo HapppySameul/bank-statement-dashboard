@@ -183,3 +183,21 @@ enum StatementImporter {
     }
 
 }
+
+extension Statement {
+    var scanCredits: Decimal { transactions.reduce(Decimal.zero) { $0 + max(0, Decimal($1.cents)) } }
+    var scanDebits: Decimal { transactions.reduce(Decimal.zero) { $0 - min(0, Decimal($1.cents)) } }
+    var scanReconciled: Bool {
+        Decimal(openingCents) + scanCredits - scanDebits == Decimal(closingCents) &&
+        start <= end && transactions.allSatisfy { start <= $0.date && $0.date <= end }
+    }
+}
+
+extension ImportedStatement {
+    var readyForScanApproval: Bool {
+        switch self {
+        case .bank(let sections): !sections.isEmpty && sections.allSatisfy(\.scanReconciled)
+        case .brokerage(let broker): !broker.checks.isEmpty
+        }
+    }
+}

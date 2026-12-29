@@ -55,3 +55,17 @@ extension StatementCoverageTests {
         XCTAssertEqual(months.compactMap { $0["cash"] as? Double }, [1, 1])
     }
 }
+
+extension StatementCoverageTests {
+    func testScanRequiresEverySectionToReconcile() {
+        func section(_ closing: Int64) -> Statement {
+            Statement(accountID: "a", accountLabel: "Example", start: "2026-08-01", end: "2026-08-31",
+                      openingCents: 100, closingCents: closing, transactions: [
+                        Transaction(date: "2026-08-10", description: "Credit", cents: 90, balanceCents: 190),
+                        Transaction(date: "2026-08-12", description: "Debit", cents: -50, balanceCents: 140)])
+        }
+        XCTAssertTrue(ImportedStatement.bank([section(140)]).readyForScanApproval)
+        XCTAssertFalse(ImportedStatement.bank([section(140), section(141)]).readyForScanApproval)
+        XCTAssertFalse(ImportedStatement.bank([]).readyForScanApproval)
+    }
+}

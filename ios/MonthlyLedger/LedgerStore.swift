@@ -1,4 +1,6 @@
 import Foundation
+import PDFKit
+import CryptoKit
 
 @MainActor
 final class LedgerStore: ObservableObject {
@@ -11,7 +13,26 @@ final class LedgerStore: ObservableObject {
     @Published private(set) var progress: Double = 0
     @Published private(set) var batchLabel = ""
     @Published var presentingResults = false
-    private var scanReviews: [String: (ImportedStatement, String)] = [:]
+    struct ScanReview {
+        let document: ImportedStatement
+        let digest: String
+        let pages: [Int]
+        let password: String?
+    }
+    private var scanReviews: [String: ScanReview] = [:]
+
+    func scanSource(_ result: ImportOutcome) -> (PDFDocument, ScanReview)? {
+        guard let review = scanReviews[result.id], let url = result.job?.queued?.url,
+              let data = try? Data(contentsOf: url), data.count <= StatementImporter.maxBytes,
+              SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == review.digest,
+              let pdf = PDFDocument(data: data) else { return nil }
+        if pdf.isLocked {
+            let candidates = review.password.map { [$0] } ?? ((try? StatementPasswords.candidates()) ?? [])
+            guard candidates.contains(where: { pdf.unlock(withPassword: $0) }), !pdf.isLocked else { return nil }
+        }
+        guard pdf.pageCount > 0 else { return nil }
+        return (pdf, review)
+    }
     private var waitingForInbox = false
     private var scheduled: [([URL], Bool)] = []
 
@@ -226,12 +247,16 @@ final class LedgerStore: ObservableObject {
         }
     }
 
-    func approveScan(_ result: ImportOutcome) {
-        guard !isImporting, let job = result.job, let (document, digest) = scanReviews[result.id] else { return }
+    func approveScan(_ result: ImportOutcome, digest: String, checked: Set<Int>) -> Bool {
+        guard !isImporting, let job = result.job, let (pdf, review) = scanSource(result),
+              review.digest == digest, review.document.readyForScanApproval,
+              checked == Set(1...pdf.pageCount) else { return false }
+        let document = review.document
         do {
             try commit(document, digest: digest, job: job, previous: result.id)
             scanReviews[result.id] = nil
         } catch { report(error, job: job, previous: result.id) }
+        return true
     }
 
     private func begin(_ title: String) {
@@ -280,7 +305,7 @@ final class LedgerStore: ObservableObject {
                         catch { warning = "\nPassword could not be saved. Use Saved passwords to update it." }
                     }
                     if !reading.scannedPages.isEmpty {
-                        scanReviews[job.id] = (document, digest)
+                        scanReviews[job.id] = ScanReview(document: document, digest: digest, pages: reading.scannedPages, password: reading.passwordUsed == nil ? nil : password)
                         let message = "On-device text recognition on \(reading.scannedPages.count) page(s). Compare these values with the original before adding.\n" + document.summary + warning
                         replace(.init(file: job.name, message: message, status: .scan, job: job), previous: original.id)
                     } else {

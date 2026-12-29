@@ -1,8 +1,10 @@
 import SwiftUI
+import PDFKit
 
 struct ImportReportScreen: View {
     @ObservedObject var store: LedgerStore
     @Environment(\.dismiss) private var dismiss
+    @State private var checking: LedgerStore.ImportOutcome?
     @State private var unlocking: LedgerStore.ImportOutcome?
     @State private var removing: LedgerStore.ImportOutcome?
 
@@ -58,11 +60,11 @@ struct ImportReportScreen: View {
                                     case .locked:
                                         Button("Unlock") { unlocking = row }
                                     case .scan:
-                                        Button("Confirm figures") { store.approveScan(row) }
+                                        Button("Review PDF") { checking = row }
                                     default:
                                         Button("Retry") { Task { await store.retry(row) } }
                                     }
-                                    Button("Remove", role: .destructive) { removing = row }
+                                    Button(row.status == .scan ? "Reject scan" : "Remove", role: .destructive) { removing = row }
                                 }
                                 .buttonStyle(.borderless)
                                 .font(.subheadline.weight(.medium))
@@ -80,6 +82,9 @@ struct ImportReportScreen: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(store.isImporting) }
             }
             .interactiveDismissDisabled(store.isImporting)
+            .sheet(item: $checking) { row in
+                ScanComparison(store: store, row: row)
+            }
             .sheet(item: $unlocking) { row in
                 PasswordEditor(title: "Unlock statement", label: row.file, otherFiles: max(0, locked.count - 1)) {
                     value, remember, batch in
@@ -196,5 +201,76 @@ struct SavedPasswordsScreen: View {
                 get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting
             ) { entry in Button("Remove password", role: .destructive) { access.change(entry, to: nil) } }
         }
+    }
+}
+
+private struct SourcePage: UIViewRepresentable {
+    let page: PDFPage
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        let document = PDFDocument()
+        document.insert(page, at: 0)
+        view.document = document
+        view.autoScales = true
+        return view
+    }
+    func updateUIView(_ view: PDFView, context: Context) {}
+}
+
+private struct ScanComparison: View {
+    @ObservedObject var store: LedgerStore
+    let row: LedgerStore.ImportOutcome
+    @Environment(\.dismiss) private var dismiss
+    @State private var source: (PDFDocument, LedgerStore.ScanReview)?
+    @State private var page = 1
+    @State private var checked: Set<Int> = []
+    @State private var confirmed = false
+
+    private func aud(_ cents: Decimal) -> String {
+        (cents / 100).formatted(.currency(code: "AUD"))
+    }
+
+    var body: some View {
+        NavigationStack {
+            if let (pdf, review) = source, let original = pdf.page(at: page - 1)?.copy() as? PDFPage {
+                VStack {
+                    SourcePage(page: original).id(page).frame(minHeight: 180)
+                    Stepper("Page \(page) of \(pdf.pageCount) · \(review.pages.contains(page) ? "OCR" : "Text")",
+                            value: $page, in: 1...pdf.pageCount)
+                    Toggle("Checked page \(page)", isOn: Binding(get: { checked.contains(page) }, set: {
+                        if $0 { checked.insert(page) } else { checked.remove(page) }
+                        confirmed = false
+                    }))
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("OCR can misread numbers. Check printed page numbers, signs and every transaction. If pages are missing, leave pending.")
+                            Text("\(checked.count) of \(pdf.pageCount) pages checked").bold()
+                            if case .bank(let sections) = review.document {
+                                ForEach(sections) { s in
+                                    Text("\(s.accountLabel) · \(s.start) – \(s.end)").bold()
+                                    Text("Opening \(aud(Decimal(s.openingCents)))\n+ Credits \(aud(s.scanCredits))\n− Debits \(aud(s.scanDebits))\n= Closing \(aud(Decimal(s.closingCents)))")
+                                    Text(s.scanReconciled ? "Reconciled" : "Mismatch · cannot import")
+                                    ForEach(s.transactions.indices, id: \.self) { i in
+                                        let t = s.transactions[i]
+                                        Text("\(t.date) · \(t.description) · \(aud(Decimal(t.cents)))")
+                                    }
+                                }
+                            } else { Text(row.message) }
+                            Toggle("All pages are present and figures match", isOn: $confirmed)
+                                .disabled(checked.count != pdf.pageCount)
+                            Button("Confirm and import") {
+                                if store.approveScan(row, digest: review.digest, checked: checked) { dismiss() }
+                                else { source = nil }
+                            }.buttonStyle(.borderedProminent)
+                                .disabled(!confirmed || !review.document.readyForScanApproval || store.isImporting)
+                        }.font(.subheadline).monospacedDigit()
+                    }
+                    Button("Leave pending") { dismiss() }
+                }.padding()
+            } else {
+                Text("Source unavailable. Leave pending and reopen the original PDF.").padding()
+                Button("Leave pending") { dismiss() }
+            }
+        }.onAppear { source = store.scanSource(row) }
     }
 }
