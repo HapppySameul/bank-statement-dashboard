@@ -1034,7 +1034,9 @@
         // Transactions are grouped by display name here. Ambiguous names cannot prove a balance.
         if(new Set(source.map(s=>s.coverage_id ?? s.account_id)).size>1) continue;
         const {items,overlap}=statementCoverage(source);
-        if(overlap) continue;
+        if(overlap || transactions.some(r=>r.account===account && !items.some(s=>
+          r.statement_start===s.statement_start && r.statement_end===s.statement_end &&
+          (!r.account_id || !s.account_id || r.account_id===s.account_id)))) continue;
         for(const s of items) {
           const {statement_start:start,statement_end:end}=s;
           if(!s.reconciled || ![s.currency,s.account_currency].includes('AUD') ||
@@ -1042,7 +1044,7 @@
               !Number.isFinite(s.opening_balance) || !Number.isFinite(s.closing_balance) ||
               items.some(other=>other!==s && other.statement_start<end && other.statement_end>start)) continue;
           const rows=transactions.filter(r=>r.account===account && r.statement_start===start && r.statement_end===end);
-          if(rows.some(r=>r.date<start || r.date>end || !Number.isFinite(Number(r.signed_amount))) ||
+          if(rows.some(r=>r.date<start || r.date>end || r.signed_amount==null || String(r.signed_amount).trim()==="" || !Number.isFinite(Number(r.signed_amount))) ||
              (s.transaction_count!=null && rows.length!==Number(s.transaction_count))) continue;
           const daily=groupSum(rows,r=>r.date,r=>Number(r.signed_amount));
           let balance=s.opening_balance;

@@ -200,3 +200,11 @@ def test_ambiguous_bank_identity_and_missing_activity():
     other = dict(item, account_id="B", statement_start="2026-08-01", statement_end="2026-08-31")
     for rows in [[item, other], [dict(item, transaction_count=2)]]:
         assert not bank_balances(pd.DataFrame(), rows)["Masked"]
+
+
+def test_wrong_id_and_unmatched_transactions_never_verify():
+    item = dict(account="A", account_id="a", statement_start="2026-07-01", statement_end="2026-07-31",
+                opening_balance=5, closing_balance=10, currency="AUD", reconciled=True, transaction_count=1)
+    row = dict(item, account_id="b", date="2026-07-10", signed_amount=5)
+    assert not bank_balances(pd.DataFrame([row]), [item])["A"]
+    assert not bank_balances(pd.DataFrame([dict(row, account="B")]), [item])["B"]

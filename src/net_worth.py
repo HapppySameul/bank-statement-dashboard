@@ -218,8 +218,15 @@ def bank_balances(transactions: pd.DataFrame, statements: List[Dict[str, object]
                 candidates = account_by_period.get((str(row["statement_start"]), str(row["statement_end"])), set())
                 accounts.append(account or (next(iter(candidates)) if len(candidates) == 1 else ""))
             frame["account"] = accounts
-        for account, start, end, day, amount in frame[["account", "statement_start", "statement_end", "date", "signed_amount"]].itertuples(index=False, name=None):
+        periods = {(str(s["account"]), str(s["statement_start"]), str(s["statement_end"])) for s in statements}
+        for row in frame.to_dict("records"):
+            account, start, end = row["account"], row["statement_start"], row["statement_end"]
+            day, amount = row["date"], row["signed_amount"]
             key = (str(account), str(start), str(end))
+            identifier = row.get("account_id")
+            if key not in periods or (pd.notna(identifier) and identifier and None not in identities.get(str(account), set())
+                                      and identifier not in identities.get(str(account), set())):
+                invalid.add(str(account))
             counts[key] = counts.get(key, 0) + 1
             if not str(start) <= str(day) <= str(end) or pd.isna(amount) or abs(amount) == float("inf"):
                 invalid.add(str(account))
