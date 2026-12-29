@@ -131,3 +131,25 @@ extension CoverageUITests {
         XCTAssertEqual(app.textFields["Account total"].value as? String, "1234.56")
     }
 }
+
+final class BankRecoveryUITests: XCTestCase {
+    @MainActor func testRecovery() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CleanupFixture"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Imported"].waitForExistence(timeout: 25))
+        app.buttons["Done"].tap()
+        app.buttons["Statements"].tap()
+        app.buttons["Manage bank statements & backups"].tap()
+        let period = app.buttons.matching(NSPredicate(format: "label CONTAINS '1234'")).firstMatch
+        XCTAssertTrue(period.waitForExistence(timeout: 5))
+        period.tap()
+        app.buttons["Remove period"].tap()
+        XCTAssertTrue(period.waitForNonExistence(timeout: 5))
+        app.buttons["Preview last removal"].tap()
+        app.buttons["Restore 1 missing periods"].tap()
+        XCTAssertTrue(app.buttons["Manage bank statements & backups"].waitForExistence(timeout: 5))
+        app.buttons["Manage bank statements & backups"].tap()
+        XCTAssertTrue(period.waitForExistence(timeout: 5))
+    }
+}

@@ -485,3 +485,53 @@ final class LedgerStore: ObservableObject {
         return try output.get()
     }
 }
+
+extension LedgerStore {
+    private func recoveryKey(create: Bool) throws -> SymmetricKey {
+        let url = try Self.protectedFile("BankRecovery.key")
+        if create && !FileManager.default.fileExists(atPath: url.path) {
+            let key = SymmetricKey(size: .bits256)
+            try key.withUnsafeBytes { try Data($0).write(to: url, options: [.withoutOverwriting, .completeFileProtection]) }
+        }
+        let bytes = try Data(contentsOf: url)
+        guard bytes.count == 32 else { throw ImportError.unreadable }
+        return SymmetricKey(data: bytes)
+    }
+
+    func bankBackup() throws -> Data {
+        guard !isImporting, storageError == nil, sample == nil, !ledger.statements.isEmpty else { throw ImportError.unreadable }
+        try ledger.validatedRecovery()
+        let bytes = try JSONEncoder().encode(ledger)
+        guard let sealed = try AES.GCM.seal(bytes, using: recoveryKey(create: true)).combined,
+              sealed.count <= 64 * 1024 * 1024 else { throw ImportError.tooLarge }
+        return sealed
+    }
+
+    func removePeriod(_ statement: Statement) throws {
+        var updated = ledger
+        try updated.removeBankPeriod(statement)
+        let backup = try bankBackup()
+        let url = try Self.protectedFile("BeforeRemoval.bank")
+        try backup.write(to: url, options: [.atomic, .completeFileProtection])
+        guard try Data(contentsOf: url) == backup else { throw ImportError.saveFailed }
+        try saveLedger(updated)
+    }
+
+    func previewRecovery(_ file: URL?) throws -> Ledger {
+        let limit = 64 * 1024 * 1024
+        let data = try Self.readFile(at: file ?? Self.protectedFile("BeforeRemoval.bank"), limit: limit)
+        guard data.count <= limit else { throw ImportError.tooLarge }
+        let bytes = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: recoveryKey(create: false))
+        let backup = try JSONDecoder().decode(Ledger.self, from: bytes)
+        var preview = ledger
+        _ = try preview.recoverBanks(from: backup)
+        return backup
+    }
+
+    func restoreMissing(_ backup: Ledger, revision: Int) throws {
+        guard !isImporting, sample == nil, revision == ledgerRevision else { throw ImportError.overlap }
+        var updated = ledger
+        _ = try updated.recoverBanks(from: backup)
+        try saveLedger(updated)
+    }
+}

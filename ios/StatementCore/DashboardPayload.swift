@@ -84,6 +84,7 @@ struct DashboardPayload: Codable, Sendable {
         let snapshots = Dictionary(grouping: ledger.cashSnapshots, by: \.id)
         let paired = TransactionClassifier.pairedTransfers(in: ledger)
         let rows = ledger.statements.flatMap { statement in
+            let prefix = ledger.editPrefix(for: statement)
             let earlier = (snapshots[statement.accountID] ?? []).filter {
                 $0.date >= statement.start && $0.date < statement.end
             }
@@ -100,10 +101,10 @@ struct DashboardPayload: Codable, Sendable {
                     "\(statement.accountID)/\(statement.start)/\($0.date)/\(index)"
                 }
                 return [
-                    "transaction_id": id, "date": row.date,
+                    "transaction_id": prefix + id, "date": row.date,
                     "statement_start": statement.start, "statement_end": statement.end,
-                    "edit_id": "\(statement.accountID)/\(statement.start)/row/\(index)/\(row.date)",
-                    "prior_ids": legacyIDs, "rule_account": statement.accountID, "merchant_key": classification.ruleKey,
+                    "edit_id": prefix + "\(statement.accountID)/\(statement.start)/row/\(index)/\(row.date)",
+                    "prior_ids": legacyIDs.map { prefix + $0 }, "rule_account": statement.accountID, "merchant_key": classification.ruleKey,
                     "account": statement.accountLabel, "raw_description": row.description, "merchant": classification.merchant,
                     "kind": result.kind, "category": result.category, "subcategory": result.reason,
                     "suggested_category": result.suggestion ?? "",

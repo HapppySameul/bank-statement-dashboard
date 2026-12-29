@@ -60,6 +60,44 @@ struct Ledger: Codable, Sendable {
 
     private var investments: [BrokerageStatement]?
     private var importedPDFs: Set<String>?
+    private var bankSources: [String: Set<String>]?
+    private var corrections: [String: String]?
+
+    func editPrefix(for statement: Statement) -> String {
+        corrections?[statement.accountID + "/" + statement.start] ?? ""
+    }
+
+    mutating func removeBankPeriod(_ target: Statement) throws {
+        guard statements.filter({ $0.accountLabel == target.accountLabel && $0.start == target.start && $0.end == target.end }).count == 1,
+              let i = statements.firstIndex(of: target),
+              statements.filter({ $0.id == target.id }).count == 1 else { throw ImportError.overlap }
+        statements.remove(at: i)
+        interimClosings?.removeAll {
+            $0.id == target.accountID && $0.date > target.start && $0.date <= target.end
+        }
+        // A replacement can reuse dates and row indexes with entirely different merchants.
+        if corrections == nil { corrections = [:] }
+        corrections?[target.accountID + "/" + target.start] = UUID().uuidString + "/"
+        for (digest, ids) in bankSources ?? [:] where ids.contains(target.id) {
+            importedPDFs?.remove(digest)
+            bankSources?[digest] = nil
+        }
+    }
+
+    func validatedRecovery() throws {
+        var rebuilt = Ledger()
+        for s in statements {
+            guard !s.accountID.isEmpty, StatementDate.nextDay(s.start) != nil,
+                  StatementDate.nextDay(s.end) != nil, s.scanReconciled,
+                  try rebuilt.add(s) == .added else { throw ImportError.unreadable }
+        }
+        guard rebuilt.statements.count == statements.count else { throw ImportError.overlap }
+        for broker in brokerageStatements {
+            guard !broker.checks.isEmpty, try rebuilt.add(.brokerage(broker)) == 1 else {
+                throw ImportError.unreadable
+            }
+        }
+    }
 
     struct CashSnapshot: Codable, Sendable, Equatable {
         let id: String
@@ -91,6 +129,10 @@ struct Ledger: Codable, Sendable {
         let count = try add(document)
         if importedPDFs == nil { importedPDFs = [] }
         importedPDFs?.insert(fingerprint)
+        if case .bank(let sections) = document {
+            if bankSources == nil { bankSources = [:] }
+            bankSources?[fingerprint] = Set(sections.map(\.id))
+        }
         return count
     }
     private(set) var usdToAUDByDate: [String: Decimal]?
@@ -180,7 +222,7 @@ struct Ledger: Codable, Sendable {
         let incompleteAccounts = Dictionary(grouping: statements, by: \.accountID).values.filter { account in
             guard let next = StatementDate.nextMonth(month) else { return true }
             var needed = month + "-01"
-            for statement in account.sorted(by: { $0.start < $1.start }) {
+            for statement in account.sorted(by: { $0.start < $1.start }) where statement.scanReconciled {
                 if statement.end < needed { continue }
                 if statement.start > needed { break }
                 guard let after = StatementDate.nextDay(statement.end) else { return true }
@@ -234,5 +276,29 @@ enum StatementDate {
         guard let date = formatter("yyyy-MM-dd").date(from: month + "-01"),
               let next = calendar.date(byAdding: .month, value: 1, to: date) else { return nil }
         return formatter("yyyy-MM").string(from: next)
+    }
+}
+
+extension Ledger {
+    // Recovery only adds absent bank periods. Never supersede an existing export.
+    mutating func recoverBanks(from backup: Ledger) throws -> Int {
+        try backup.validatedRecovery()
+        var candidate = self
+        for s in backup.statements where !statements.contains(s) {
+            guard !statements.contains(where: { $0.accountID == s.accountID && $0.start == s.start }),
+                  try candidate.add(s) == .added else { throw ImportError.overlap }
+            for snapshot in backup.interimClosings ?? [] where snapshot.id == s.accountID &&
+                snapshot.date > s.start && snapshot.date <= s.end && !candidate.cashSnapshots.contains(snapshot) {
+                if candidate.interimClosings == nil { candidate.interimClosings = [] }
+                candidate.interimClosings?.append(snapshot)
+            }
+            let key = s.accountID + "/" + s.start
+            if candidate.corrections == nil { candidate.corrections = [:] }
+            candidate.corrections?[key] = backup.corrections?[key]
+        }
+        let count = candidate.statements.count - statements.count
+        guard count > 0, statements.allSatisfy(candidate.statements.contains) else { throw ImportError.overlap }
+        self = candidate
+        return count
     }
 }

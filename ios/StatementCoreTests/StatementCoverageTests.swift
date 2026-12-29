@@ -69,3 +69,38 @@ extension StatementCoverageTests {
         XCTAssertFalse(ImportedStatement.bank([]).readyForScanApproval)
     }
 }
+
+extension StatementCoverageTests {
+    func testScopedRemovalAndRecovery() throws {
+        var ledger = Ledger()
+        for id in ["A","B"] {
+            let s = Statement(accountID: id, accountLabel: id, start: "2026-07-01", end: "2026-07-31",
+                              openingCents: 100, closingCents: 100, transactions: [])
+            _ = try ledger.importVerified(.bank([s]), fingerprint: id)
+        }
+        let original = ledger
+        try ledger.removeBankPeriod(original.statements[0])
+        XCTAssertFalse(ledger.hasImported("A"))
+        XCTAssertTrue(ledger.hasImported("B"))
+        XCTAssertEqual(ledger.statements, [original.statements[1]])
+        XCTAssertEqual(try ledger.recoverBanks(from: original), 1)
+        XCTAssertThrowsError(try ledger.recoverBanks(from: original))
+        XCTAssertEqual(ledger.statements.count, 2)
+    }
+}
+
+extension StatementCoverageTests {
+    func testUndoRestoresOnlyMatchingInterimCloses() throws {
+        var ledger = Ledger()
+        for end in ["15","31"] {
+            _ = try ledger.add(Statement(accountID: "A", accountLabel: "Bank", start: "2026-07-01",
+                                         end: "2026-07-" + end, openingCents: 50, closingCents: 50, transactions: []))
+        }
+        let backup = ledger
+        XCTAssertEqual(backup.cashSnapshots.count, 2)
+        try ledger.removeBankPeriod(backup.statements[0])
+        XCTAssertTrue(ledger.cashSnapshots.isEmpty)
+        XCTAssertEqual(try ledger.recoverBanks(from: backup), 1)
+        XCTAssertEqual(ledger.cashSnapshots, backup.cashSnapshots)
+    }
+}

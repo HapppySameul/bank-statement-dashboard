@@ -23,6 +23,7 @@ struct DashboardScreen: View {
     @State private var pendingScan: String?
     @State private var isPickingFiles = false
     @State private var isPickingFolder = false
+    @State private var recovery = false
     @State private var managingPasswords = false
     @State private var showingReview = false
     @State private var categorising = false
@@ -166,6 +167,9 @@ struct DashboardScreen: View {
     private var statements: some View {
         List {
             Section("Import") { importActions }
+            if store.sample == nil {
+                Button("Manage bank statements & backups") { recovery = true }
+            }
             if report?.key == reportKey {
                 Section("Reports") {
                     Button { select(.income) } label: {
@@ -321,6 +325,12 @@ struct DashboardScreen: View {
                         .font(.footnote)
                         .padding()
                 }
+                if panel == nil && page == .overview && store.hasStatements && store.sample == nil && source == .device {
+                    Button { isPickingFiles = true } label: {
+                        Label("Import PDFs", systemImage: "doc.badge.plus").frame(maxWidth: .infinity)
+                    }.buttonStyle(.borderedProminent).padding(.horizontal)
+                    .disabled(store.isImporting || store.storageError != nil)
+                }
                 ZStack {
                     if panel == nil || reportKey != .empty {
                         dashboard
@@ -348,6 +358,7 @@ struct DashboardScreen: View {
                 navigation
             }
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $recovery) { BankRecovery(store: store) }
             .sheet(isPresented: $showingCurrency) {
                 CurrencyPicker(code: $displayCode, table: $rates)
             }
@@ -712,6 +723,89 @@ private struct DashboardWebView: UIViewRepresentable {
             share.popoverPresentationController?.sourceView = web
             share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: directory) }
             presenter.present(share, animated: true)
+        }
+    }
+}
+
+private struct BankFile: FileDocument {
+    static var readableContentTypes: [UTType] { [.data] }
+    let data: Data
+    init(_ data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { throw ImportError.unreadable }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
+private struct BankRecovery: View {
+    @ObservedObject var store: LedgerStore
+    @Environment(\.dismiss) var dismiss
+    @State private var removing: Statement?
+    @State private var backup: Ledger?
+    @State private var revision = 0
+    @State private var file: BankFile?
+    @State private var exporting = false
+    @State private var importing = false
+    @State private var message = ""
+
+    private func perform(_ work: () throws -> Void) {
+        do { try work() }
+        catch { message = "Could not complete this action. Check the backup, unlock the device and check for overlapping or unchanged periods." }
+    }
+
+    private func preview(_ url: URL?) {
+        backup = nil
+        message = ""
+        perform {
+            backup = try store.previewRecovery(url)
+            revision = store.ledgerRevision
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Recovery") {
+                    Text("Encrypted ledger exports open only in this app installation. Save to On My iPhone. Restore adds missing bank periods only. Brokerage, rules and reviews stay unchanged.")
+                    Button("Export encrypted ledger") {
+                        perform { file = BankFile(try store.bankBackup()); exporting = true }
+                    }.disabled(store.ledger.statements.isEmpty)
+                    Button("Preview saved backup") { importing = true }
+                    Button("Preview last removal") { preview(nil) }
+                    if let backup {
+                        let missing = backup.statements.filter { !store.ledger.statements.contains($0) }
+                        ForEach(missing) { s in
+                            Text("\(s.accountLabel) · \(s.start) – \(s.end) · \(s.transactions.count) transactions")
+                        }
+                        Button("Restore \(missing.count) missing periods") {
+                            perform { try store.restoreMissing(backup, revision: revision); dismiss() }
+                        }.disabled(revision != store.ledgerRevision)
+                    }
+                    if !message.isEmpty { Text(message) }
+                }
+                Section("Remove or correct a bank statement") {
+                    ForEach(store.ledger.statements) { s in
+                        let ambiguous = store.ledger.statements.filter { $0.accountLabel == s.accountLabel && $0.start == s.start && $0.end == s.end }.count > 1
+                        Button("\(s.accountLabel) · \(s.start) – \(s.end)" + (ambiguous ? " · Ambiguous account" : "")) { removing = s }
+                            .disabled(ambiguous)
+                    }
+                }
+            }
+            .disabled(store.isImporting || store.storageError != nil)
+            .navigationTitle("Bank statements")
+            .toolbar { Button("Done") { dismiss() } }
+            .confirmationDialog("Remove bank period?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { s in
+                Button("Remove period", role: .destructive) {
+                    perform { try store.removePeriod(s); backup = nil; message = "Period removed. Import a corrected PDF or preview last removal." }
+                }
+            } message: { s in
+                Text("\(s.accountLabel) · \(s.start) – \(s.end)\nRemoves \(s.transactions.count) transactions and period balances. Other statements and rules stay. This replaces the previous undo backup.")
+            }
+            .fileExporter(isPresented: $exporting, document: file, contentType: .data, defaultFilename: "Ledger.bank") { result in
+                file = nil
+                if case .failure = result { message = "Export failed." }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+                if case .success(let url) = result { preview(url) }
+            }
         }
     }
 }
