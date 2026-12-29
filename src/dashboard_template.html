@@ -1062,7 +1062,10 @@
       return result;
     };
     let balanceHistory = buildBalanceHistory();
-    function coverageFor({start=firstDate,end=lastDate}) {
+    function coverageFor({start,end}) {
+      start=start||firstDate;
+      end=end||lastDate;
+      if(!start || !end || start>end || addDays(start,0)!==start || addDays(end,0)!==end) return 'Unobserved';
       const banks=selectedBanks();
       let observed=false, complete=banks.length>0;
       for(const account of banks) {
@@ -1080,7 +1083,10 @@
     function monthCoverage(month) {
       const start=month+'-01', d=parseDate(start);
       d.setMonth(d.getMonth()+1);
-      return coverageFor({start,end:addDays(localDate(d),-1)});
+      const end=addDays(localDate(d),-1), range=currentRange();
+      const a=range.start>start?range.start:start, b=range.end && range.end<end?range.end:end;
+      const status=coverageFor({start:a,end:b});
+      return status==='Verified complete' && (a!==start || b!==end)?'Partial':status;
     }
     function balanceAt(account,day) {
       let value=null;
@@ -1340,7 +1346,7 @@
         return {category,value,count:items.filter(row=>row.flow==='expense').length,share:total?value/total:0,prior:prior?(prior[category]||0):null,top:Object.entries(merchantSpend).sort((a,b)=>b[1]-a[1])[0]?.[0]||''};
       }).sort((a,b)=>b.value-a.value);
       const change=row => { if (row.prior===null) return '<td class="num">–</td>'; if (Math.abs(row.prior)<0.005) return '<td class="num"><span class="badge">New</span></td>'; const diff=(row.value-row.prior)/Math.abs(row.prior); return `<td class="num"><span class="delta ${diff>0.005?'bad':diff<-0.005?'good':'flat'}">${diff>0?'▲':diff<0?'▼':''} ${Math.abs(diff*100).toFixed(1)}%</span></td>`; };
-      byId('categoryBody').innerHTML=body.map(row=>`<tr><td><span class="swatch" style="background:${categoryColor(row.category)}"></span><button type="button" class="link drill-link" data-drill="spend|${esc(row.category)}" data-month="">${esc(row.category)}</button></td>${moneyCell(row.value)}<td class="num">${(row.share*100).toFixed(1)}%</td>${row.prior===null?'<td class="num">–</td>':moneyCell(row.prior)}${change(row)}${moneyCell(row.value/months)}<td class="num">${integer.format(row.count)}</td><td>${esc(row.top)}</td></tr>`).join('') + (body.length ? `<tr class="subtotal"><td>Total spending</td>${moneyCell(total)}<td class="num">100.0%</td>${prior?moneyCell(Object.values(prior).reduce(addSource,0)):'<td class="num">–</td>'}<td></td>${moneyCell(total/months)}<td class="num">${integer.format(body.reduce((t,row)=>t+row.count,0))}</td><td></td></tr>` : '<tr><td colspan="8" class="empty">No spending matches the filters.</td></tr>');
+      byId('categoryBody').innerHTML=body.map(row=>`<tr><td><span class="swatch" style="background:${categoryColor(row.category)}"></span><button type="button" class="link drill-link" data-drill="spend|${esc(row.category)}" data-month="">${esc(row.category)}</button></td>${moneyCell(row.value)}<td class="num">${(row.share*100).toFixed(1)}%</td>${row.prior===null?'<td class="num">–</td>':moneyCell(row.prior)}${change(row)}${monthsIn(range).every(m=>monthCoverage(m)==='Verified complete')?moneyCell(row.value/months):'<td class="num">–</td>'}<td class="num">${integer.format(row.count)}</td><td>${esc(row.top)}</td></tr>`).join('') + (body.length ? `<tr class="subtotal"><td>Total spending</td>${moneyCell(total)}<td class="num">100.0%</td>${prior?moneyCell(Object.values(prior).reduce(addSource,0)):'<td class="num">–</td>'}<td></td>${monthsIn(range).every(m=>monthCoverage(m)==='Verified complete')?moneyCell(total/months):'<td class="num">–</td>'}<td class="num">${integer.format(body.reduce((t,row)=>t+row.count,0))}</td><td></td></tr>` : '<tr><td colspan="8" class="empty">No spending matches the filters.</td></tr>');
     }
 
     function renderRecurring(rows, range) {
@@ -1811,11 +1817,14 @@
     }
     function exportStatement() {
       if (!lastStatement) return;
-      const {months, sections, rowTotal, count}=lastStatement, out=[['Line item', ...months.map(fmtMonth), 'Total', 'Monthly avg']];
+      const {months, sections, rowTotal, count}=lastStatement, out=[['Line item', ...months.map(m=>fmtMonth(m)+" · "+monthCoverage(m)), 'Total', 'Monthly avg']];
+      const full=months.every(m=>monthCoverage(m)==='Verified complete');
+      const amounts=line=>[...months.map(m=>monthCoverage(m)==='Verified complete'?(line[m]||0).toFixed(2):''),
+        full?rowTotal(line).toFixed(2):'',full?(rowTotal(line)/count).toFixed(2):''];
       sections.forEach(([heading, lines]) => {
-        if (lines.length===1 && lines[0][0]==='') { const line=lines[0][1]; out.push([heading, ...months.map(m=>(line[m]||0).toFixed(2)), rowTotal(line).toFixed(2), (rowTotal(line)/count).toFixed(2)]); return; }
+        if (lines.length===1 && lines[0][0]==='') { const line=lines[0][1]; out.push([heading, ...amounts(line)]); return; }
         out.push([heading]);
-        lines.forEach(([label,line]) => out.push([`  ${label}`, ...months.map(m=>(line[m]||0).toFixed(2)), rowTotal(line).toFixed(2), (rowTotal(line)/count).toFixed(2)]));
+        lines.forEach(([label,line]) => out.push([`  ${label}`, ...amounts(line)]));
       });
       downloadCsv(`income_statement${rangeSuffix()}.csv`, out);
     }
@@ -2145,6 +2154,11 @@
       });
     }
     function drillFromTable(drill, month) {
+      const status=month?monthCoverage(month):coverageFor(currentRange());
+      if(status!=='Verified complete' && /^(month|net)\|/.test(drill)) {
+        openSheet({title:status,subtitle:'Imported transactions only',rows:currentRows.filter(r=>!month||r.month===month),facts:[['Savings','Unavailable']]});
+        return;
+      }
       const [kind, ...rest]=drill.split('|'), label=rest.join('|');
       const inMonth=row=>!month || row.month===month;
       const when=month ? fmtMonth(month) : 'Selected period';
@@ -2298,7 +2312,7 @@
         byId('netWorthCash').textContent=currency.format(latest.cash);
         byId('netWorthInvested').textContent=currency.format(latest.investments);
       }
-      const rows=[...(netWorth.holdings||[]), ...latest.nativeCashAccounts.map(row=>({
+      const rows=[...(netWorth.holdings||[]), ...(netWorth.latestCashAccounts||latest.nativeCashAccounts).map(row=>({
         symbol:'Cash', account:row.name, priceDate:row.date, statementValue:row.value, currency:'AUD'
       }))];
       const hasConversion=displayCurrency!=='AUD'||rows.some(row=>row.currency!=='AUD');
@@ -2783,7 +2797,9 @@
       bindWorthCharts();
       linkRecords('holdingsBody');
       linkRecords('investmentStatementBody');
-      const range=currentRange(), prior=priorRange(range), rows=filteredRows(range), priorRows=prior ? filteredRows(prior) : null;
+      const range=currentRange(), candidate=priorRange(range);
+      const prior=candidate && coverageFor(range)==='Verified complete' && coverageFor(candidate)==='Verified complete'?candidate:null;
+      const rows=filteredRows(range), priorRows=prior ? filteredRows(prior) : null;
       currentRows=rows; renderChips();
       renderKpis(rows, priorRows, range, prior); renderCharts(rows, range); renderIncomeStatement(rows, range); renderCategoryTable(rows, priorRows, range); renderOverviewCards(rows, priorRows, renderRecurring(rows, range), range); renderTransfers(rows); renderAccounts(range); renderQuality(rows); renderTransactions(rows); refreshRound();
       byId('categoryBody').querySelectorAll('tr').forEach(tr=>{

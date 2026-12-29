@@ -106,7 +106,12 @@ enum StatementValuations {
                  "currency": "AUD", "closing_balance": dollars($0.cents), "reconciled": !failed.contains($0)]
             }
         }
-        return ["available": true, "bankCandidates": bankCandidates, "valuationSource": "statements", "months": months, "asOf": last,
+        let latestCash = bankAccounts.keys.sorted().compactMap { key -> [String: Any]? in
+            guard let rows = bankAccounts[key], let last = rows.max(by: { $0.date < $1.date }),
+                  !failed.contains(last), !rows.contains(where: { $0.date == last.date && $0.cents != last.cents }) else { return nil }
+            return ["name": last.name, "value": dollars(last.cents), "date": last.date]
+        }
+        return ["available": true, "latestCashAccounts": latestCash, "bankCandidates": bankCandidates, "valuationSource": "statements", "months": months, "asOf": last,
                 "investmentStatements": registered, "holdings": holdings, "problems": problems]
     }
 

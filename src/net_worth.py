@@ -199,8 +199,13 @@ def month_ends(first: str, last: str) -> List[str]:
 def bank_balances(transactions: pd.DataFrame, statements: List[Dict[str, object]]) -> Dict[str, List[Tuple[str, float]]]:
     """Daily end-of-day balance points per bank account, rebuilt from each statement."""
     by_period: Dict[Tuple[str, str, str], Dict[str, float]] = {}
+    counts = {}
+    invalid = set()
+    identities = {}
+    for item in statements:
+        identities.setdefault(str(item["account"]), set()).add(item.get("account_id"))
     if not transactions.empty:
-        frame = transactions.assign(signed_amount=pd.to_numeric(transactions["signed_amount"], errors="coerce").fillna(0.0))
+        frame = transactions.assign(signed_amount=pd.to_numeric(transactions["signed_amount"], errors="coerce"))
         if "account" not in frame:
             account_by_id = {str(item["account_id"]): item["account"] for item in statements if item.get("account_id")}
             account_by_period = {}
@@ -213,13 +218,19 @@ def bank_balances(transactions: pd.DataFrame, statements: List[Dict[str, object]
                 candidates = account_by_period.get((str(row["statement_start"]), str(row["statement_end"])), set())
                 accounts.append(account or (next(iter(candidates)) if len(candidates) == 1 else ""))
             frame["account"] = accounts
+        for account, start, end, day, amount in frame[["account", "statement_start", "statement_end", "date", "signed_amount"]].itertuples(index=False, name=None):
+            key = (str(account), str(start), str(end))
+            counts[key] = counts.get(key, 0) + 1
+            if not str(start) <= str(day) <= str(end) or pd.isna(amount) or abs(amount) == float("inf"):
+                invalid.add(str(account))
         for (account, start, end, day), amount in frame.groupby(["account", "statement_start", "statement_end", "date"])["signed_amount"].sum().items():
             by_period.setdefault((str(account), str(start), str(end)), {})[str(day)] = float(amount)
     points = {str(item["account"]): [] for item in statements}
-    invalid = set()
     for statement in sorted(statements, key=lambda item: str(item.get("statement_start"))):
         name = str(statement["account"])
-        if (statement.get("reconciled") is not True or
+        key = (name, str(statement["statement_start"]), str(statement["statement_end"]))
+        if (len(identities[name]) != 1 or statement.get("reconciled") is not True or
+                statement.get("transaction_count", counts.get(key, 0)) != counts.get(key, 0) or
                 (statement.get("currency") or statement.get("account_currency")) != "AUD" or
                 any(statement.get(k) not in (None, "AUD") for k in ("currency", "account_currency")) or
                 statement.get("closing_balance") in (None, "") or

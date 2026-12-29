@@ -100,6 +100,7 @@ console.log('Statement coverage and August aggregation passed');
 }
 
 {
+  const currentRange=()=>({}), firstDate='2026-07-01', lastDate='2026-08-31';
   const accounts=['A','B'], transactions=[];
   const statements=[{...row('2026-07-01','2026-07-31'),account:'A'},
     {...row('2026-08-01','2026-08-31'),account:'B'}].map(r=>({...r,currency:'AUD',opening_balance:5,closing_balance:5}));

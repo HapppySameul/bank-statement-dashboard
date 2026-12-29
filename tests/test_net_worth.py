@@ -192,3 +192,11 @@ def test_bank_verification_and_as_of():
     bank = bank_balances(pd.DataFrame(), [july, august])
     result = build_net_worth(None, {}, bank, "2026-08-31")
     assert not result["available"] and not result["months"]
+
+
+def test_ambiguous_bank_identity_and_missing_activity():
+    item = dict(account="Masked", account_id="A", statement_start="2026-07-01", statement_end="2026-07-31",
+                opening_balance=5, closing_balance=5, currency="AUD", reconciled=True)
+    other = dict(item, account_id="B", statement_start="2026-08-01", statement_end="2026-08-31")
+    for rows in [[item, other], [dict(item, transaction_count=2)]]:
+        assert not bank_balances(pd.DataFrame(), rows)["Masked"]
