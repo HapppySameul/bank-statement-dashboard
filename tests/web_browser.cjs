@@ -32,11 +32,11 @@ const {chromium}=require('playwright');
   const tab=name=>click('.nav a[aria-label="'+name+'"]');
   await p.goto(url);
   assert.deepEqual(await p.locator('.nav a').evaluateAll(links=>links.map(a=>a.ariaLabel)),
-    ['Overview','Accounts','Statements','Review','Settings']);
+    ['Overview','Wealth','Accounts','Statements','Review','Settings']);
   assert.equal(await p.locator('link[rel=icon]').count(),1);
   for(const width of [320,390,768,1280]) {
     await p.setViewportSize({width,height:840});
-    for(const name of ['Accounts','Statements','Settings','Review','Overview']) {
+    for(const name of ['Wealth','Accounts','Statements','Settings','Review','Overview']) {
       await tab(name);
       await p.waitForFunction(name=>document.querySelector('.nav a.active')?.ariaLabel===name,name);
       await p.waitForTimeout(370);

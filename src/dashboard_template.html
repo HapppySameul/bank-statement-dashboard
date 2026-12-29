@@ -258,12 +258,17 @@
     .badge.ok { color:var(--good); background:var(--good-bg); }
     .badge.bad { color:var(--bad); background:var(--bad-bg); }
     .swatch { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:8px; vertical-align:-1px; }
-    .accounts { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:18px; margin-bottom:18px; }
-    .account-card { padding:20px 22px; }
-    .account-card h3 { display:flex; align-items:center; font-size:1rem; }
-    .account-card .balance { font-size:1.9rem; font-weight:600; letter-spacing:-.035em; margin:8px 0 2px; font-variant-numeric:tabular-nums; }
-    .account-card dl { display:grid; grid-template-columns:auto 1fr; gap:6px 12px; margin:14px 0 0; font-size:.84rem; }
-    .account-card dt { color:var(--ink-3); } .account-card dd { margin:0; text-align:right; }
+    .accounts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:16px; margin:12px 0; align-items:start; }
+    .card.account-card { min-width:0; padding:6px; overflow-wrap:anywhere; }
+    .account-card .wallet { width:100%; gap:8px; }
+    .account-card .chipmark,.account-card svg { flex:none; }
+    .account-card .coverage { padding:14px 14px 4px; font-size:.84rem; }
+    .account-card .periods { display:flex; height:6px; margin:8px 0; border-radius:6px; overflow:hidden; }
+    .periods i { background:var(--good); min-width:3px; }
+    .periods b { min-width:8px; background:var(--warn-bg); border-inline:2px solid var(--warn); }
+    .account-card .gap { color:var(--warn); font-weight:600; }
+    .account-card details.alert { background:transparent; color:var(--ink-2); padding:0; line-height:1.55; }
+    .account-card summary { cursor:pointer; padding:12px 0; font-weight:600; }
     .alerts { display:grid; gap:8px; margin-bottom:18px; }
     .nw-hero[hidden] { display:none; }
     .nw-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:18px; margin-bottom:18px; }
@@ -781,7 +786,6 @@
       <section id="accounts" class="page-section">
         <div class="section-title"><h2>Accounts &amp; reconciliation</h2><p id="qualitySummary"></p></div>
         <div id="coverageAlerts" class="alerts"></div>
-        <div id="accountCards" class="accounts"></div>
         <div class="card chart-card"><div class="card-head"><div><h2>Account balance</h2><p>Daily balance rebuilt from each statement</p></div></div><div id="balanceChart" class="chart" aria-label="Account balance history"></div></div>
         <div class="card section">
           <div class="card-head"><div><h2>Statement register</h2><p>Every imported statement period, checked against its printed balances</p></div></div>
@@ -1384,9 +1388,9 @@
       };
     }
 
-    function openAccount(account,balance) {
+    function openAccount(account,balance,label='Balance') {
       const rows=currentRows.filter(row=>row.account===account);
-      openSheet({title:account,subtitle:'Selected period',rows,summary:true,extraStat:['Balance',balance]});
+      openSheet({title:account,subtitle:'Selected period',rows,summary:true,extraStat:[label,balance]});
     }
 
     function renderTransfers(rows) {
@@ -1415,7 +1419,7 @@
         const {statement_start:a,statement_end:b}=row;
         if (!valid(a)||!valid(b)||a>b) { invalid++; continue; }
         const key=a+'/'+b, prior=periods.get(key);
-        const same=!prior || ['opening_balance','closing_balance','computed_debits','computed_credits','transaction_count','closing_value','balance_difference','currency']
+        const same=!prior || ['opening_balance','closing_balance','computed_debits','computed_credits','transaction_count','closing_value','balance_difference','currency','account_currency']
           .every(field=>prior[field]===row[field]);
         // Conflicting copies cannot establish an authoritative balance.
         if (!same || prior?.conflict) {
@@ -1486,31 +1490,82 @@
       reminder.hidden=!attention.length;
       reminder.firstElementChild.textContent='Check statement coverage · '+attention.map(r=>r.account).join(', ')+' →';
       const alerts=byId('coverageAlerts');
-      alerts.innerHTML=reports.map(r=>`<div class="alert ${r.warnings.length?'warn':'ok'}">
-        <strong>${esc(r.account)} · ${r.ok} of ${r.items.length} reconciled</strong>
-        <div>${r.ranges.map(x=>esc(fmtDay(x.start)+' – '+fmtDay(x.end))).join('<br>')}</div>
-        <div>${esc(r.edges)}</div>
-        ${r.warnings.map(w=>`<div>${esc(w)}</div>`).join('')}</div>`).join('');
+      function wallet(r,index) {
+        const {account,items,broker,ok,warnings,gaps}=r;
+        const sorted=[...items].sort((a,b)=>a.statement_end.localeCompare(b.statement_end));
+        const latest=sorted.at(-1);
+        const verified=sorted.filter(x=>x.reconciled);
+        const lastCheck=verified.at(-1)?.statement_end;
+        const codeFor=x=>broker ? x?.currency : x?.account_currency ?? x?.currency ?? 'AUD';
+        const code=codeFor(latest);
+        const amount=x=>broker ? x.closing_value : x.closing_balance;
+        const uniqueEnd=sorted.length<2 || sorted.at(-2).statement_end!==r.end;
+        const known=latest?.reconciled && uniqueEnd && /^[A-Z]{3}$/.test(code||'') && Number.isFinite(amount(latest));
+        const value=known ? amount(latest) : null;
+        const native=known ? moneyFormat(code,{currencyDisplay:'code'}).format(value) : 'Unknown';
+        const convert=known && code==='AUD' && displayCurrency!==code;
+        const balance=convert ? currency.format(value) : native;
+        const comparable=known && sorted.length>1 && !gaps.length && sorted.every((x,i)=>
+          x.reconciled && codeFor(x)===code && Number.isFinite(amount(x)) &&
+          (!i || (x.statement_start>=sorted[i-1].statement_end && x.statement_end>sorted[i-1].statement_end)));
+        let trend='';
+        if (comparable) {
+          const values=sorted.map(amount), low=Math.min(...values), span=Math.max(...values)-low;
+          const start=Date.parse(sorted[0].statement_end);
+          const points=sorted.map((x,i)=>[3+90*(Date.parse(x.statement_end)-start)/(Date.parse(r.end)-start),
+            span ? 29-26*(values[i]-low)/span : 16]);
+          trend=`<svg width="96" height="32" viewBox="0 0 96 32" role="img" aria-label="${values.length} statement closes, ${values.at(-1)>values[0]?'up':values.at(-1)<values[0]?'down':'unchanged'} overall"><polyline points="${points.join(' ')}" stroke="currentColor" stroke-width="2" fill="none"/>${points.map(([x,y])=>`<circle cx="${x}" cy="${y}" r="2.5" fill="currentColor"/>`).join('')}</svg>`;
+        }
+        const segments=[...r.ranges.map(range=>({...range,covered:true})),
+          ...gaps.map(([start,end])=>({start,end,covered:false}))].sort((a,b)=>a.start.localeCompare(b.start));
+        const meter=segments.map(({start,end,covered})=>{
+          const days=1+(Date.parse(end)-Date.parse(start))/86400000;
+          const checked=covered && items.every(x=>x.statement_end<start || x.statement_start>end || x.reconciled);
+          return covered ? `<i style="flex:${days};background:var(--${checked?'good':'warn'})"></i>` : `<b style="flex:${days}"></b>`;
+        }).join('');
+        const gap=gaps[0];
+        const warning=gap ? 'Possible gap · '+fmtDay(gap[0])+' – '+fmtDay(gap[1]) : warnings[0];
+        const canOpen=!broker && banks.filter(b=>b.account===account).length===1;
+        const tag=canOpen?'button':'div';
+        return `<article class="card account-card">
+          <${tag} ${canOpen?'type="button" data-report="'+reports.indexOf(r)+'"':''} class="wallet ${index||broker?'alt':''}">
+            <span class="row"><span class="name">${esc(account)}</span><span class="chipmark" aria-hidden="true"></span></span>
+            <strong>${esc(balance)}</strong>
+            ${convert?`<span class="row">${esc(native)}</span>`:''}
+            <span class="row"><span>${known?'Reconciled close':'Statement'} · ${esc(fmtDay(r.end)||'Unknown date')}</span>${trend}</span>
+            ${(!known || lastCheck!==r.end) && lastCheck?`<span class="row">Last reconciled · ${esc(fmtDay(lastCheck))}</span>`:''}
+            ${canOpen?'<span class="row">Transactions →</span>':''}
+          </${tag}>
+          <div class="coverage">
+            <span>Coverage · ${ok} of ${items.length} reconciled</span>
+            <div class="periods" aria-hidden="true">${meter}</div>
+            ${warning?`<div class="gap">${esc(warning.split('. Check')[0])}</div>`:''}
+            <details class="alert ${warnings.length?'warn':'ok'}"><summary>Statement details${warnings.length?' · '+warnings.length+' to check':''}</summary>
+              ${esc(r.edges)}
+              ${warnings.map(w=>`<div>${esc(w)}</div>`).join('')}
+              ${sorted.map(x=>`<div>${esc(fmtDay(x.statement_start)+' – '+fmtDay(x.statement_end))} · ${x.reconciled?'Reconciled':'Check'}</div>`).join('')}
+            </details>
+          </div></article>`;
+      }
+      alerts.innerHTML=[banks,reports.filter(r=>r.broker)].map((group,i)=>group.length?
+        `<section><h3>${i?'Brokerage':'Bank'} · ${group.length}</h3><div class="accounts">${group.map(wallet).join('')}</div></section>`:'').join('') ||
+        '<p>No statement balances are available yet.</p>';
+      alerts.querySelectorAll('[data-report]').forEach(button=>button.onclick=()=>{
+        const report=reports[Number(button.dataset.report)];
+        openAccount(report.account,button.querySelector('strong').textContent,report.end?'Close · '+fmtDay(report.end):'Close');
+      });
       if (attention.length && nativeDashboard && window.canImportStatements) {
         const button=document.createElement('button');
         button.textContent='Import statement PDFs';
         button.onclick=()=>nativeDashboard.postMessage({action:'importStatements'});
         alerts.prepend(button);
       }
-      byId('accountCards').innerHTML=banks.filter(r=>r.items.length).map(({account,items,ok,start:startDate,end:endDate})=>{
-        const latest=items.find(row=>row.statement_end===endDate), balance=items.some(r=>r.conflict) ? null : balanceAt(account,end) ?? null;
-        return `<div class="card account-card"><h3><span class="swatch" style="background:${accountColor(account)}"></span>${esc(account)}</h3><div class="balance">${balance===null?'–':currency.format(balance)}</div><p>Balance as at ${esc(fmtDay(end))}</p><dl><dt>Statements</dt><dd>${integer.format(items.length)}</dd><dt>Reconciled</dt><dd><span class="badge ${ok===items.length?'ok':'warn'}">${ok} / ${items.length}</span></dd><dt>First to latest</dt><dd>${esc(fmtDay(startDate))} – ${esc(fmtDay(endDate))}</dd><dt>Latest closing</dt><dd>${latest.closing_balance===null||latest.closing_balance===undefined?'–':esc(currency.format(Number(latest.closing_balance)))}</dd></dl></div>`;
-      }).join('') || '<div class="card account-card"><p>No statement balances are available yet.</p></div>';
-      byId('accountCards').querySelectorAll('h3').forEach(heading=>{
-        const card=heading.closest('.account-card');
-        makeClickable(card,()=>openAccount(heading.textContent,card.querySelector('.balance').textContent));
-      });
       const shown=list.filter(row=>row.statement_end>=start && row.statement_start<=end).sort((a,b)=>String(b.statement_start).localeCompare(String(a.statement_start))||String(a.account).localeCompare(String(b.account)));
       const value=v => v===null||v===undefined||v==='' ? '<td class="num">–</td>' : moneyCell(Number(v));
       byId('registerBody').innerHTML=shown.map(row=>`<tr><td><span class="swatch" style="background:${accountColor(row.account)}"></span>${esc(row.account)}</td><td>${esc(fmtDay(row.statement_start))} – ${esc(fmtDay(row.statement_end))}</td>${value(row.opening_balance)}${value(row.computed_credits)}${value(row.computed_debits)}${value(row.closing_balance)}${value(row.balance_difference)}<td class="num">${row.conflict?'–':integer.format(Number(row.transaction_count||0))}</td><td><span class="badge ${row.reconciled?'ok':'bad'}">${row.reconciled?'✓ Reconciled':'✕ Not reconciled'}</span></td></tr>`).join('') || '<tr><td colspan="9" class="empty">No statements overlap the selected dates.</td></tr>';
       byId('registerBody').querySelectorAll('tr').forEach((tr,index)=>{
         const statement=shown[index];
-        if (!statement) return;
+        if (!statement || banks.filter(b=>b.account===statement.account).length!==1) return;
         makeClickable(tr,()=>{
           const rows=transactions.filter(row=>row.account===statement.account && row.date>=statement.statement_start && row.date<=statement.statement_end);
           openSheet({title:statement.account,subtitle:tr.cells[1].textContent,rows,extraStat:['Closing',tr.cells[5].textContent]});

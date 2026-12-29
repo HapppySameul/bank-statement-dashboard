@@ -5,6 +5,7 @@ final class CoverageUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-CoverageFixture"]
         app.launch()
+        XCTAssertTrue(app.buttons["Import PDFs"].waitForExistence(timeout: 10))
         app.buttons["Explore sample"].tap()
         let accounts = app.buttons["Accounts"]
         XCTAssertTrue(accounts.waitForExistence(timeout: 30))
@@ -13,6 +14,14 @@ final class CoverageUITests: XCTestCase {
             let match = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
             XCTAssertTrue(match.waitForExistence(timeout: 8), label)
         }
+        let snapshot = XCTAttachment(screenshot: app.screenshot())
+        snapshot.name = "Synthetic statement gap"
+        snapshot.lifetime = .keepAlways
+        add(snapshot)
+        let bank = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Sample bank")).firstMatch
+        XCTAssertTrue(bank.waitForExistence(timeout: 5))
+        bank.tap()
+        XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Close ·")).firstMatch.waitForExistence(timeout: 5))
     }
 }
 

@@ -59,8 +59,10 @@ console.log('Statement coverage and August aggregation passed');
     const window={canImportStatements:true}, document={createElement:()=>({})};
     const nativeDashboard={postMessage:message=>actions.push(message)};
     const netWorth={}, accountColor=()=>'', esc=String, integer={format:String};
-    const balanceAt=()=>null, moneyCell=String;
-    const selectedStatements=()=>[a,b].map(x=>({...x,account:'Bank',coverage_id:0}))
+    const moneyCell=String, displayCurrency='EUR';
+    const moneyFormat=(code,extra)=>new Intl.NumberFormat('en-AU',{style:'currency',currency:code,...extra});
+    const currency={format:n=>'€'+(n*2).toFixed(2)};
+    let selectedStatements=()=>[a,b].map(x=>({...x,account:'Bank',coverage_id:0}))
         .concat({...bridge,account:'Bank',coverage_id:1});
     const statementCoverage=coverage;
     const render=eval(block('function renderAccounts','function renderQuality')+'renderAccounts');
@@ -70,5 +72,28 @@ console.log('Statement coverage and August aggregation passed');
     assert.equal(actions.length,0);
     nodes.coverageAlerts.button.onclick();
     assert.deepEqual(actions,[{action:'importStatements'}]);
+    const cards=(rows,brokers=[])=>{
+        selectedStatements=()=>rows.map(x=>({account:'Bank',...x}));
+        netWorth.investmentStatements=brokers;
+        render({start:'2026-01-01',end:'2026-12-31'});
+        return nodes.coverageAlerts.innerHTML.replaceAll('\u00a0',' ');
+    };
+    const first={...a,closing_balance:20}, next={...bridge,closing_balance:30};
+    assert.match(cards([]),/No statement balances/);
+    assert.match(cards([first,next,next]),/2 statement closes/);
+    assert.match(cards([first,next]),/€60.00/);
+    assert.match(cards([first,next]),/AUD 30.00/);
+    assert.doesNotMatch(cards([first,{...b,closing_balance:35}]),/<svg/);
+    assert.doesNotMatch(cards([first,{...next,account_currency:'USD'}]),/<svg/);
+    assert.match(cards([{...first,account_currency:'USD',closing_balance:0}]),/USD 0.00/);
+    assert.match(cards([first,{...first,closing_balance:25}]),/<strong>Unknown/);
+    assert.match(cards([{...first,account_opened:'2026-05-01'}]),/<b style=/);
+    assert.match(cards([{...first,reconciled:false}]),/background:var\(--warn/);
+    assert.match(cards([first,{...next,reconciled:false}]),/Last reconciled · 2026-07-29/);
+    const broker={...a,account_label:'Bank',currency:'USD',closing_value:500};
+    const both=cards([first],[broker]);
+    assert.equal(both.match(/<article/g).length,2);
+    assert.match(both,/USD 500.00/);
+    assert.match(cards([],[{...broker,currency:null}]),/<strong>Unknown/);
     console.log('Account isolation, reminder and import action passed');
 }
