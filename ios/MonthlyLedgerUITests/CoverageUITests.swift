@@ -22,8 +22,8 @@ extension CoverageUITests {
         app.launchArguments = ["-CoverageFixture"]
         app.launch()
         app.buttons["Explore sample"].tap()
-        XCTAssertTrue(app.buttons["Accounts"].waitForExistence(timeout: 30))
-        app.buttons["Accounts"].tap()
+        XCTAssertTrue(app.buttons["Wealth"].waitForExistence(timeout: 30))
+        app.buttons["Wealth"].tap()
         let web = app.webViews.firstMatch
         func item(_ label: String) -> XCUIElement {
             web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
@@ -38,5 +38,55 @@ extension CoverageUITests {
         field.typeText(#"{"version":1,"as_of":"2026-01-01","source":"Test","fx":{"source":"Test","as_of":"2026-01-01","aud_per_unit":{"AUD":1}},"accounts":[{"broker":"Sample","currency":"AUD","account_value":123}]}"#)
         web.buttons["Preview snapshot"].tap()
         XCTAssertTrue(item("AUD 123.00").waitForExistence(timeout: 5))
+    }
+}
+
+extension CoverageUITests {
+    @MainActor func testWealthTimeline() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CoverageFixture"]
+        app.launch()
+        app.buttons["Wealth"].tap()
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.buttons["Scan screenshots"].waitForExistence(timeout: 30))
+        app.buttons["Overview"].tap()
+        XCTAssertTrue(app.buttons["Explore sample"].waitForExistence(timeout: 10))
+        app.buttons["Explore sample"].tap()
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 30))
+        app.buttons["Wealth"].tap()
+        let week = web.switches["1W"]
+        XCTAssertTrue(week.waitForExistence(timeout: 12))
+        for _ in 0..<6 where !week.isHittable { web.swipeUp(velocity: .slow) }
+        week.tap()
+        func text(_ value: String) -> Bool {
+            web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", value)).firstMatch.waitForExistence(timeout: 5)
+        }
+        XCTAssertTrue(text("Only one observation"))
+        web.switches["MAX"].tap()
+        XCTAssertTrue(text("Tracked balance change"))
+    }
+
+    @MainActor func testPhotoReview() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "LedgerOCR-Synthetic",
+                          "Use only the isolated simulator seeded with the synthetic IBKR screenshot")
+        let app = XCUIApplication()
+        app.launchArguments = ["-CoverageFixture"]
+        app.launch()
+        app.buttons["Explore sample"].tap()
+        XCTAssertTrue(app.buttons["Wealth"].waitForExistence(timeout: 30))
+        app.buttons["Wealth"].tap()
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.buttons["Scan screenshots"].waitForExistence(timeout: 30))
+        web.buttons["Scan screenshots"].tap()
+        app.buttons["Choose screenshots"].tap()
+        let picker = app.buttons["Photos"]
+        _ = picker.waitForExistence(timeout: 12)
+        sleep(4)
+        // Isolated iPhone 18 Pro, synthetic screenshot first in the photo grid.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.43)).tap()
+        sleep(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.16)).tap()
+        XCTAssertTrue(app.textFields["Account total"].waitForExistence(timeout: 35))
+        XCTAssertEqual(app.textFields["Account total"].value as? String, "1234.56")
     }
 }

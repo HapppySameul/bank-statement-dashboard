@@ -26,7 +26,13 @@ def test_local_snapshot(tmp_path):
     (async()=>{
       const check=(ok,label)=>{if(!ok)throw Error(label)};
       const el=id=>document.getElementById('brokerage'+id);
+      check(roundBasisPoints(-5000n)===-1 && roundBasisPoints(5000n)===1,'rounding');
       const day='2026-01-31';
+      const dates=['2025-12-31','2026-01-01','2026-01-23',day].map(date=>({date}));
+      check(periodRows(dates,'1W').length===1 && periodRows(dates,'YTD').length===3 &&
+        periodRows(dates,'1M').length===4 && periodRows(dates,'MAX').length===4,'period');
+      check(groupAllocation([{sleeve:'A',cents:99},{sleeve:'A',cents:102}],'sleeve')[0][1]===201,'aggregate');
+      check(document.querySelector('.nav a[href="#net-worth"]').textContent.includes('Wealth'),'nav');
       const bank={account:'Bank',statement_end:day,closing_balance:15,coverage_id:1};
       const other={...bank,coverage_id:2}, conflict={...bank,closing_balance:16};
       for(const rows of [[bank,conflict,other],[conflict,other,bank]]) {
@@ -45,7 +51,8 @@ def test_local_snapshot(tmp_path):
         el('Text').dispatchEvent(new Event('input'));
         await el('Review').onclick();
       };
-      for(const bad of [{...doc,accounts:[account,account]},{...doc,fx:null},
+      for(const bad of [{...doc,accounts:[{...account,broker:'IBKR'},{...account,broker:'Interactive Brokers'}]},
+          {...doc,accounts:[account,account]},{...doc,fx:null},
           {...doc,as_of:'2026-02-31'},{...doc,accounts:[{...account,account_value:null}]}]) {
         await review(bad);
         check(el('Apply').hidden,'invalid input');
@@ -67,6 +74,17 @@ def test_local_snapshot(tmp_path):
       const current=()=>el('Current').textContent;
       check(current().includes('Brokerage only') && current().includes('AUD 15.02') &&
         current().includes('Existing → Demo') && !current().includes('999'),'file and replacement');
+      const missing={...account,holdings:null,reported_market_value:8.01};
+      check(brokeragePreview({...doc,accounts:[missing]},[]).includes('Captured positions unknown · Residual 0.00'),'unknown positions');
+      const fields=document.querySelectorAll('#allocationPlan input');
+      fields[0].value='100';fields[1].value='-50';
+      fields[1].dispatchEvent(new Event('input'));
+      check(document.getElementById('allocationResult').textContent.includes('Result AUD 5.25'),'shock');
+      await review({...doc,accounts:[{...account,broker:'Other'}]});
+      el('Preview').querySelector('select').selectedIndex=1;
+      el('Preview').querySelectorAll('input')[1].checked=true;
+      el('Apply').click();
+      check(current().includes('Demo') && !current().includes('Other'),'partial guard');
       account.account_value=20;
       await review(doc); confirm();
       check(current().includes('AUD 30.00'),'paste');

@@ -3,6 +3,13 @@ import PDFKit
 import Vision
 
 enum ScannedStatement {
+    static func literalRequest() -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        return request
+    }
+
     // Vision runs locally. Request literal text, not autocorrected financial
     // tokens. An uncertain number stops reconciliation rather than changing it.
     static func lines(_ page: PDFPage, number: Int) throws -> [PDFStatementLayout.Line] {
@@ -17,9 +24,7 @@ enum ScannedStatement {
         let source = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil)
         #endif
         guard let source else { throw ImportError.noText(number) }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
+        let request = literalRequest()
         request.recognitionLanguages = ["en-AU", "en-US"]
         do { try VNImageRequestHandler(cgImage: source, options: [:]).perform([request]) }
         catch { throw ImportError.noText(number) }

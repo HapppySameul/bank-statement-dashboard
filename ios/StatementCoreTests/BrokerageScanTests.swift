@@ -1,0 +1,107 @@
+import XCTest
+@testable import StatementCore
+#if os(macOS)
+import AppKit
+#endif
+
+final class BrokerageScanTests: XCTestCase {
+    let layouts = [
+        [["IBKR"],["Net Liquidation","1234.56"],["Cash","34.56"],["Ticker","Qty","Mkt Value","P&L"],["MSFT","12","1200.00","91.23"]],
+        [["Betashares Direct"],["Portfolio Value","1234.56"],["Cash","34.56"],["Ticker","Value"],["BGBL","1200.00"]],
+        [["国泰海通"],["总资产","1234.56"],["可用","34.56"],["总市值","1200.00"],["证券代码","市值","回本涨幅"],["600519","1200.00","99.99%"]]
+    ]
+    func parse(_ rows: [[String]]) -> BrokerageScan {
+        BrokerageScan.parse(rows.enumerated().flatMap { i,row in
+            row.enumerated().map { j,text in
+                BrokerageScan.Cell(text: text, box: CGRect(x: 0.02+Double(j)*0.23, y: 0.9-Double(i)*0.09, width: 0.16, height: 0.04))
+            }
+        })
+    }
+    func testGeometry() throws {
+        for (i,rows) in layouts.enumerated() {
+            let scan = parse(rows)
+            XCTAssertEqual(scan.suggestion, BrokerageScan.brokers[i])
+            XCTAssertEqual(scan.total, "1234.56")
+            XCTAssertEqual(i == 2 ? scan.available : scan.cash, "34.56")
+            XCTAssertEqual(scan.positions.first?.value, "1200.00")
+            XCTAssertEqual(scan.positions.first?.quantity, i == 0 ? "12" : "")
+            XCTAssertTrue(scan.broker.isEmpty && scan.currency.isEmpty)
+        }
+        XCTAssertTrue(parse([["同花顺"],["可用","1"]]).suggestion.isEmpty)
+        XCTAssertTrue(parse([["可用","1"]]).cash.isEmpty)
+        XCTAssertTrue(parse([["Cash","1"],["Cash","2"]]).cash.isEmpty)
+        XCTAssertTrue(parse([["Account value","1.2K"],["P&L","99"]]).total.isEmpty)
+        XCTAssertTrue(parse([["Ticker","Value","P&L"],["TEST","99"]]).positions.isEmpty)
+        for raw in ["1,2", "7.881", "1e2", "1O", "0%", ""] { XCTAssertNil(BrokerageScan.amount(raw)) }
+    }
+    func testGenericPaste() throws {
+        XCTAssertTrue(BrokerageScan.pasted("Ticker|Value|Qty\nABC||12").positions.isEmpty)
+        XCTAssertTrue(BrokerageScan.pasted("Cash|20\n" + String(repeating: "x", count: 30001)).cash.isEmpty)
+        var scan = BrokerageScan.pasted("Total Value|500.00\nTicker|Weight\nABC|12.5%")
+        scan.broker = "Other"
+        scan.other = "Example"
+        scan.account = "Test"
+        scan.currency = "AUD"
+        scan.checked = true
+        let json = try BrokerageScan.snapshot([scan], date: "2025-01-10", rates: [:], fxDate: "", source: "")
+        XCTAssertTrue(json.contains(#""market_value":62.5"#))
+        XCTAssertTrue(json.contains(#""reported_weight_percent":12.5"#))
+        XCTAssertFalse(json.contains("quantity"))
+    }
+
+    func testConfirmation() throws {
+        var scans = layouts.map(parse)
+        func snapshot() throws -> String {
+            try BrokerageScan.snapshot(scans, date: "2025-01-10", rates: ["USD":"1.51","CNY":"0.22"],
+                                       fxDate: "2025-01-09", source: "Fixture")
+        }
+        XCTAssertThrowsError(try snapshot())
+        for i in scans.indices {
+            scans[i].broker = BrokerageScan.brokers[i]
+            scans[i].currency = ["USD","AUD","CNY"][i]
+            scans[i].account = "Example"
+            scans[i].checked = true
+        }
+        XCTAssertThrowsError(try snapshot())
+        scans[0].combined = true
+        let doc = try JSONSerialization.jsonObject(with: Data(snapshot().utf8)) as? [String:Any]
+        let accounts = try XCTUnwrap(doc?["accounts"] as? [[String:Any]])
+        XCTAssertEqual(accounts.count, 3)
+        XCTAssertEqual(accounts[2]["reported_market_value"] as? Double, 1200)
+        XCTAssertNil((accounts[1]["holdings"] as? [[String:Any]])?.first?["quantity"])
+        scans.append(scans[0])
+        XCTAssertThrowsError(try snapshot())
+        scans.removeLast()
+        scans[1].positions.append(scans[1].positions[0])
+        XCTAssertThrowsError(try snapshot())
+    }
+    #if os(macOS)
+    func testVisionScreenshots() throws {
+        for (i,rows) in layouts.enumerated() {
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1400, pixelsHigh: 1650,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            NSColor.white.setFill()
+            NSRect(x: 0,y: 0,width: 1400,height: 1650).fill()
+            for (r,row) in rows.enumerated() {
+                for (c,word) in row.enumerated() {
+                    let x = c == 1 && r < 3 ? 800 : 50+c*345
+                    (word as NSString).draw(at: NSPoint(x: x,y: 1450-r*170),
+                        withAttributes: [.font:NSFont.systemFont(ofSize: 48),.foregroundColor:NSColor.black])
+                }
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            if let path = ProcessInfo.processInfo.environment["LEDGER_SYNTHETIC_IMAGES"] {
+                try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("sample\(i).png"))
+            }
+            let scan = try BrokerageScan.recognize(data)
+            XCTAssertEqual(scan.total, "1234.56", "layout \(i)")
+            XCTAssertEqual(i == 2 ? scan.available : scan.cash, "34.56", "layout \(i)")
+            XCTAssertEqual(scan.positions.first?.value, "1200.00", "layout \(i)")
+            XCTAssertEqual(scan.positions.first?.quantity, i == 0 ? "12" : "", "layout \(i)")
+        }
+    }
+    #endif
+}

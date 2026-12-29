@@ -44,6 +44,7 @@ struct DashboardScreen: View {
 
     private enum ReportPage: String {
         case overview, accounts
+        case wealth = "net-worth"
         case income = "income-statement"
         case transactions = "transactionSection"
     }
@@ -87,7 +88,7 @@ struct DashboardScreen: View {
         if source == .desktop { return .desktop }
         if store.sample != nil { return .sample }
         if store.isImporting { return .importing }
-        return store.hasStatements ? .device(store.ledgerRevision) : .empty
+        return store.hasStatements || page == .wealth ? .device(store.ledgerRevision) : .empty
     }
 
     @ViewBuilder
@@ -190,6 +191,9 @@ struct DashboardScreen: View {
             destination("Overview", "chart.bar.fill", panel == nil && page == .overview) {
                 select(.overview)
             }
+            destination("Wealth", "chart.pie.fill", panel == nil && page == .wealth) {
+                select(.wealth)
+            }.disabled(reportKey != .empty && report?.key != reportKey)
             destination("Accounts", "building.columns.fill", panel == nil && page == .accounts) {
                 select(.accounts)
             }.disabled(report?.key != reportKey)
@@ -352,7 +356,7 @@ struct DashboardScreen: View {
                 }
                 // Avoid rebuilding the web report for each PDF in a batch.
                 if reportKey == .importing { return }
-                page = .overview
+                if page != .wealth { page = .overview }
                 report = nil
                 if reportKey != .empty { await load(source) }
             }
@@ -600,6 +604,15 @@ private struct DashboardWebView: UIViewRepresentable {
             }
             do {
                 switch action {
+                case "brokeragePhotos":
+                    guard var presenter = web?.window?.rootViewController else { throw DashboardError.invalidExport }
+                    while let top = presenter.presentedViewController { presenter = top }
+                    let sheet = UIHostingController(rootView: BrokeragePhotos { [weak presenter] json in
+                        presenter?.dismiss(animated: true)
+                        replyHandler(json ?? "", nil)
+                    })
+                    sheet.isModalInPresentation = true
+                    presenter.present(sheet, animated: true)
                 case "brokerage":
                     guard let brokerage else { return replyHandler(nil, "Open the device ledger first.") }
                     replyHandler(try brokerage(message["value"] as? String), nil)
