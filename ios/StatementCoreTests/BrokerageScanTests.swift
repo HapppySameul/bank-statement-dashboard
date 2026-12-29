@@ -39,6 +39,7 @@ final class BrokerageScanTests: XCTestCase {
         XCTAssertTrue(BrokerageScan.pasted("Cash|20\n" + String(repeating: "x", count: 30001)).cash.isEmpty)
         var scan = BrokerageScan.pasted("Total Value|500.00\nTicker|Weight\nABC|12.5%")
         scan.broker = "Other"
+        scan.weightBasis = "account"
         scan.other = "Example"
         scan.account = "Test"
         scan.currency = "AUD"

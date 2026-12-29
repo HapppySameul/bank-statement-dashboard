@@ -2305,6 +2305,13 @@
       return Math.sign(value)*Number((BigInt(Math.abs(value))*BigInt(digits+fraction)+scale/2n)/scale);
     }
 
+    function incompleteAccount(a) {
+      if(a.incomplete || !Number.isFinite(a.cash) || !a.holdings?.length) return true;
+      const sum=a.holdings.reduce((n,h)=>n+Math.round(h.market_value*100),0);
+      return !Number.isSafeInteger(sum) || sum+Math.round(a.cash*100)!==Math.round(a.account_value*100) ||
+        (a.reported_market_value!=null && Math.round(a.reported_market_value*100)!==sum);
+    }
+
     function allocationRows(doc,records) {
       if(doc) return doc.accounts.flatMap(a=>(a.holdings||[]).map(h=>({
         symbol:String(h.symbol||'Unlabelled'), exchange:h.exchange,quote:h.quote_currency,broker:a.broker, code:a.currency, date:doc.as_of,
@@ -2344,7 +2351,7 @@
         host.insertAdjacentHTML('beforeend','<p>No itemised holdings. Scan a brokerage screenshot or import a statement with positions to see weights.</p>');
         return;
       }
-      const note=doc?'Reviewed snapshot · '+doc.as_of:'Latest reported positions · dates may differ';
+      const note=doc?(doc.accounts.some(incompleteAccount)?'Partial snapshot · ':'Reviewed snapshot · ')+doc.as_of:'Latest reported positions · dates may differ';
       host.insertAdjacentHTML('beforeend',`<p>${esc(note)}. Weights use listed positions only. Cash, unreported holdings and residuals are excluded.</p>
         <div id="allocationPanel"></div><h3>Positions</h3><div id="positionList"></div>`);
       const list=byId('positionList'), panel=byId('allocationPanel');
@@ -2491,10 +2498,11 @@
         const describe=n=>n==null?'unknown':money(n);
         const residual=cash==null||(reported??positions)==null?null:value-cash-(reported??positions);
         check([positions,residual].every(n=>n==null||Number.isSafeInteger(n)));
-        let detail='Cash '+describe(cash)+' · Captured positions '+describe(positions)+' · Residual '+describe(residual);
+        let detail=(incompleteAccount(a) ?
+          '<strong>Incomplete coverage · verify missing positions and cash.</strong><br>':'')+'Cash '+describe(cash)+' · Captured positions '+describe(positions)+' · Residual '+describe(residual);
         if(reported!=null) detail+=' · Reported market value '+money(reported)+' · Reported less captured '+describe(positions==null?null:reported-positions);
         if(a.holdings?.length) detail+='<br>'+a.holdings.map(h=>esc(h.symbol||'Position')+' '+money(cents(h.market_value))+
-          (h.reported_weight_percent==null?'':' derived from '+esc(h.reported_weight_percent)+'% of account')+
+          (h.reported_weight_percent==null?'':' derived from '+esc(h.reported_weight_percent)+'% of '+(h.weight_basis==='holdings'?'reported holdings':h.weight_basis==='account'?'account':'unverified basis'))+
           (h.exchange&&h.quote_currency?' · '+esc(h.exchange)+' '+esc(h.quote_currency):' · listing unresolved')+
           (h.quantity==null?'':' · '+esc(h.quantity)+' units')).join(' · ');
         return `<p><strong>${esc(a.broker)} ${esc(a.account_hint||a.account_id||'')}</strong> · ${a.currency} ${money(value)} × ${rate} = AUD ${money(aud)}<br>${detail}<br>${esc(a.source_ref||doc.source)} ${esc(a.source_status||'')} ${esc(a.currency_status||'')}</p>`;
@@ -2601,10 +2609,10 @@
       if(nativeDashboard) {
         const photos=byId('brokeragePhotos');
         photos.hidden=false;
-        photos.onclick=async()=>{
+        const reviewPhoto=async action=>{
           photos.disabled=true;
           try {
-            const json=await nativeDashboard.postMessage({action:'brokeragePhotos'});
+            const json=await nativeDashboard.postMessage({action});
             if(!json) return;
             byId('brokerageImport').open=true;
             input.value=json;
@@ -2614,7 +2622,8 @@
           } catch { status.textContent='Unable to open photos. Try again.'; }
           finally { photos.disabled=false; }
         };
-        if(window.openHoldingsScan) photos.click();
+        photos.onclick=()=>reviewPhoto('brokeragePhotos');
+        if(device && window.hasScanDraft) reviewPhoto('takeScan');
       }
       byId('brokerageReview').onclick=async()=>{
         clearPreview();

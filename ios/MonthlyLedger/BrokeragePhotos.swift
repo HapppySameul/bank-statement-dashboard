@@ -140,7 +140,7 @@ private struct ScanCard: View {
     private var unresolved: Int {
         [scan.broker, scan.currency, scan.account, scan.total].filter(\.isEmpty).count +
         scan.positions.filter { $0.symbol.isEmpty || ($0.value.isEmpty && $0.weight.isEmpty) }.count +
-        (scan.positions.isEmpty ? 1 : 0)
+        (scan.positions.isEmpty ? 1 : 0) + (scan.hasWeights && scan.weightBase.isEmpty ? 1 : 0)
     }
 
     var body: some View {
@@ -175,6 +175,17 @@ private struct ScanCard: View {
                     Text(scan.observed).font(.caption.monospaced()).textSelection(.enabled)
                 }
             }
+            if scan.hasWeights {
+                Picker("Current weights", selection: $scan.weightBasis) {
+                    Text("Choose basis").tag("")
+                    Text("Account total").tag("account")
+                    Text("Holdings only").tag("holdings")
+                }.onChange(of: scan.weightBasis) { _, _ in scan.checked = false }
+                if scan.weightBasis == "holdings" {
+                    TextField("Reported holdings value", text: $scan.market)
+                }
+                Text("Use only the basis printed for current allocations. Exclude targets and verify the denominator.").font(.footnote)
+            }
             if !scan.positions.isEmpty {
                 ForEach($scan.positions) { $position in
                     PositionRow(position: $position, total: scan.total) {
@@ -191,14 +202,16 @@ private struct ScanCard: View {
                     .onChange(of: scan.individual) { _, _ in scan.combined = false; scan.checked = false }
                 if !scan.available.isEmpty { Text("Available funds are not verified cash.") }
                 TextField("Cash", text: $scan.cash)
-                TextField("Reported market value", text: $scan.market)
+                if !scan.hasWeights || scan.weightBasis != "holdings" {
+                    TextField("Reported market value", text: $scan.market)
+                }
                 Text("Use one combined total or separate IDs. Never mix the two. Only enter amounts in account currency.").font(.footnote)
             }
             if let warning = scan.reconciliationWarning {
                 Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
-            if scan.total.isEmpty && scan.positions.contains(where: { !$0.weight.isEmpty }) {
-                Text("Allocation preview only. Enter a verified total to convert percentages to amounts.").font(.footnote)
+            if scan.hasWeights && (scan.total.isEmpty || scan.weightBase.isEmpty) {
+                Text("Allocation preview only. Enter the verified total and confirm the percentage basis.").font(.footnote)
             }
             Toggle("I checked this account, currency and date", isOn: $scan.checked)
             Button("Remove screenshot", role: .destructive, action: remove)
@@ -252,7 +265,7 @@ private struct PositionRow: View {
         DisclosureGroup {
             TextField("Symbol or code", text: $position.symbol)
             TextField("Market value", text: $position.value)
-            TextField("Or % of account total", text: $position.weight)
+            TextField("Or current weight (%)", text: $position.weight)
             TextField("Quantity", text: $position.quantity)
             TextField("Exchange or MIC if known", text: $position.exchange)
             TextField("Quote currency if known", text: $position.quote)

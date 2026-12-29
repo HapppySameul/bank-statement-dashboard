@@ -20,6 +20,7 @@ struct DashboardScreen: View {
     @ObservedObject var store: LedgerStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var openHoldingsScan = false
+    @State private var pendingScan: String?
     @State private var isPickingFiles = false
     @State private var isPickingFolder = false
     @State private var managingPasswords = false
@@ -247,7 +248,6 @@ struct DashboardScreen: View {
                         .disabled(store.isImporting || store.storageError != nil)
                     Button {
                         openHoldingsScan = true
-                        select(.wealth)
                     } label: {
                         Label("Scan holdings", systemImage: "viewfinder")
                     }
@@ -265,7 +265,7 @@ struct DashboardScreen: View {
             .defaultScrollAnchor(.center)
         } else if let report, report.key == reportKey {
             DashboardWebView(html: report.html, currencyScript: currencyScript,
-                             page: page.rawValue, openHoldingsScan: openHoldingsScan, showCurrency: { showingCurrency = true },
+                             page: page.rawValue, pendingScan: $pendingScan, showCurrency: { showingCurrency = true },
                              didNavigate: { id in
                                  if let destination = ReportPage(rawValue: id) { page = destination }
                              },
@@ -285,7 +285,7 @@ struct DashboardScreen: View {
                                                        desktop: report.isDesktop, merchant: merchant, future: future)
             }
             .id(source)
-            .onAppear { openHoldingsScan = false }
+
         } else if problem != nil {
             ContentUnavailableView("Dashboard unavailable", systemImage: "chart.bar.xaxis",
                                    description: Text("Try opening the dashboard again."))
@@ -399,6 +399,13 @@ struct DashboardScreen: View {
                     Task { await store.importFiles(urls, folders: true) }
                 case .failure(let error): store.reportPickerFailure(error)
                 }
+            }
+            .sheet(isPresented: $openHoldingsScan, onDismiss: { select(.wealth) }) {
+                BrokeragePhotos { json in
+                    pendingScan = json
+                    openHoldingsScan = false
+                }
+                .interactiveDismissDisabled()
             }
             .sheet(isPresented: $store.presentingResults) { ImportReportScreen(store: store) }
             .sheet(isPresented: $managingPasswords) { SavedPasswordsScreen() }
@@ -536,7 +543,7 @@ private struct DashboardWebView: UIViewRepresentable {
     let html: String
     let currencyScript: String
     let page: String
-    let openHoldingsScan: Bool
+    @Binding var pendingScan: String?
     let showCurrency: () -> Void
     let didNavigate: (String) -> Void
     let brokerage: ((String?) throws -> String)?
@@ -566,6 +573,10 @@ private struct DashboardWebView: UIViewRepresentable {
         context.coordinator.page = page
         context.coordinator.brokerage = brokerage
         context.coordinator.pickStatements = pickStatements
+        context.coordinator.takeScan = {
+            defer { pendingScan = nil }
+            return pendingScan
+        }
         context.coordinator.save = save
         let changed = context.coordinator.script != currencyScript
         context.coordinator.script = currencyScript
@@ -577,7 +588,7 @@ private struct DashboardWebView: UIViewRepresentable {
         let controller = web.configuration.userContentController
         controller.removeAllUserScripts()
         if pickStatements != nil {
-            let flags = "window.canImportStatements=true;window.openHoldingsScan=\(openHoldingsScan)"
+            let flags = "window.canImportStatements=true;window.hasScanDraft=\(pendingScan != nil)"
             controller.addUserScript(WKUserScript(source: flags,
                                                  injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
@@ -592,6 +603,7 @@ private struct DashboardWebView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+        var takeScan: (() -> String?)?
         var pickStatements: (() -> Void)?
         var brokerage: ((String?) throws -> String)?
         var save: ([String], String, Bool, Bool) throws -> DashboardEdits.Change
@@ -625,6 +637,9 @@ private struct DashboardWebView: UIViewRepresentable {
             }
             do {
                 switch action {
+                case "takeScan":
+                    guard pickStatements != nil else { throw DashboardError.invalidExport }
+                    replyHandler(takeScan?() ?? "", nil)
                 case "brokeragePhotos":
                     guard var presenter = web?.window?.rootViewController else { throw DashboardError.invalidExport }
                     while let top = presenter.presentedViewController { presenter = top }

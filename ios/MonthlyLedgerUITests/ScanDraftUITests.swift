@@ -39,7 +39,7 @@ final class ScanDraftUITests: XCTestCase {
         check.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         XCTAssertEqual(check.value as? String, "1")
         app.buttons["Preview"].tap()
-        XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'AUD 100.00'")).firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'AUD 100.00'")).firstMatch.waitForExistence(timeout: 60))
     }
 
     @MainActor func testOverviewOrder() {

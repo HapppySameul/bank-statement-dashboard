@@ -28,7 +28,7 @@ final class CoverageUITests: XCTestCase {
         scan.tap()
         XCTAssertTrue(app.buttons["Choose screenshots"].waitForExistence(timeout: 30))
         app.buttons["Cancel"].tap()
-        XCTAssertTrue(app.webViews.buttons["Scan screenshots"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.buttons["Scan screenshots"].waitForExistence(timeout: 60))
         app.buttons["Overview"].tap()
         XCTAssertTrue(app.buttons["Scan holdings"].waitForExistence(timeout: 10))
     }

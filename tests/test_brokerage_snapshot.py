@@ -71,6 +71,9 @@ def test_local_snapshot(tmp_path):
       const account={broker:'Demo',currency:'USD',account_value:10.01,cash:2,holdings:[{market_value:7}]};
       const doc={version:1,source:'Example',as_of:day,accounts:[account],
         fx:{as_of:day,source:'Fixture',aud_per_unit:{AUD:1,USD:1.5}}};
+      const partial={broker:'IBKR',currency:'AUD',account_value:1000,cash:200,holdings:[{market_value:480}]};
+      check(incompleteAccount(partial) && brokeragePreview({...doc,accounts:[partial]},[]).includes('Incomplete coverage'),'incomplete allocation');
+      check(!incompleteAccount({...partial,holdings:[...partial.holdings,{market_value:320}]}),'balanced allocation');
       const result=brokeragePreview(doc,snapshotBanks([bank]).banks);
       check(result.includes('AUD 30.02') && result.includes('Residual 1.01'),'FX and cash');
       const review=async value=>{

@@ -34,6 +34,15 @@ struct BrokerageScan: Identifiable, Sendable {
     var available = ""
     var positions: [Position] = []
     var warning = ""
+    var weightBasis = ""
+    var hasWeights: Bool { positions.contains { !$0.weight.isEmpty } }
+    var weightBase: String {
+        switch weightBasis {
+        case "account": return total
+        case "holdings": return market
+        default: return ""
+        }
+    }
     var combined = false
     var individual = false
     var checked = false
@@ -47,7 +56,10 @@ struct BrokerageScan: Identifiable, Sendable {
         var sum = Decimal.zero
         for position in positions {
             if let weight = decimal(position.weight, 4) {
-                var raw = base * weight / 100
+                guard let denominator = decimal(weightBase), denominator > 0 else {
+                    return "Confirm whether weights refer to the account or reported holdings. Never use targets."
+                }
+                var raw = denominator * weight / 100
                 var rounded = Decimal.zero
                 NSDecimalRound(&rounded, &raw, 2, .plain)
                 sum += rounded
@@ -200,7 +212,15 @@ struct BrokerageScan: Identifiable, Sendable {
             guard let ticker = column(["symbol","ticker","instrument","证券代码","代码","name"]),
                   header.count > 1 else { continue }
             let money = column(["marketvalue","mktvalue","mktval","holdingvalue","value","市值"])
-            let weight = column(["weight","weight%","allocation","占比"])
+            let weight = column(["weight","weight%","allocation","占比","accountweight","holdingsweight"])
+            if money == nil, let weight {
+                if text.contains("target") || text.contains("目标") {
+                    result.warning = "Target weights are not current holdings."
+                    break
+                }
+                if header[weight].key == "accountweight" { result.weightBasis = "account" }
+                if header[weight].key == "holdingsweight" { result.weightBasis = "holdings" }
+            }
             guard let value = money ?? weight else { continue }
             let qty = column(["quantity","qty","position","持仓","数量"])
             for row in rows.dropFirst(i+1) {
@@ -235,16 +255,30 @@ struct BrokerageScan: Identifiable, Sendable {
                !rows.prefix(index).flatMap({ $0 }).contains(where: { cash.contains($0.key) || $0.key.contains("p&l") }) {
                 result.total = headline[0]
             }
-            if result.positions.isEmpty {
-                for row in rows.dropFirst(index+1) where row.count == 2 && ticker(row[0].text) {
-                    guard let value = aud(row[1].text) else {
-                        result.warning = "Unclear holding amount. Check for missing rows."
-                        continue
-                    }
-                    result.positions.append(Position(symbol: row[0].text, value: value))
+            var conflicts = Set<String>()
+            for row in rows.dropFirst(index+1) {
+                let tokens = row.flatMap { $0.text.split(whereSeparator: \.isWhitespace).map(String.init) }
+                guard let symbol = tokens.first, ticker(symbol) else { continue }
+                if tokens.count == 1 || tokens.dropFirst().first == "?" {
+                    result.warning = "Unclear holding amount. Check for missing rows."
+                    continue
                 }
+                guard tokens[1].hasPrefix("A$") else { continue }
+                let trailingReturn = tokens.count == 3 &&
+                    tokens[2].range(of: #"^[+-]?[0-9]+(?:\.[0-9]+)?%$"#, options: .regularExpression) != nil
+                guard tokens.count == 2 || trailingReturn, let value = aud(tokens[1]) else {
+                    result.warning = "Unclear holding amount. Check for missing rows."
+                    continue
+                }
+                if result.positions.contains(where: { $0.symbol == symbol }) || conflicts.contains(symbol) {
+                    conflicts.insert(symbol)
+                    result.positions.removeAll { $0.symbol == symbol }
+                    result.warning = "Repeated ticker. Verify the holding before adding it."
+                    continue
+                }
+                result.positions.append(Position(symbol: symbol, value: value))
             }
-            if cells.contains(where: { aud($0.text) != nil }) && !text.contains("usd") { result.currency = "AUD" }
+            if (cells.contains(where: { aud($0.text) != nil }) || !result.positions.isEmpty && text.contains("a$")) && !text.contains("usd") { result.currency = "AUD" }
         }
         if result.broker == brokers[2], text.contains("人民币账户") {
             result.currency = "CNY"
@@ -371,7 +405,11 @@ extension BrokerageScan {
                     guard w >= 0, weights <= 100, total.doubleValue > 0, p.value.isEmpty else {
                         throw Issue("Enter a value or a weight per position. Weights require a positive total and cannot exceed 100%.")
                     }
-                    var computed = total.decimalValue * w / 100
+                    guard let denominator = try? number(scan.weightBase), denominator.decimalValue > 0 else {
+                        throw Issue("Confirm a positive account or reported holdings value for current weights. Exclude targets.")
+                    }
+                    var computed = denominator.decimalValue * w / 100
+                    row["weight_basis"] = scan.weightBasis
                     var rounded = Decimal.zero
                     NSDecimalRound(&rounded, &computed, 2, .plain)
                     row["market_value"] = NSDecimalNumber(decimal: rounded)
@@ -382,6 +420,9 @@ extension BrokerageScan {
             }
             var account: [String:Any] = ["broker": broker, "account_hint": name, "currency": scan.currency,
                 "account_value": total, "source_ref": "Reviewed capture"]
+            if scan.hasWeights, let warning = scan.reconciliationWarning { throw Issue(warning) }
+            account["incomplete"] = scan.cash.isEmpty || holdings.isEmpty || scan.reconciliationWarning != nil ||
+                !scan.warning.isEmpty || (scan.weightBasis == "holdings" && weights < 100)
             if scan.individual {
                 account["coverage"] = "individual"
                 account["account_id"] = name

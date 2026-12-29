@@ -70,8 +70,42 @@ extension BrokerageScanAITests {
         let reply = #"{"version":1,"total":"100","cash":"0","positions":[{"symbol":"AAA","value":"100"},{"symbol":"BBB","weight":"100"}]}"#
         var draft = try BrokerageScan().fillingMissing(from: reply)
         XCTAssertNotNil(draft.reconciliationWarning)
+        draft.weightBasis = "account"
         draft.positions[0].value = "40"
         draft.positions[1].weight = "60"
         XCTAssertNil(draft.reconciliationWarning)
+    }
+}
+
+extension BrokerageScanAITests {
+    func testOnlyExplicitCurrentWeightsUseReportedHoldings() throws {
+        let reply = #"{"version":1,"broker":"Betashares Direct","currency":"AUD","total":"1000","cash":"200","market":"800","weight_basis":"holdings","positions":[{"symbol":"AAA","weight":"60"},{"symbol":"BBB","weight":"40"}]}"#
+        var draft = try BrokerageScan().fillingMissing(from: reply)
+        draft.account = "Synthetic"
+        draft.checked = true
+        func snapshot() throws -> String {
+            try BrokerageScan.snapshot([draft], date: "2025-01-01", rates: [:], fxDate: "", source: "")
+        }
+        XCTAssertThrowsError(try draft.fillingMissing(from: #"{"version":1,"positions":[{"symbol":"CCC","weight":"0"}]}"#))
+        let json = try snapshot()
+        XCTAssertTrue(json.contains(#""market_value":480"#))
+        XCTAssertTrue(json.contains(#""market_value":320"#))
+        XCTAssertTrue(json.contains(#""weight_basis":"holdings""#))
+        draft.weightBasis = ""
+        XCTAssertThrowsError(try snapshot())
+        draft.weightBasis = "account"
+        XCTAssertThrowsError(try snapshot())
+        draft.weightBasis = "holdings"
+        draft.market = ""
+        XCTAssertThrowsError(try snapshot())
+        XCTAssertThrowsError(try BrokerageScan().fillingMissing(from: reply.replacingOccurrences(of: "holdings", with: "target")))
+        XCTAssertTrue(BrokerageScan.pasted("Target allocation\nTicker|Weight\nAAA|60%\nBBB|40%").positions.isEmpty)
+        let grouped = BrokerageScan.pasted("Betashares Direct\nHOLDINGS\nAAA A$480.00\nBBB|A$320.00|-1.0%")
+        XCTAssertEqual(grouped.positions.map(\.value), ["480.00","320.00"])
+        XCTAssertTrue(grouped.total.isEmpty)
+        let mixed = BrokerageScan.pasted("Betashares Direct\nHOLDINGS\nTicker|Value\nAAA|480.00\nBBB A$320.00\nCCC A$10.00 per unit")
+        XCTAssertEqual(mixed.positions.map(\.symbol), ["AAA","BBB"])
+        let duplicate = BrokerageScan.pasted("Betashares Direct\nHOLDINGS\nAAA A$480.00\nAAA A$10.00")
+        XCTAssertTrue(duplicate.positions.isEmpty)
     }
 }
