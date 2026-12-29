@@ -1,4 +1,5 @@
 """Exercise the local report using synthetic input and a disposable browser profile."""
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,10 +11,14 @@ from bank_statement_dashboard import EXPECTED_COLUMNS, build_dashboard
 
 
 def test_local_snapshot(tmp_path):
-    chrome = shutil.which("chromium") or shutil.which("google-chrome") or (
+    # Ubuntu runners ship both packaged Chrome and a standalone Chromium snapshot.
+    # Prefer the package, which installs its sandbox integration.
+    chrome = shutil.which("google-chrome") or shutil.which("chromium") or (
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-    if not Path(chrome).exists():
-        pytest.skip("Local Chromium required")
+    if not Path(chrome).is_file():
+        if os.environ.get("CI"):
+            pytest.fail("The snapshot smoke test requires Chrome or Chromium in CI")
+        pytest.skip("Local Chrome or Chromium required")
     row = dict.fromkeys(EXPECTED_COLUMNS, "")
     row.update(transaction_id="sample", date="2026-01-01", statement_start="2026-01-01",
                statement_end="2026-01-31", merchant="Example", debit=1, credit=0,
@@ -97,8 +102,14 @@ def test_local_snapshot(tmp_path):
     })().catch(e=>document.body.textContent='FAIL '+e.message);
     </script>"""
     page.write_text(page.read_text().replace("</body>", checks + "</body>"))
-    run = subprocess.run([chrome, "--headless", "--disable-background-networking",
-                          f"--user-data-dir={tmp_path / 'profile'}", "--virtual-time-budget=4000",
-                          "--dump-dom", page.as_uri()], capture_output=True, text=True,
-                         timeout=45, check=True)
-    assert ">PASS</body>" in run.stdout, run.stdout[-240:]
+    command = [chrome, "--headless", "--disable-background-networking",
+               f"--user-data-dir={tmp_path / 'profile'}", "--virtual-time-budget=4000",
+               "--dump-dom", page.as_uri()]
+    try:
+        run = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=45)
+    except subprocess.TimeoutExpired as exc:
+        stderr = (exc.stderr or b"").decode(errors="replace")
+        pytest.fail(f"{chrome} timed out after 45s\nstderr:\n{stderr[-4000:]}", pytrace=False)
+    if run.returncode or ">PASS</body>" not in run.stdout:
+        pytest.fail(f"{chrome} exited {run.returncode}\nstderr:\n{run.stderr[-4000:]}\n"
+                    f"DOM tail:\n{run.stdout[-240:]}", pytrace=False)
