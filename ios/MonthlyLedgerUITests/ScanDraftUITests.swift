@@ -35,7 +35,12 @@ final class ScanDraftUITests: XCTestCase {
     @MainActor func testFullPreview() {
         let app = open("Full")
         let check = app.switches["I checked this account, currency and date"]
-        if !check.isHittable { app.swipeUp() }
+        for _ in 0..<4 {
+            if check.waitForExistence(timeout: 3) && check.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(check.waitForExistence(timeout: 15))
+        XCTAssertTrue(check.isHittable)
         check.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         XCTAssertEqual(check.value as? String, "1")
         app.buttons["Preview"].tap()

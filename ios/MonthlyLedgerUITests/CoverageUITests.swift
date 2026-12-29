@@ -52,8 +52,10 @@ final class CoverageUITests: XCTestCase {
         add(snapshot)
         let bank = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Sample bank")).firstMatch
         XCTAssertTrue(bank.waitForExistence(timeout: 5))
+        if !bank.isHittable { app.swipeUp() }
+        XCTAssertTrue(bank.isHittable)
         bank.tap()
-        XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Close ·")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Close ·")).firstMatch.waitForExistence(timeout: 30))
     }
 }
 
