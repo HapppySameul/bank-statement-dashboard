@@ -72,17 +72,37 @@ jobs:
       - run: |
           python -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt
-      - name: Build app and share extension and exercise simulator
+      - name: Build app, share extension and UI tests
+        timeout-minutes: 12
         run: |
           set -eo pipefail
-          device=$(xcrun simctl list devices available -j | python -c 'import json,sys; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if ".iOS-" in k for d in v if d["name"].startswith("iPhone")))')
+          xcodebuild -version
+          xcodebuild -quiet -jobs 2 -project ios/MonthlyLedger.xcodeproj -scheme MonthlyLedger \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/Build" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build-for-testing
+          test -d "$RUNNER_TEMP/Build/Build/Products/Debug-iphonesimulator/MonthlyLedger.app/PlugIns/LedgerShare.appex"
+      - name: Boot one iPhone after compilation
+        timeout-minutes: 8
+        run: |
+          set -eo pipefail
+          device=$(xcrun simctl list devices available -j | python -c '
+          import json, sys
+          devices = [d for runtime, rows in json.load(sys.stdin)["devices"].items()
+                     if ".iOS-" in runtime for d in rows if d["name"].startswith("iPhone")]
+          print(min(devices, key=lambda d: d["name"] != "iPhone 17")["udid"])')
+          xcrun simctl bootstatus "$device" -b
+          echo "SIMULATOR_ID=$device" >> "$GITHUB_ENV"
+      - name: Exercise eight simulator flows
+        timeout-minutes: 20
+        run: |
+          set -eo pipefail
           xcodebuild -project ios/MonthlyLedger.xcodeproj -scheme MonthlyLedger \
-            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/Build" \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/Build" \
+            -disableAutomaticPackageResolution -collect-test-diagnostics never \
             -parallel-testing-enabled NO \
             -only-testing:MonthlyLedgerUITests/CoverageUITests/testFirstRunScanHoldings \
             -only-testing:MonthlyLedgerUITests/CoverageUITests/testProcessedPDFRetry \
             -only-testing:MonthlyLedgerUITests/CoverageUITests/testAccountsGap \
             -only-testing:MonthlyLedgerUITests/CoverageUITests/testBrokeragePreview \
-            -only-testing:MonthlyLedgerUITests/ScanDraftUITests test 2>&1 | tee "$RUNNER_TEMP/ui.log"
+            -only-testing:MonthlyLedgerUITests/ScanDraftUITests test-without-building 2>&1 | tee "$RUNNER_TEMP/ui.log"
           grep -E 'Executed 8 tests, with 0 failures' "$RUNNER_TEMP/ui.log"
-          test -d "$RUNNER_TEMP/Build/Build/Products/Debug-iphonesimulator/MonthlyLedger.app/PlugIns/LedgerShare.appex"
