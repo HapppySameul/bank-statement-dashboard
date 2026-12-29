@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 (async()=>{
- const browser=await chromium.launch({channel:'chrome'});
+ const browser=await chromium.launch(process.env.CI ? {} : {channel:'chrome'});
  try {
   const p=await browser.newPage({viewport:{width:1280,height:920}});
   p.setDefaultTimeout(5000);
@@ -307,7 +307,8 @@ const {chromium}=require('playwright');
   await p.setInputFiles('#pdfFiles',process.argv[4]+'/test.pdf');
   await click('#importSelected');
   await p.waitForFunction(()=>document.querySelector('#importState')?.textContent.includes('1 transactions added'));
-  await p.setInputFiles('#pdfFolder',process.argv[4]);
+  await p.setInputFiles('#pdfFolder',process.argv[4],{timeout:30000});
+  await p.waitForFunction(()=>document.querySelector('#importState')?.textContent.includes('1 selected'));
   await click('#importSelected');
   await p.waitForFunction(()=>document.querySelector('#importState')?.textContent.includes('0 transactions added'));
   assert.equal(await p.evaluate(()=>transactions.length),5);
