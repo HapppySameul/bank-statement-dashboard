@@ -42,6 +42,10 @@ final class CoverageUITests: XCTestCase {
         let accounts = app.buttons["Accounts"]
         XCTAssertTrue(accounts.waitForExistence(timeout: 30))
         accounts.tap()
+        // Native navigation can finish before WKWebView applies the selected page.
+        // Wait for its account card before timing the individual coverage checks.
+        let bank = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Sample bank")).firstMatch
+        XCTAssertTrue(bank.waitForExistence(timeout: 60))
         for label in ["2 of 2 reconciled", "Possible gap", "30 Jul", "27 Aug 2026"] {
             let match = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
             XCTAssertTrue(match.waitForExistence(timeout: 8), label)
@@ -50,8 +54,6 @@ final class CoverageUITests: XCTestCase {
         snapshot.name = "Synthetic statement gap"
         snapshot.lifetime = .keepAlways
         add(snapshot)
-        let bank = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Sample bank")).firstMatch
-        XCTAssertTrue(bank.waitForExistence(timeout: 5))
         if !bank.isHittable { app.swipeUp() }
         XCTAssertTrue(bank.isHittable)
         bank.tap()
