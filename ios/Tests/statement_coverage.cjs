@@ -20,7 +20,8 @@ const a=row('2026-06-29','2026-07-29'), b=row('2026-08-28','2026-09-29');
 const bridge=row('2026-07-29','2026-08-28');
 assert.deepEqual(coverage([b,a]).gaps,[['2026-07-30','2026-08-27']]);
 assert.equal(coverage([a,b,bridge,bridge]).ok,3);
-assert.equal(coverage([a,b,bridge],'2026-10-05').warnings.length,0);
+assert.match(coverage([a,b,bridge],'2026-10-05').warnings[0],/overlap/);
+assert.equal(coverage([a,b,bridge].map(r=>({...r,opening_balance:1,closing_balance:1,transaction_count:0})),'2026-10-05').warnings.length,0);
 assert.equal(coverage([a,{...a,reconciled:false}]).ok,0);
 assert.equal(coverage([{...a,closing_balance:2},{...a,closing_balance:3}]).ok,0);
 for (const values of [[2,3],[3,2]]) {
@@ -96,4 +97,20 @@ console.log('Statement coverage and August aggregation passed');
     assert.match(both,/USD 500.00/);
     assert.match(cards([],[{...broker,currency:null}]),/<strong>Unknown/);
     console.log('Account isolation, reminder and import action passed');
+}
+
+{
+  const accounts=['A','B'], transactions=[];
+  const statements=[{...row('2026-07-01','2026-07-31'),account:'A'},
+    {...row('2026-08-01','2026-08-31'),account:'B'}].map(r=>({...r,currency:'AUD',opening_balance:5,closing_balance:5}));
+  const report=eval(block('function addSource','const fmtMonth')+
+    block('function statementCoverage','function renderAccounts')+
+    block('const selectedBanks','function deltaText')+'({balanceAt,totalBalanceAt,monthCoverage})');
+  assert.equal(report.balanceAt('A','2026-07-31'),5);
+  assert.equal(report.balanceAt('A','2026-08-31'),null);
+  for(const month of ['2026-07','2026-08']) {
+    assert.equal(report.totalBalanceAt(accounts,month+'-31'),null);
+    assert.equal(report.monthCoverage(month),'Partial');
+  }
+  assert.equal(report.monthCoverage('2026-09'),'Unobserved');
 }

@@ -77,7 +77,7 @@ def test_split_recorded_late_is_not_a_purchase():
 def test_bank_cash_counts_as_savings():
     prices = {"ABC": {"closes": flat(10.0), "splits": {}}}
     holdings = {"positions": [position("ABC", [("2025-12-01", 1.0)])], "cash": []}
-    statements = [{"account": "HSBC", "statement_start": "2025-12-01", "statement_end": "2026-01-31", "opening_balance": 100.0, "closing_balance": 600.0}]
+    statements = [{"account": "HSBC", "statement_start": "2025-12-01", "statement_end": "2026-01-31", "currency": "AUD", "reconciled": True, "opening_balance": 100.0, "closing_balance": 600.0}]
     row = {column: "" for column in EXPECTED_COLUMNS}
     row.update(statement_start="2025-12-01", statement_end="2026-01-31", date="2026-01-15", signed_amount=500.0)
 
@@ -90,9 +90,9 @@ def test_bank_cash_counts_as_savings():
 def test_same_period_accounts_keep_separate_daily_balances():
     statements = [
         {"account": "Account A", "account_id": "a", "statement_start": "2026-01-01",
-         "statement_end": "2026-01-31", "opening_balance": 100, "closing_balance": 90},
+         "statement_end": "2026-01-31", "currency": "AUD", "reconciled": True, "opening_balance": 100, "closing_balance": 90},
         {"account": "Account B", "account_id": "b", "statement_start": "2026-01-01",
-         "statement_end": "2026-01-31", "opening_balance": 200, "closing_balance": 210},
+         "statement_end": "2026-01-31", "currency": "AUD", "reconciled": True, "opening_balance": 200, "closing_balance": 210},
     ]
     rows = pd.DataFrame([
         {"account_id": "a", "statement_start": "2026-01-01", "statement_end": "2026-01-31",
@@ -163,7 +163,7 @@ def test_saver_statements_replace_the_hand_kept_cash_record():
 
     # Statements win while they cover the date; a later record carries it forward.
     assert cash["2026-01-31"] == {"Saver": 1000.0}
-    assert cash["2026-02-28"] == {"Saver": 1200.0}
+    assert "2026-02-28" not in cash  # No source covers this date.
     assert cash["2026-03-31"] == {"Saver": 700.0}
 
 
@@ -176,8 +176,19 @@ def test_aud_cny_rate_is_always_fetched_for_the_currency_switch():
         asked.append(symbol)
         return {"closes": {"2026-01-02": 4.5}, "splits": {}}
 
-    statements = [{"account": "Bank", "statement_start": "2026-01-01", "statement_end": "2026-01-31", "opening_balance": 10.0, "closing_balance": 10.0}]
+    statements = [{"account": "Bank", "statement_start": "2026-01-01", "statement_end": "2026-01-31", "currency": "AUD", "reconciled": True, "opening_balance": 10.0, "closing_balance": 10.0}]
     result = net_worth_for_dashboard(None, pd.DataFrame(columns=EXPECTED_COLUMNS), statements, None, today="2026-01-31", fetch=fetch)
 
     assert asked == ["AUDCNY=X"]
     assert result["fx"]["CNY"] == {"date": "2026-01-02", "audRate": 4.5}
+
+
+def test_bank_verification_and_as_of():
+    july = dict(account="A", statement_start="2026-07-01", statement_end="2026-07-31",
+                opening_balance=10, closing_balance=10, currency="AUD", reconciled=True)
+    august = dict(july, account="B", statement_start="2026-08-01", statement_end="2026-08-31")
+    for bad in [dict(july, reconciled=False), dict(july, currency="USD"), dict(july, closing_balance=11)]:
+        assert not bank_balances(pd.DataFrame(), [bad])["A"]
+    bank = bank_balances(pd.DataFrame(), [july, august])
+    result = build_net_worth(None, {}, bank, "2026-08-31")
+    assert not result["available"] and not result["months"]

@@ -21,24 +21,32 @@ enum StatementValuations {
             let month = String(day.prefix(7))
             dates[month] = max(dates[month] ?? day, day)
         }
+        let failed = ledger.statements.filter { statement in
+            statement.transactions.reduce(statement.openingCents) { $0 + $1.cents } != statement.closingCents
+        }.map(Ledger.CashSnapshot.init)
         var incomplete: [String] = []
         let months = dates.values.sorted().map { date -> [String: Any] in
             var cash: Int64 = 0
             var cashAccounts: [[String: Any]] = []
             for statements in bankAccounts.values {
-                if let statement = statements.filter({ $0.date <= date }).max(by: { $0.date < $1.date }) {
+                let exact = statements.filter { $0.date == date }
+                if let statement = exact.first, !failed.contains(statement),
+                   exact.allSatisfy({ $0.cents == statement.cents }) {
                     cash += statement.cents
                     cashAccounts.append(["name": statement.name, "value": dollars(statement.cents),
                                          "date": statement.date])
                 }
             }
-            let brokers = brokerAccounts.values.compactMap { latest($0, by: date) }
+            let brokers = brokerPeriods.filter { $0.end == date && !$0.checks.isEmpty }
             let recorded = brokers.compactMap { item in
                 audValue(item.closingCents, for: item, rates: rates)
             }
             if recorded.count < brokers.count { incomplete.append(date) }
             let investments = recorded.reduce(0, +)
-            return ["date": date, "cash": dollars(cash), "investments": investments,
+            let complete = cashAccounts.count == bankAccounts.count &&
+                Set(brokers.map(\.accountID)).count == brokerAccounts.count &&
+                recorded.count == brokerAccounts.count
+            return ["complete": complete, "date": date, "cash": dollars(cash), "investments": investments,
                     "netWorth": dollars(cash) + investments, "hasAUD": !cashAccounts.isEmpty || !recorded.isEmpty,
                     "nativeCashAccounts": cashAccounts.sorted { ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "") }]
         }
@@ -81,15 +89,15 @@ enum StatementValuations {
             return positions + [cash, adjustment]
         }
         var problems: [String] = []
+        if months.contains(where: { $0["complete"] as? Bool != true }) {
+            problems.append("Partial coverage · Totals and changes require verified values for every account on the same date. Check individual statement dates.")
+        }
         if !incomplete.isEmpty {
             problems.append("Partial totals for " + incomplete.joined(separator: ", ") +
                             ". Unpriced brokerage balances are excluded. Add USD rates for the missing statement dates.")
         }
         // Expose all latest candidates so a conflicting close cannot silently
         // win by input order in the independent brokerage estimate.
-        let failed = ledger.statements.filter { statement in
-            statement.transactions.reduce(statement.openingCents) { $0 + $1.cents } != statement.closingCents
-        }.map(Ledger.CashSnapshot.init)
         let bankCandidates = bankAccounts.keys.sorted().enumerated().flatMap { index, key -> [[String: Any]] in
             let rows = bankAccounts[key] ?? []
             let end = rows.map(\.date).max()

@@ -215,25 +215,43 @@ def bank_balances(transactions: pd.DataFrame, statements: List[Dict[str, object]
             frame["account"] = accounts
         for (account, start, end, day), amount in frame.groupby(["account", "statement_start", "statement_end", "date"])["signed_amount"].sum().items():
             by_period.setdefault((str(account), str(start), str(end)), {})[str(day)] = float(amount)
-    points: Dict[str, List[Tuple[str, float]]] = {}
+    points = {str(item["account"]): [] for item in statements}
+    invalid = set()
     for statement in sorted(statements, key=lambda item: str(item.get("statement_start"))):
-        if statement.get("opening_balance") in (None, ""):
+        name = str(statement["account"])
+        if (statement.get("reconciled") is not True or
+                (statement.get("currency") or statement.get("account_currency")) != "AUD" or
+                any(statement.get(k) not in (None, "AUD") for k in ("currency", "account_currency")) or
+                statement.get("closing_balance") in (None, "") or
+                statement.get("opening_balance") in (None, "")):
+            invalid.add(name)
             continue
         start, end = str(statement["statement_start"]), str(statement["statement_end"])
         balance = float(statement["opening_balance"])
         series = points.setdefault(str(statement["account"]), [])
+        if series:
+            previous = series[-1]
+            if start < previous[0] or (start == previous[0] and balance != previous[1]):
+                invalid.add(name)
+            elif start > previous[0]:
+                series.append(((date.fromisoformat(previous[0]) + timedelta(days=1)).isoformat(), None))
         series.append((start, round(balance, 2)))
         for day, amount in sorted(by_period.get((str(statement["account"]), start, end), {}).items()):
             balance += amount
             series.append((day, round(balance, 2)))
-        if statement.get("closing_balance") not in (None, ""):
-            series.append((end, round(float(statement["closing_balance"]), 2)))
+        if round(balance, 2) != round(float(statement["closing_balance"]), 2):
+            invalid.add(name)
+        series.append((end, round(balance, 2)))
+    for name in invalid:
+        points[name] = []
     # Keep the insertion order for equal dates: the final daily/closing
     # balance comes after the opening balance on a statement boundary.
     return {account: sorted(series, key=lambda point: point[0]) for account, series in points.items()}
 
 
 def _balance_at(series: List[Tuple[str, float]], day: str) -> Optional[float]:
+    if not series or day > series[-1][0]:
+        return None
     value = None
     for point_day, balance in series:
         if point_day > day:
@@ -329,6 +347,10 @@ def build_net_worth(
     previous = None
     for day in dates:
         cash = cash_at(day)
+        if not bank.keys() <= cash.keys():
+            problems.append(f"{day} · Partial bank coverage. Net worth history needs verified balances for all accounts.")
+            previous = None
+            continue
         invested = investments_at(day)
         row = {
             "date": day,
@@ -344,6 +366,11 @@ def build_net_worth(
         months.append(row)
         previous = row
 
+    if len(months) != len(dates):
+        # Annual attribution cannot bridge an unknown month.
+        return {"available": False, "problems": problems, "months": months, "years": {},
+                "fx": {c: {"date": v[0], "audRate": round(v[1], 6)} for c, series in fx.items()
+                       if (v := _value_on_or_before(series, today))}}
     years = {}
     for row in months:
         year = row["date"][:4]

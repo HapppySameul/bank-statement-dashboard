@@ -42,3 +42,16 @@ final class StatementCoverageTests: XCTestCase {
         XCTAssertEqual(rows.filter { $0["reconciled"] as? Bool == true }.count, 1)
     }
 }
+
+extension StatementCoverageTests {
+    func testMixedDatesDoNotProduceCombinedTotal() throws {
+        var ledger = Ledger()
+        for (id, month) in [("A", "07"), ("B", "08")] {
+            _ = try ledger.add(Statement(accountID: id, accountLabel: id, start: "2026-\(month)-01",
+                                         end: "2026-\(month)-31", openingCents: 100, closingCents: 100, transactions: []))
+        }
+        let months = try XCTUnwrap(StatementValuations.report(ledger)["months"] as? [[String: Any]])
+        XCTAssertEqual(months.compactMap { $0["complete"] as? Bool }, [false, false])
+        XCTAssertEqual(months.compactMap { $0["cash"] as? Double }, [1, 1])
+    }
+}
