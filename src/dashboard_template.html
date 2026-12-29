@@ -2063,7 +2063,7 @@
       },{passive:false});
     }
     // Detail sheets can contain a cash flow summary, a group of rows or one record.
-    function renderSheet({title, subtitle='', rows=[], mode='all', extraStat=null, transaction=null, summary=false, facts=null, grouped=false}) {
+    function renderSheet({title, incomplete=false, subtitle='', rows=[], mode='all', extraStat=null, transaction=null, summary=false, facts=null, grouped=false}) {
       const value=amountFor(mode), total=sumBy(rows,value);
       byId('sheetTitle').textContent=title;
       byId('sheetSubtitle').textContent=subtitle;
@@ -2082,7 +2082,10 @@
         if (action) tile.onclick=action;
         statsBox.append(tile);
       }
-      if (summary) {
+      if (incomplete) {
+        addStat('Savings','Unavailable');
+        addStat('Imported transactions',integer.format(rows.length));
+      } else if (summary) {
         const incoming=rows.filter(row=>row.flow==='income'), outgoing=spendRows(rows);
         const moneyIn=sumBy(incoming,incomeValue), moneyOut=sumBy(outgoing,spendValue);
         const child=(label,items,key)=>()=>openSheet({title:label,subtitle:title,rows:items,mode:key});
@@ -2158,7 +2161,7 @@
     function drillFromTable(drill, month) {
       const status=month?monthCoverage(month):coverageFor(currentRange());
       if(status!=='Verified complete' && /^(month|net)\|/.test(drill)) {
-        openSheet({title:status,subtitle:'Imported transactions only',rows:currentRows.filter(r=>!month||r.month===month),facts:[['Savings','Unavailable']]});
+        openSheet({title:status,subtitle:'Imported transactions only',rows:currentRows.filter(r=>!month||r.month===month),incomplete:true});
         return;
       }
       const [kind, ...rest]=drill.split('|'), label=rest.join('|');
