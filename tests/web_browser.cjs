@@ -164,7 +164,8 @@ const {chromium}=require('playwright');
       check([b[0],{...b[1],statement_start:'2026-03-29'}]).warnings.length,
       document.querySelectorAll('#coverageAlerts .alert').length];
   }),[[['2026-02-01','2026-02-28']],[],3,1,2]);
-  await p.locator('#cashflowSurface').dblclick();
+  // Only January has transactions. The full statement axis now extends to September.
+  await p.locator('#cashflowSurface').dblclick({position:{x:12,y:40}});
   await wait('#sheet.open');
   await click('#sheetTransactions');
   await p.selectOption('#fxCode','JPY');
