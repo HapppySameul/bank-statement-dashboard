@@ -17,6 +17,9 @@ final class StatementCoverageTests: XCTestCase {
                 XCTAssertThrowsError(try ledger.add(statement))
             }
         }
+        let candidates = try XCTUnwrap(StatementValuations.report(ledger)["bankCandidates"] as? [[String: Any]])
+        XCTAssertEqual(Set(candidates.compactMap { $0["coverage_id"] as? Int }).count, 2)
+        XCTAssertEqual(candidates.compactMap { $0["reconciled"] as? Bool }, [true, false])
         let data = try DashboardPayload.local(ledger).statements
         let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
         XCTAssertEqual(rows.count, 2)

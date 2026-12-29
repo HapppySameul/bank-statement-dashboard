@@ -21,6 +21,7 @@ final class LedgerStore: ObservableObject {
     @Published private(set) var dashboardStorageError: String?
 
     struct DashboardArchive: Codable, Sendable {
+        var brokerageOverlay: String?
         var desktop: DashboardPayload?
         var desktopEdits = DashboardEdits()
         var deviceEdits = DashboardEdits()
@@ -349,6 +350,16 @@ final class LedgerStore: ObservableObject {
         else { updated.deviceEdits = edits }
         try saveDashboard(updated)
         return result
+    }
+
+    func updateBrokerageOverlay(_ value: String?) throws -> String {
+        if let value {
+            guard value.utf8.count <= 2_000_000 else { throw DashboardError.invalidExport }
+            var updated = dashboard
+            updated.brokerageOverlay = value
+            try saveDashboard(updated)
+        }
+        return dashboard.brokerageOverlay ?? "{}"
     }
 
     private func saveDashboard(_ updated: DashboardArchive) throws {

@@ -1,0 +1,86 @@
+"""Exercise the local report using synthetic input and a disposable browser profile."""
+import shutil
+import subprocess
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from bank_statement_dashboard import EXPECTED_COLUMNS, build_dashboard
+
+
+def test_local_snapshot(tmp_path):
+    chrome = shutil.which("chromium") or shutil.which("google-chrome") or (
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    if not Path(chrome).exists():
+        pytest.skip("Local Chromium required")
+    row = dict.fromkeys(EXPECTED_COLUMNS, "")
+    row.update(transaction_id="sample", date="2026-01-01", statement_start="2026-01-01",
+               statement_end="2026-01-31", merchant="Example", debit=1, credit=0,
+               kind="expense", category="Test", review_status="review", confidence=0)
+    page = tmp_path / "index.html"
+    build_dashboard(pd.DataFrame([row]), page, [], {"available": False, "holdings": [
+        {"account": "Existing", "valueAUD": 999}]})
+    checks = """
+    <script>
+    (async()=>{
+      const check=(ok,label)=>{if(!ok)throw Error(label)};
+      const el=id=>document.getElementById('brokerage'+id);
+      const day='2026-01-31';
+      const bank={account:'Bank',statement_end:day,closing_balance:15,coverage_id:1};
+      const other={...bank,coverage_id:2}, conflict={...bank,closing_balance:16};
+      for(const rows of [[bank,conflict,other],[conflict,other,bank]]) {
+        const {banks,skipped}=snapshotBanks(rows);
+        check(banks.length===1 && skipped.length===1,'conflict');
+      }
+      check(snapshotBanks([bank,other]).banks.length===2,'identity');
+      check(!snapshotBanks([{...bank,closing_balance:null}]).banks.length,'unknown');
+      const account={broker:'Demo',currency:'USD',account_value:10.01,cash:2,holdings:[{market_value:7}]};
+      const doc={version:1,source:'Example',as_of:day,accounts:[account],
+        fx:{as_of:day,source:'Fixture',aud_per_unit:{AUD:1,USD:1.5}}};
+      const result=brokeragePreview(doc,snapshotBanks([bank]).banks);
+      check(result.includes('AUD 30.02') && result.includes('Residual 1.01'),'FX and cash');
+      const review=async value=>{
+        el('Text').value=JSON.stringify(value);
+        el('Text').dispatchEvent(new Event('input'));
+        await el('Review').onclick();
+      };
+      for(const bad of [{...doc,accounts:[account,account]},{...doc,fx:null},
+          {...doc,as_of:'2026-02-31'},{...doc,accounts:[{...account,account_value:null}]}]) {
+        await review(bad);
+        check(el('Apply').hidden,'invalid input');
+      }
+      const confirm=()=>{
+        el('Preview').querySelector('input').checked=true;
+        el('Apply').click();
+        const select=el('Preview').querySelector('select');
+        check(select && el('Status').textContent.includes('Review every'),'explicit mapping');
+        select.selectedIndex=1;
+        el('Apply').click();
+      };
+      const transfer=new DataTransfer();
+      transfer.items.add(new File([JSON.stringify(doc)],'sample.json',{type:'application/json'}));
+      el('File').files=transfer.files;
+      el('File').dispatchEvent(new Event('change'));
+      await el('Review').onclick();
+      confirm();
+      const current=()=>el('Current').textContent;
+      check(current().includes('Brokerage only') && current().includes('AUD 15.02') &&
+        current().includes('Existing → Demo') && !current().includes('999'),'file and replacement');
+      account.account_value=20;
+      await review(doc); confirm();
+      check(current().includes('AUD 30.00'),'paste');
+      await review(Object.fromEntries(Object.entries(doc).reverse())); confirm();
+      el('Undo').click();
+      check(current().includes('AUD 15.02'),'idempotent undo');
+      el('Undo').click();
+      check(!current() && netWorth.holdings[0].valueAUD===999,'history');
+      document.body.textContent='PASS';
+    })().catch(e=>document.body.textContent='FAIL '+e.message);
+    </script>"""
+    page.write_text(page.read_text().replace("</body>", checks + "</body>"))
+    run = subprocess.run([chrome, "--headless", "--disable-background-networking",
+                          f"--user-data-dir={tmp_path / 'profile'}", "--virtual-time-budget=4000",
+                          "--dump-dom", page.as_uri()], capture_output=True, text=True,
+                         timeout=45, check=True)
+    assert ">PASS</body>" in run.stdout, run.stdout[-240:]

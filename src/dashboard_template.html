@@ -693,6 +693,21 @@
 
       <section id="net-worth" class="page-section">
         <div class="section-title"><h2>Net worth</h2><p id="netWorthNote">Bank cash and investments. The filters above do not apply here.</p></div>
+        <fieldset class="card no-print" id="brokerageCard" hidden style="min-width:0;overflow-wrap:anywhere">
+          <h2>Current brokerage</h2>
+          <p id="brokerageScope"></p>
+          <div id="brokerageCurrent"></div>
+          <button type="button" id="brokerageUndo" hidden>Remove snapshot</button>
+          <details><summary>Import brokerage snapshot</summary>
+            <p>Choose version 1 JSON or paste it below. Include every broker, combining accounts at the same broker.</p>
+            <input id="brokerageFile" type="file" accept=".json,application/json" style="max-width:100%">
+            <textarea id="brokerageText" aria-label="Snapshot JSON" placeholder="Paste snapshot JSON" rows="3" spellcheck="false" autocorrect="off" style="width:100%;font-size:16px"></textarea>
+            <button type="button" id="brokerageReview">Preview snapshot</button>
+            <div id="brokeragePreview"></div>
+            <button type="button" id="brokerageApply" hidden>Use snapshot</button>
+          </details>
+          <p role="status" id="brokerageStatus"></p>
+        </fieldset>
         <div id="netWorthAlerts" class="alerts"></div>
         <div class="nw-hero" id="netWorthHero">
           <div class="card">
@@ -2118,7 +2133,7 @@
       byId('netWorthHistoryCard').hidden=!aud.length;
       byId('netWorthHoldingsCard').hidden=!latest;
       byId('netWorthMethod').hidden=true;
-      byId('netWorthTitle').textContent='Tracked net worth ('+displayCurrency+')';
+      byId('netWorthTitle').textContent='Statement net worth ('+displayCurrency+')';
       byId('netWorthNote').textContent='Latest bank balances and brokerage values from your imported statements.';
       byId('investmentStatementNote').textContent='Broker-reported closing values in the statement currency.';
       byId('holdingsNote').textContent='Latest available balance or positions for each account.';
@@ -2154,6 +2169,180 @@
         {name:'Net worth',x,y:aud.map(row=>row.netWorth),type:'scatter',mode:'lines+markers',line:{color:t.line,width:2}},
       ],baseLayout('',{barmode:'stack',showlegend:true,legend:{orientation:'h',y:1.12,x:1,xanchor:'right'},margin:{l:56,r:16,t:36,b:40},hovermode:'x unified',xaxis:{type:'date',tickformat:'%b %Y'}}),plotConfig);
     }
+
+    // A reviewed snapshot replaces the entire brokerage component in this card only.
+    function brokeragePreview(doc, banks) {
+      const validDate=d=>typeof d==='string' && /^\d{4}-\d\d-\d\d$/.test(d) &&
+        new Date(d).toISOString().slice(0,10)===d;
+      const label=s=>typeof s==='string' && s.trim().length>0;
+      const check=ok=>{ if(!ok) throw Error('Invalid snapshot'); };
+      const cents=n=>{
+        check(Number.isFinite(n) && Math.abs(n)<1e12 && Math.abs(n*100-Math.round(n*100))<0.01);
+        return Math.round(n*100);
+      };
+      const money=n=>(n/100).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2});
+      const {as_of:day,fx,accounts}=doc;
+      check(doc.version===1 && validDate(day) && label(doc.source) && validDate(fx.as_of) &&
+        fx.as_of<=day && label(fx.source) && fx.aud_per_unit.AUD===1 &&
+        Array.isArray(accounts) && accounts.length>0 && accounts.length<=100);
+      const seen=new Set();
+      let total=0;
+      const rows=accounts.map(a=>{
+        check(label(a.broker) && typeof a.currency==='string' && /^[A-Z]{3}$/.test(a.currency));
+        const key=a.broker.trim().toLowerCase();
+        check(!seen.has(key)); // Require one combined total per broker.
+        seen.add(key);
+        const rate=fx.aud_per_unit[a.currency], value=cents(a.account_value);
+        check(Number.isFinite(rate) && rate>0);
+        // Round each converted account to AUD cents, including negative balances.
+        const [digits,fraction='']=String(rate).split('.');
+        check(/^\d+$/.test(digits+fraction));
+        const scale=10n**BigInt(fraction.length);
+        const aud=Math.sign(value)*Number((BigInt(Math.abs(value))*BigInt(digits+fraction)+scale/2n)/scale);
+        total+=aud;
+        check(Number.isSafeInteger(total) && Number.isSafeInteger(aud));
+        let detail='Cash or positions unavailable • residual unknown';
+        if(a.cash!=null && a.holdings!=null) {
+          check(Array.isArray(a.holdings));
+          const positions=a.holdings.reduce((sum,h)=>sum+cents(h.market_value),0);
+          const residual=value-cents(a.cash)-positions;
+          check(Number.isSafeInteger(residual));
+          detail=`Cash ${money(cents(a.cash))} · Positions ${money(positions)} · Residual ${money(residual)}`;
+        }
+        return `<p><strong>${esc(a.broker)} ${esc(a.account_hint||'')}</strong> · ${a.currency} ${money(value)} × ${rate} = AUD ${money(aud)}<br>${detail}<br>${esc(a.source_ref||doc.source)} ${esc(a.source_status||'')} ${esc(a.currency_status||'')}</p>`;
+      });
+      const subtotal=total;
+      const cash=banks.map(b=>{
+        check(validDate(b.date));
+        total+=cents(b.value);
+        check(Number.isSafeInteger(total));
+        return `${esc(b.name)} · ${b.date} · AUD ${money(cents(b.value))}`;
+      });
+      return `<h3>Brokerage snapshot · ${day} · AUD ${money(subtotal)}</h3>
+        <p>Unreconciled estimate · ${esc(doc.source)}<br>FX ${fx.as_of} · ${esc(fx.source)}</p>
+        ${rows.join('')}<p>${esc((doc.notes||[]).join(' '))}</p>
+        ${cash.length?`<p>Latest available bank statements<br>${cash.join('<br>')}</p>
+          <strong>Tracked net worth estimate · AUD ${money(total)}</strong><p>Only listed accounts included. Dates may differ.</p>`:
+          '<p>Bank balances unavailable. Brokerage only.</p>'}`;
+    }
+
+    function snapshotBanks(rows) {
+      const latest=new Map(), banks=[], skipped=[];
+      for(const s of rows) {
+        const key=s.coverage_id ?? (s.account_id || s.account);
+        const prior=latest.get(key);
+        if(!prior || prior.statement_end<s.statement_end) latest.set(key,s);
+        else if(prior.statement_end===s.statement_end &&
+          (s.reconciled===false || prior.closing_balance!==s.closing_balance || (prior.currency||'AUD')!==(s.currency||'AUD')))
+          latest.set(key,{...prior,conflict:true});
+      }
+      for(const s of latest.values()) {
+        if(s.conflict || !Number.isFinite(s.closing_balance) || (s.currency && s.currency!=='AUD') || s.reconciled===false)
+          skipped.push(s.account);
+        else banks.push({name:s.account,date:s.statement_end,value:s.closing_balance});
+      }
+      return {banks,skipped};
+    }
+
+    function snapshotKey(value) {
+      return JSON.stringify(value,(_,v)=>v && typeof v==='object' && !Array.isArray(v)
+        ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v);
+    }
+
+    async function setupBrokerage() {
+      const device=nativeDashboard && window.canImportStatements;
+      if(!nativeDashboard && location.protocol!=='file:' && !['localhost','127.0.0.1','[::1]'].includes(location.hostname)) return;
+      const card=byId('brokerageCard'), input=byId('brokerageText'), file=byId('brokerageFile');
+      const preview=byId('brokeragePreview'), status=byId('brokerageStatus'), undo=byId('brokerageUndo');
+      const current=byId('brokerageCurrent'), apply=byId('brokerageApply');
+      // Never reuse desktop cashAccounts, which may contain brokerage cash.
+      const {banks,skipped}=snapshotBanks(netWorth.bankCandidates||statements);
+      const show=doc=>brokeragePreview(doc,banks)+(skipped.length?
+        '<p>Missing, conflicting or unverified bank balances excluded · '+esc(skipped.join(', '))+'</p>':'');
+      const registered=new Map();
+      for(const r of netWorth.investmentStatements||[]) {
+        const key=r.coverage_id ?? (r.account_id || r.account_label);
+        if(!registered.has(key)) registered.set(key,r.account_label);
+      }
+      const brokers=registered.size ? [...registered.values()].map((name,i)=>name+' · '+(i+1)) :
+        [...new Set((netWorth.holdings||[]).map(r=>r.account).filter(Boolean))];
+      let state={}, draft;
+      function clearPreview() {
+        draft=null;
+        preview.replaceChildren();
+        apply.hidden=true;
+        status.textContent='';
+      }
+      function refresh() {
+        current.innerHTML=state.active?show(state.active.doc)+
+          state.active.matches.map(([name,target])=>'<p>'+esc(name)+' → '+esc(target)+'</p>').join(''):'';
+        undo.hidden=!state.active;
+        undo.textContent=state.previous?'Undo replacement':'Remove snapshot';
+        input.value='';
+        file.value='';
+        clearPreview();
+      }
+      async function save(next) {
+        card.disabled=true;
+        try {
+          if(device) await nativeDashboard.postMessage({action:'brokerage',value:JSON.stringify(next)});
+          state=next;
+          refresh();
+        } catch { status.textContent='Could not save snapshot. Check device storage or file size.'; }
+        finally { card.disabled=false; }
+      }
+      card.disabled=true;
+      card.hidden=false;
+      byId('brokerageScope').textContent=device?'Saved on this device.':'Preview session only. Reloading clears this snapshot.';
+      try {
+        if(device) state=JSON.parse(await nativeDashboard.postMessage({action:'brokerage'}));
+        refresh();
+        card.disabled=false;
+      } catch { status.textContent='Could not read saved snapshot.'; card.disabled=true; return; }
+      input.oninput=()=>{file.value='';clearPreview();};
+      file.onchange=()=>{input.value='';clearPreview();};
+      byId('brokerageReview').onclick=async()=>{
+        clearPreview();
+        card.disabled=true;
+        try {
+          const selected=file.files[0];
+          if(selected?.size>500000 || input.value.length>500000) throw Error();
+          const doc=JSON.parse(selected?await selected.text():input.value);
+          preview.innerHTML=show(doc);
+          if(state.active && doc.as_of<state.active.doc.as_of) {
+            status.textContent='Older snapshot. Remove the newer one first.';
+            return;
+          }
+          preview.insertAdjacentHTML('beforeend','<p>Match existing accounts for review. All existing investments are excluded from this estimate. Statement history stays unchanged.</p>');
+          for(const name of brokers) {
+            const label=document.createElement('label'), picker=document.createElement('select');
+            label.textContent=name+' ';
+            picker.add(new Option('Choose account…',''));
+            for(const a of doc.accounts) picker.add(new Option(a.broker,a.broker));
+            picker.add(new Option('Exclude from estimate','-'));
+            label.append(picker);
+            preview.append(label,document.createElement('br'));
+          }
+          preview.insertAdjacentHTML('beforeend','<label><input type="checkbox"> I checked the totals, currencies and account coverage. Each broker appears once.</label>');
+          draft=doc;
+          apply.hidden=false;
+          apply.textContent=state.active?'Replace snapshot':'Use snapshot';
+        } catch { status.textContent='Check version 1 JSON, dates, distinct brokers, amounts and FX rates (500 KB limit).'; }
+        finally { card.disabled=false; }
+      };
+      apply.onclick=()=>{
+        if(!draft || !preview.querySelector('input').checked || [...preview.querySelectorAll('select')].some(s=>!s.value)) {
+          status.textContent='Review every account and confirm the totals first.';
+          return;
+        }
+        const matches=[...preview.querySelectorAll('select')].map((s,i)=>[brokers[i],s.selectedOptions[0].text]);
+        const active={doc:draft,matches};
+        if(snapshotKey(active)===snapshotKey(state.active)) { refresh(); return; }
+        save({active,previous:state.active});
+      };
+      undo.onclick=()=>save({active:state.previous});
+    }
+    setupBrokerage();
 
     function renderNetWorth() {
       const statements = netWorth.investmentStatements || [];

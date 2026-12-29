@@ -15,3 +15,7 @@ For work on the iOS app (`ios/`) and its shared statement-processing logic:
 
 - Start independent feature, redesign, experiment or unrelated bug work in a fresh Codex thread in this project. Reuse a thread only for a direct continuation or regression where its prior context materially helps.
 - Use a short, self-contained brief with relevant files, confirmed decisions, constraints and acceptance criteria. Avoid copying full chat histories or unrelated research. Check for overlapping active edits and preserve existing changes.
+
+## Monthly Ledger delivery
+
+Sam authorizes an automatic in-place upgrade on his paired physical iPhone after each completed Monthly Ledger update. Once the required tests and independent reviews pass, build the verified latest source for that device, verify signing, team and bundle ID against the installed app, install in place, launch and verify. Never uninstall, reset or replace ledger data, weaken signing, or install a stale or failing build. If disconnected or locked, retain the verified build and report the exact blocker. Importing private data still requires user review and confirmation. This does not authorize banking connections or website deployment.

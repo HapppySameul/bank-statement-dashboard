@@ -85,7 +85,20 @@ enum StatementValuations {
             problems.append("Partial totals for " + incomplete.joined(separator: ", ") +
                             ". Unpriced brokerage balances are excluded. Add USD rates for the missing statement dates.")
         }
-        return ["available": true, "valuationSource": "statements", "months": months, "asOf": last,
+        // Expose all latest candidates so a conflicting close cannot silently
+        // win by input order in the independent brokerage estimate.
+        let failed = ledger.statements.filter { statement in
+            statement.transactions.reduce(statement.openingCents) { $0 + $1.cents } != statement.closingCents
+        }.map(Ledger.CashSnapshot.init)
+        let bankCandidates = bankAccounts.keys.sorted().enumerated().flatMap { index, key -> [[String: Any]] in
+            let rows = bankAccounts[key] ?? []
+            let end = rows.map(\.date).max()
+            return rows.filter { $0.date == end }.map {
+                ["coverage_id": index, "account": $0.name, "statement_end": $0.date,
+                 "closing_balance": dollars($0.cents), "reconciled": !failed.contains($0)]
+            }
+        }
+        return ["available": true, "bankCandidates": bankCandidates, "valuationSource": "statements", "months": months, "asOf": last,
                 "investmentStatements": registered, "holdings": holdings, "problems": problems]
     }
 

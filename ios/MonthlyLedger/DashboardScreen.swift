@@ -247,6 +247,10 @@ struct DashboardScreen: View {
                              didNavigate: { id in
                                  if let destination = ReportPage(rawValue: id) { page = destination }
                              },
+                             brokerage: report.isDesktop || store.sample != nil ? nil : { value in
+                                 guard store.sample == nil else { throw DashboardError.invalidExport }
+                                 return try store.updateBrokerageOverlay(value)
+                             },
                              pickStatements: report.isDesktop || store.sample != nil ? nil : { isPickingFiles = true }) { ids, category, merchant, future in
                 if store.sample != nil && !report.isDesktop {
                     if ids.count > 1 {
@@ -511,6 +515,7 @@ private struct DashboardWebView: UIViewRepresentable {
     let page: String
     let showCurrency: () -> Void
     let didNavigate: (String) -> Void
+    let brokerage: ((String?) throws -> String)?
     let pickStatements: (() -> Void)?
     let save: ([String], String, Bool, Bool) throws -> DashboardEdits.Change
 
@@ -535,6 +540,7 @@ private struct DashboardWebView: UIViewRepresentable {
         context.coordinator.didNavigate = didNavigate
         let moved = context.coordinator.page != page
         context.coordinator.page = page
+        context.coordinator.brokerage = brokerage
         context.coordinator.pickStatements = pickStatements
         context.coordinator.save = save
         let changed = context.coordinator.script != currencyScript
@@ -562,6 +568,7 @@ private struct DashboardWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         var pickStatements: (() -> Void)?
+        var brokerage: ((String?) throws -> String)?
         var save: ([String], String, Bool, Bool) throws -> DashboardEdits.Change
         var showCurrency: (() -> Void)?
         var didNavigate: ((String) -> Void)?
@@ -593,6 +600,9 @@ private struct DashboardWebView: UIViewRepresentable {
             }
             do {
                 switch action {
+                case "brokerage":
+                    guard let brokerage else { return replyHandler(nil, "Open the device ledger first.") }
+                    replyHandler(try brokerage(message["value"] as? String), nil)
                 case "displayCurrency":
                     showCurrency?()
                     replyHandler(true, nil)
