@@ -323,7 +323,7 @@
     .sheet-backdrop.open { opacity:1; pointer-events:auto; }
     .sheet { position:fixed; z-index:41; top:12px; right:12px; bottom:12px; width:min(440px,calc(100% - 24px)); display:flex; flex-direction:column; background:var(--panel); color:var(--ink); border-radius:24px; box-shadow:0 20px 60px rgba(0,0,0,.25); transform:translateX(110%); transition:transform .22s ease; visibility:hidden; overflow:hidden; }
     .ledger-ios .sheet {
-      transition:transform .34s cubic-bezier(.22,.75,.24,1), visibility 0s linear .34s;
+      transition:transform .42s cubic-bezier(.22,.75,.24,1), visibility 0s linear .42s;
       pointer-events:none;
     }
     .ledger-ios .sheet.open { transition-delay:0s; pointer-events:auto; }
@@ -554,6 +554,9 @@
     .ledger-web .brand {padding-inline:0}
     .ledger-web #settings .card {margin:16px 0}
     .ledger-web #sheetBack,.ledger-web #pageBack {touch-action:manipulation}
+    .ledger-ios .sheet::before {display:none}
+    .ledger-ios .sheet:not(.open) {transform:translateX(105%)}
+    .ledger-ios .sheet {top:0;bottom:0;height:100dvh;max-height:100dvh;border-radius:0}
     .ledger-web .sheet {transition:transform .34s cubic-bezier(.22,.75,.24,1),visibility 0s linear .34s;pointer-events:none}
     .ledger-web .sheet.open {transition-delay:0s;pointer-events:auto}
     #round .hero-recap {background:#103b30;color:#fff;text-align:center;padding:24px;border-radius:20px;margin:14px 0}
@@ -573,10 +576,17 @@
     .wealthChips {display:flex;flex-wrap:wrap;gap:5px;margin:14px 0}
     .wealthChips button {background:var(--panel-alt);color:var(--ink);min-height:36px;padding:6px 10px;font-size:.8rem}
     .wealthChips button[aria-pressed=true] {background:var(--ink);color:var(--panel)}
-    .canvas:has(#net-worth.current) > :is(.topbar,#activeChips,#filterPanel),
+    .canvas:not(:has(#net-worth.current)) .wealthOnly,
+    .canvas:has(#net-worth.current) :is(.search,#activeChips,#timeframePreset,#filtersSummary),
+    .canvas:has(#net-worth.current) #filterPanel > :not(.wealthOnly),
+    #net-worth.scoped > :is(.section-title,#brokerageCurrent,#netWorthAlerts,#netWorthHero,#netWorthFlowCard,#netWorthHistoryCard,#netWorthHoldingsCard,#netWorthMethod,#investmentStatementCard),
     #net-worth:has(#knownWealth:not([hidden])) > .section-title {display:none!important}
     #knownWealth .wealthRow:not(button) {padding:8px 0}
-    #knownWealth .wealthChips {margin:8px 0}
+    .canvas:has(#net-worth.current) #filterPanel {grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
+    .topbar-actions .wealthOnly {display:flex;white-space:nowrap;align-items:center;gap:5px;font-size:.85rem;flex:1}
+    #wealthCutoff {font-size:16px;min-width:0;width:100%;height:44px}
+    #wealthRange {margin-top:0}
+    #wealthRange button {flex:1;min-height:44px;padding:6px 4px;white-space:nowrap}
     #knownWealth p {font-size:.82rem;line-height:1.35}
     button.wealthRow {background:transparent;color:var(--ink);width:100%;text-align:left;border-radius:0}
     #knownWealth .big {font-size:clamp(22px,6vw,42px);font-weight:700;letter-spacing:-.04em;margin:8px 0}
@@ -629,6 +639,7 @@
         <label class="search" for="searchFilter"><span hidden>Merchant or description</span><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="searchFilter" type="search" placeholder="Quick search merchants" autocomplete="off"></label>
         <div class="topbar-actions">
           <select id="timeframePreset" class="pill-select" aria-label="Timeframe"><option value="">All dates</option><option value="this">This month</option><option value="1">Last month</option><option value="2">Last 2 months</option><option value="3">Last 3 months</option><option value="6">Last 6 months</option><option value="12">Last 12 months</option><option value="ytd">Year to date</option></select>
+          <label class="wealthOnly">As of <input type="date" id="wealthCutoff"></label>
           <div id="currencySwitch" class="currency-switch" role="group" aria-label="Display currency" hidden></div>
           <button id="filtersToggle" class="icon-button" type="button" aria-label="Filters" aria-expanded="false" aria-controls="filterPanel"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span>Filters</span><span id="filtersSummary" class="count"></span></button>
           <span class="status __STATUS_CLASS__" title="__STATUS_LABEL__"><span class="status-text">__STATUS_LABEL__</span></span>
@@ -640,6 +651,9 @@
         <div><label aria-hidden="true">Account</label><button type="button" class="secondary choice" aria-haspopup="dialog" id="accountFilter"></button></div>
         <div><label aria-hidden="true">Category</label><button type="button" class="secondary choice" aria-haspopup="dialog" id="categoryFilter"></button></div>
         <div><label for="kindFilter">Transaction type</label><select id="kindFilter"><option value="">All types</option></select></div>
+        <div class="wealthOnly"><label for="wealthPortfolio">Portfolio</label><select id="wealthPortfolio"><option value="">All balances</option><option value="bank">Bank accounts</option><option value="invest">Investments</option></select></div>
+        <div class="wealthOnly"><label for="wealthBroker">Broker</label><select id="wealthBroker"><option value="">All brokers</option></select></div>
+        <button class="secondary wealthOnly" id="wealthReset" type="button">Reset Wealth</button>
         <button id="resetFilters" class="secondary" type="button">Reset</button>
       </section>
       <div id="activeChips" class="chip-bar" aria-label="Active filters"></div>
@@ -734,7 +748,9 @@
       </section>
 
       <section id="net-worth" class="page-section">
-        <div class="section-title"><h2>Net worth</h2><p id="netWorthNote">Bank cash and investments. The filters above do not apply here.</p></div>
+        <div class="section-title"><h2>Net worth</h2><p id="netWorthNote">Bank cash and investments. Chart ranges end at the latest observation.</p></div>
+        <div id="wealthRange" class="wealthChips" role="group" aria-label="Wealth chart range"></div>
+        <p id="wealthScope" role="status"></p>
         <article id="knownWealth" class="card section"></article>
         <article id="wealthInsights" class="card section"></article>
         <article class="card section no-print" id="wealthAllocation"></article>
@@ -755,7 +771,7 @@
             <dl id="netWorthBridge" class="nw-bridge"></dl>
           </div>
         </div>
-        <div class="card chart-card" id="netWorthHistoryCard"><div class="card-head"><div><h2>Net worth by month</h2><p id="netWorthHistoryNote">Cash and investments at each month end</p></div></div><div id="wealthRange" class="wealthChips"></div><p id="wealthDelta"></p><div id="netWorthChart" aria-label="Net worth by month"></div></div>
+        <div class="card chart-card" id="netWorthHistoryCard"><div class="card-head"><div><h2>Net worth by month</h2><p id="netWorthHistoryNote">Cash and investments at each month end</p></div></div><p id="wealthDelta"></p><div id="netWorthChart" aria-label="Net worth by month"></div></div>
 
         <div class="card chart-card" id="netWorthFlowCard"><div class="card-head"><div><h2>Estimated sources of change</h2><p>Estimated market movement and other change</p></div></div><div id="netWorthFlowChart" aria-label="Estimated market movement and other change"></div></div>
         <div class="card section" id="netWorthHoldingsCard">
@@ -1300,7 +1316,7 @@
         const pages=visits.slice(0,position+1).filter(visit=>!visit.detail);
         visits.splice(0,visits.length,...pages);
         position=pages.length-1;
-        byId('pageBack').disabled=!position;
+        updateBack();
       } else {
         // Browser history stores visit indexes. Keep those indexes intact.
         for (const visit of visits) {
@@ -2013,7 +2029,7 @@
     }
 
     const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
-    const motionOptions={duration:340,easing:'cubic-bezier(.22,.75,.24,1)'};
+    const motionOptions={duration:420,easing:'cubic-bezier(.22,.75,.24,1)'};
     const movements=new WeakMap();
     function settle(element,x) {
       movements.get(element)?.cancel();
@@ -2025,15 +2041,27 @@
     }
 
     const tabOffsets=new Map();
+    const inputReport=id=>nativeDashboard && ['income-statement','transactionSection'].includes(id);
+    function updateBack() {
+      const current=visits[position];
+      byId('pageBack').disabled=(!position || current.root) && !inputReport(sections[current.index].id);
+    }
     let switchingTab=false;
     window.selectLedgerPage=id=>{
       const visit=visits[position];
-      if (!visit || sections[visit.index].id===id) return;
+      if (!visit || (sections[visit.index].id===id && !visit.detail && (!nativeDashboard || !position))) return;
       const index=sections.findIndex(section=>section.id===id);
       if (index<0) return;
       remember();
       switchingTab=true;
-      try { pushVisit({...snapshot(index),top:tabOffsets.get(id)||0}); }
+      try {
+        const next={...snapshot(index),root:true,top:index===visit.index?visit.top:tabOffsets.get(id)||0};
+        if (nativeDashboard) {
+          visits.splice(0,visits.length,next);
+          position=0;
+          showVisit();
+        } else pushVisit(next);
+      }
       finally { switchingTab=false; }
     };
 
@@ -2050,7 +2078,7 @@
         if (i===index) sectionLinks[i].setAttribute('aria-current','page');
         else sectionLinks[i].removeAttribute('aria-current');
       });
-      byId('pageBack').disabled=!position;
+      updateBack();
       byId('previousSection').disabled=index===0;
       byId('nextSection').disabled=index===sections.length-1;
       byId('sectionName').textContent=sectionName(index);
@@ -2101,6 +2129,15 @@
     function navigateTo(id, change) {
       const target=byId(id), index=sections.findIndex(section=>section.contains(target));
       if (index<0) return;
+      if (!change && index===visits[position].index && id!==sections[index].id) {
+        target.scrollIntoView({block:'start'});
+        return;
+      }
+      if (!change && ['overview','accounts','net-worth'].includes(id)) {
+        window.selectLedgerPage(id);
+        nativeDashboard?.postMessage({action:'section',id});
+        return;
+      }
       if (index!==visits[position].index || id!==sections[index].id || change) {
         remember();
         if (change) change();
@@ -2123,7 +2160,9 @@
       showVisit(true);
     }
     function goBack(count=1) {
-      if (nativeDashboard) restoreVisit(position-count);
+      if (!position && inputReport(sections[visits[position].index].id)) {
+        nativeDashboard.postMessage({action:'openDataInput'});
+      } else if (nativeDashboard) restoreVisit(position-count);
       else history.go(-count);
     }
     function closeSheet() {
@@ -2131,7 +2170,9 @@
     }
     function step(direction) {
       const section=sections[visits[position].index+direction];
-      if (section) navigateTo(section.id);
+      if (!section) return;
+      if (nativeDashboard) navigateTo(section.id);
+      else window.selectLedgerPage(section.id);
     }
     function setupNavigation() {
       sections.forEach(section=>section.tabIndex=-1);
@@ -2462,26 +2503,37 @@
       for(const [broker,rows] of [[true,brokerRows],[false,bankRows]]) {
         for(const r of rows) {
           const name=broker?r.account_label:r.account;
-          const code=closingCurrency(r,broker);
-          const key=JSON.stringify([broker,r.coverage_id??r.account_id??name,code]);
-          if(!groups.has(key)) groups.set(key,{name,code,broker,identity:JSON.stringify([broker,r.coverage_id??r.account_id??name]),items:[]});
-          groups.get(key).items.push(r);
+          const identity=JSON.stringify([broker,r.coverage_id??r.account_id??name]);
+          if(!groups.has(identity)) groups.set(identity,{name,broker,identity,items:[]});
+          groups.get(identity).items.push(r);
         }
       }
-      return [...groups.values()].map(group=>{
+      return [...groups.values()].flatMap(group=>{
+        // Reconcile copies by account before splitting history by currency.
         const {items}=statementCoverage(group.items);
-        const points=items.filter(r=>r.reconciled===true &&
-          items.filter(x=>x.statement_end===r.statement_end).length===1 &&
-          (!r.currency || !r.account_currency || r.currency===r.account_currency))
-          .map(r=>({day:r.statement_end,source:r.source,audValue:r.audValue,value:group.broker?r.closing_value:r.closing_balance}))
-          .filter(r=>Number.isFinite(r.value)).sort((a,b)=>a.day.localeCompare(b.day));
-        return {...group,points};
-      }).filter(g=>g.points.length && /^[A-Z]{3}$/.test(g.code||''));
+        const byCode=new Map(), blocked=new Set();
+        for(const r of items) {
+          const day=r.statement_end,code=closingCurrency(r,group.broker);
+          const value=group.broker?r.closing_value:r.closing_balance;
+          if(!r.reconciled || items.some(x=>x!==r && x.statement_end===day) ||
+             !/^[A-Z]{3}$/.test(code||'') || !Number.isFinite(value) ||
+             (r.currency && r.account_currency && r.currency!==r.account_currency)) {
+            blocked.add(day);
+            continue;
+          }
+          if(!byCode.has(code)) byCode.set(code,[]);
+          byCode.get(code).push({day,source:r.source,audValue:r.audValue,value});
+        }
+        // Keep invalidation dates even when the account has no verified points.
+        if(!byCode.size && blocked.size) byCode.set(null,[]);
+        return [...byCode].map(([code,points])=>({...group,code,blocked:[...blocked],
+          points:points.sort((a,b)=>a.day.localeCompare(b.day))}));
+      });
     }
 
-    function renderObservations() {
+    function renderObservations(series=datedObservations(statements,netWorth.investmentStatements||[])) {
+      series=series.filter(g=>g.points.length);
       const host=byId('datedCloses');
-      const series=datedObservations(statements,netWorth.investmentStatements||[]);
       host.hidden=!series.length;
       host.innerHTML='<h2>Statement history</h2><p>Verified closing values in original currencies. Dates differ. Changes include deposits and withdrawals and do not measure investment returns.</p>'+
         series.map(({name,code,points})=>{
@@ -2542,7 +2594,7 @@
     function periodRows(rows,period) {
       if(!rows.length || period==='MAX') return rows;
       const end=rows.at(-1).date, start=new Date(end+'T00:00:00Z');
-      if(period==='1W') start.setUTCDate(start.getUTCDate()-7);
+      if(period==='1W' || period==='30 days') start.setUTCDate(start.getUTCDate()-(period==='1W'?7:30));
       else if(period==='MTD') start.setUTCDate(1);
       else if(period==='YTD') start.setUTCMonth(0,1);
       else {
@@ -2560,15 +2612,6 @@
     function drawHistory() {
       const rows=periodRows((netWorth.months||[]).filter(r=>r.hasAUD!==false && r.complete!==false && Number.isFinite(r.netWorth)),wealthPeriod);
       const t=theme(), x=rows.map(r=>r.date);
-      const bar=byId('wealthRange');
-      bar.replaceChildren();
-      for(const label of ['1W','1M','MTD','6M','YTD','1Y','3Y','5Y','MAX']) {
-        const b=document.createElement('button');
-        b.textContent=label;
-        b.setAttribute('aria-pressed',String(label===wealthPeriod));
-        b.onclick=()=>{wealthPeriod=label;drawHistory();bindWorthCharts();};
-        bar.append(b);
-      }
       const change=(key)=>currency.format((Math.round(rows.at(-1)[key]*100)-Math.round(rows[0][key]*100))/100);
       byId('wealthDelta').textContent=rows.length>1?
         x[0]+' – '+x.at(-1)+' · Tracked balance change '+change('netWorth')+' · Investment balance change '+change('investments')+
@@ -2624,35 +2667,44 @@
       return Number(rounded);
     }
 
-    function wealthHistory(series,doc,today) {
+    function wealthHistory(series,doc,today,include=()=>true) {
       const snapshot=doc && doc.as_of<=today ? doc : null;
       const groups=series.map((g,id)=>({...g,id}));
       const dates=new Set(groups.flatMap(g=>g.points.map(p=>p.day)).filter(d=>d<=today));
       if(snapshot) dates.add(snapshot.as_of);
-      return [...dates].sort().map(day=>{
+      const events=new Set([...dates,...groups.flatMap(g=>g.blocked||[]).filter(d=>d<=today)]);
+      return [...events].sort().map(day=>{
         const useSnapshot=snapshot && day>=snapshot.as_of &&
-          !groups.some(g=>g.broker && g.points.some(p=>p.day>snapshot.as_of && p.day<=day));
-        const rows=[];
+          !groups.some(g=>g.broker && (g.points.some(p=>p.day>snapshot.as_of && p.day<=day) ||
+            g.blocked?.some(d=>d>snapshot.as_of && d<=day)));
+        const candidates=[];
         for(const g of groups) {
           if(g.broker && useSnapshot) continue;
           const p=g.points.findLast(p=>p.day<=day);
-          if(!p) continue;
+          if(!p || g.blocked?.some(d=>d>=p.day && d<=day)) continue;
           // One observation per account even if the reporting currency changes.
           if(g.identity && groups.some(other=>other!==g && other.identity===g.identity &&
              other.points.some(q=>q.day>=p.day && q.day<=day))) continue;
           const aud=g.code==='AUD'?p.value:g.broker?p.audValue:null;
-          rows.push({id:g.id,name:g.name,broker:g.broker,day:p.day,code:g.code,value:p.value,
+          candidates.push({id:g.id,name:g.name,broker:g.broker,brokerName:g.brokerName||g.name,day:p.day,code:g.code,value:p.value,
             source:p.source||'Statement'+(g.code!=='AUD' && Number.isFinite(aud)?' · FX date unspecified':''),
             cents:Number.isFinite(aud)?Math.round(aud*100):null});
         }
-        if(useSnapshot) snapshot.accounts.forEach((a,i)=>rows.push({
+        if(useSnapshot) snapshot.accounts.forEach((a,i)=>candidates.push({brokerName:a.broker,
           id:groups.length+i,name:[a.broker,a.account_id].filter(Boolean).join(' · '),broker:true,
           day:snapshot.as_of,value:a.account_value,code:a.currency,source:snapshot.source+' · FX '+snapshot.fx.source+' '+snapshot.fx.as_of,
           cents:convertedCents(Math.round(a.account_value*100),snapshot.fx.aud_per_unit[a.currency])}));
+        // Resolve superseded sources before narrowing the portfolio.
+        const rows=candidates.filter(include);
         const known=rows.filter(r=>Number.isSafeInteger(r.cents));
         const sum=list=>list.length?list.reduce((s,r)=>s+r.cents,0):null;
         return {day,rows,snapshot:!!useSnapshot,total:sum(known),broker:sum(known.filter(r=>r.broker)),
           assets:sum(known.filter(r=>r.cents>=0))||0,debt:Math.abs(sum(known.filter(r=>r.cents<0))||0)};
+      }).filter((p,i,events)=>{
+        // An unverified period alone is not an observation. Record its date
+        // only if it invalidates a previously visible component or snapshot.
+        const previous=events[i-1];
+        return dates.has(p.day) || p.rows.length!==(previous?.rows.length||0) || p.snapshot!==!!previous?.snapshot;
       });
     }
 
@@ -2774,30 +2826,87 @@
       };}).sort((a,b)=>b.cents-a.cents);
     }
 
+    function wealthFilter(portfolio,broker,cutoff,today) {
+      const end=cutoff && cutoff<today?cutoff:today;
+      const include=r=>portfolio==='bank'?!r.broker:
+        broker?r.broker && (r.brokerName||r.name)===broker:portfolio!=='invest'||r.broker;
+      return {include,end,scoped:!!(portfolio||broker||cutoff)};
+    }
+
+    function wealthSelection(series,saved,filter) {
+      const observations=wealthHistory(series,saved,filter.end,filter.include);
+      const latest=observations.at(-1);
+      // A superseded broker can still have history but no current balance.
+      // A component can disappear without another balance arriving that day.
+      const history=observations.filter((p,i)=>{
+        const prior=observations[i-1]?.rows;
+        return p.rows.length && (p.rows.length!==prior?.length ||
+          p.rows.some((r,j)=>r.day===p.day || r.id!==prior[j].id));
+      });
+      return {history,tail:latest?.rows.length?history.at(-1):null,doc:latest?.snapshot?saved:null};
+    }
+
+    function datedSubtotal(point,day,staleSnapshotFX) {
+      const rows=point.rows.filter(r=>r.day===day && Number.isSafeInteger(r.cents) &&
+        !/\bstale\b/i.test(r.source) && !(staleSnapshotFX && r.broker && r.code!=='AUD'));
+      return rows.length?rows.reduce((sum,r)=>sum+r.cents,0):null;
+    }
+
+    function wealthPositions(doc,records,lots,{include,end}) {
+      return allocationRows(doc,records).concat(doc?[]:lots)
+        .filter(r=>include({broker:true,name:r.broker}) && (r.observation||r.date||'')<=end)
+        .sort((a,b)=>b.cents-a.cents);
+    }
+
     function drawWealth(saved,lots=[]) {
+      wealthState={saved,lots,display:displayCurrency};
       const series=datedObservations(statements,netWorth.investmentStatements||[]);
-      for(const l of lots) if(l.native!=null) series.push({broker:true,name:l.broker+' · '+l.symbol,code:l.code,
+      const names=new Set([...series.filter(g=>g.broker).map(g=>g.name),...(saved?.accounts||[]).map(a=>a.broker),
+        ...lots.map(l=>l.broker),...(netWorth.holdings||[]).map(r=>r.account)].filter(Boolean));
+      const selected=broker.value;
+      broker.replaceChildren(new Option('All brokers',''),...[...names].sort().map(name=>new Option(name,name)));
+      if(names.has(selected)) broker.value=selected;
+      broker.disabled=!names.size || portfolio.value==='bank';
+      const filter=wealthFilter(portfolio.value,broker.value,cutoff.value,localDate(new Date()));
+      const {end,include,scoped}=filter;
+      byId('net-worth').classList.toggle('scoped',scoped);
+      const scope=byId('wealthScope');
+      scope.hidden=!scoped;
+      scope.textContent=[broker.value||portfolio.selectedOptions[0].textContent,'through '+end].join(' · ');
+      renderObservations(series.filter(include).map(g=>({...g,points:g.points.filter(p=>p.day<=end)})).filter(g=>g.points.length));
+      for(const l of lots) if(l.native!=null) series.push({broker:true,brokerName:l.broker,name:l.broker+' · '+l.symbol,code:l.code,
         points:[{day:l.observation,value:l.native,audValue:l.cents==null?null:l.cents/100,source:l.source}]});
-      const history=wealthHistory(series,saved,localDate(new Date()));
-      const tail=history.at(-1),doc=tail?.snapshot?saved:null;
+      const {history,tail,doc}=wealthSelection(series,saved,filter);
+      wealthState.filter=filter;
+      if(scoped && !tail) scope.textContent+=' · No verified balances for this selection.';
       const hero=byId('knownWealth'), insights=byId('wealthInsights');
-      const aud=n=>n==null?'—':'AUD '+(n/100).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2});
+      const aud=n=>n==null?'—':displayCurrency==='AUD'?'AUD '+(n/100).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}):
+        displayCurrency+' '+currency.format(n/100);
       const pct=n=>Number.isFinite(n)?(n*100).toFixed(2)+'%':'—';
       const palette=['#189e78','#5788e4','#e88f49','#a867bf','#da5677','#579eaf'];
       const line=(k,v)=>`<div class="wealthRow"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`;
       hero.hidden=!tail;
       if(tail) {
         const dates=tail.rows.map(r=>r.day).sort();
-        hero.innerHTML=`<h2>Estimated net worth · partial</h2><div class="big">${aud(tail.total)}</div>
-          <p>Known balances only · ${!dates.length||dates[0]===tail.day?tail.day:dates[0]+' – '+tail.day}. Earlier closes carried forward. ${lots.some(l=>l.native==null)?'Unpriced lots excluded.':''} ${esc(netWorth.fxNote||'')} Excludes missing FX and unverified balances.</p>
+        const snapshotFX=doc && tail.snapshot && tail.rows.some(r=>r.broker && r.code!=='AUD');
+        const staleFX=snapshotFX && Date.parse(doc.as_of)-Date.parse(doc.fx.as_of)>4*86400000;
+        const source=tail.snapshot?'Snapshot replaces all broker statements'+
+          (snapshotFX?' · FX '+doc.fx.as_of+(staleFX?' · stale':''):''):
+          tail.rows.some(r=>r.broker && series[r.id]?.brokerName)?'Includes priced manual lots':'Statement history';
+        const day=cutoff.value||tail.day;
+        const dated=datedSubtotal(tail,day,staleFX);
+        const mixed=dated!==tail.total || dates[0]!==day || staleFX;
+        hero.innerHTML=`<h2>${portfolio.value?'Selected balances':'Estimated net worth'} · partial</h2>
+          <p>${day} · Same-day balances only</p><div class="big">${aud(dated)}</div>
+          ${mixed?line('Historical estimate · '+dates[0]+' – '+tail.day,aud(tail.total)):''}
+          <p>${mixed?'Historical estimates carry earlier closes or stale prices.':''} ${lots.some(l=>l.native==null)?'Unpriced lots excluded.':''} ${esc(netWorth.fxNote||'')} Excludes missing FX and unverified balances.</p>
           ${tail.total==null?'':line('Positive balances',aud(tail.assets))+line('Liabilities',aud(tail.debt))}
-          ${line('Brokerage subtotal',aud(tail.broker))}
-          <p>${doc?'Snapshot replaces all broker statements · FX '+doc.fx.as_of:saved?'Statement history only · snapshot predates newer closes or is future dated.':lots.length?'Includes priced manual lots':'Statement history'} · Changes include cash flows.</p>
-          <div class="wealthChips" id="knownRanges"></div><div id="knownChart"></div><div id="knownBreakdown"></div>`;
-        const ranges=byId('knownRanges'), chart=byId('knownChart');
-        function range(days) {
-          for(const b of ranges.children) b.setAttribute('aria-pressed',String(+b.dataset.days===days));
-          const data=history.filter(p=>!days||Date.parse(tail.day)-Date.parse(p.day)<=days*86400000);
+          ${portfolio.value==='bank'?'':line('Brokerage subtotal',aud(tail.broker))}
+          <p>${source} · Changes include cash flows.</p>
+          <div id="knownChart"></div><div id="knownBreakdown"></div>`;
+        const chart=byId('knownChart');
+        function range() {
+          const data=periodRows(history.map(p=>({...p,date:p.day})),wealthPeriod);
           const high=Math.max(0,...data.map(p=>p.assets)),low=-Math.max(0,...data.map(p=>p.debt));
           const y=v=>6+132*(high-v)/(high-low||1), w=320/data.length;
           function select(i) {
@@ -2838,12 +2947,10 @@
           };
           select(i);
         }
-        for(const [label,d] of [['30 days',30],['6 months',183],['1 year',365],['All history',0]]) {
-          const b=document.createElement('button');
-          b.textContent=label;b.dataset.days=d;b.onclick=()=>range(d);ranges.append(b);
-        }
-        range(183);
+        wealthState.redrawRange=range;
+        range();
       }
+      insights.hidden=!!broker.value || portfolio.value==='bank';
       const m=portfolioInsights(doc,tail?.broker);
       const details=(name,body)=>`<details><summary>${name}</summary>${body}</details>`;
       const number=x=>Number.isFinite(x)?x.toFixed(3):'—';
@@ -2869,7 +2976,8 @@
     function drawAllocation(doc,lots=[]) {
       const host=byId('wealthAllocation');
       byId('allocationInputs').replaceChildren();
-      const rows=allocationRows(doc,netWorth.holdings||[]).concat(lots).sort((a,b)=>b.cents-a.cents);
+      const rows=wealthPositions(doc,netWorth.holdings||[],lots,wealthState.filter);
+      host.hidden=portfolio.value==='bank';
       const aud=n=>'AUD '+(n/100).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2});
       const total=rows.reduce((s,r)=>s+(r.cents??0),0);
       const securities=securityGroups(rows);
@@ -2882,7 +2990,8 @@
         return;
       }
       const note=doc?(doc.accounts.some(incompleteAccount)?'Partial snapshot · ':'Reviewed snapshot · ')+doc.as_of:lots.length?'Manual and reported positions · missing quotes excluded from totals':'Latest reported positions · dates may differ';
-      host.insertAdjacentHTML('beforeend',`<p>${esc(note)}. Weights use listed positions only. Cash, unreported holdings and residuals are excluded.</p>
+      const equivalent=valid && displayCurrency!=='AUD'?' Listed value in '+displayCurrency+' ≈ '+currency.format(total/100)+'.':'';
+      host.insertAdjacentHTML('beforeend',`<p>${esc(note)}.${esc(equivalent)} Weights use listed positions only. Cash, unreported holdings and residuals are excluded.</p>
         <div id="allocationPanel"></div><h3>Positions</h3><div id="positionList"></div>`);
       const list=byId('positionList'), panel=byId('allocationPanel');
       for(const r of rows) {
@@ -3133,11 +3242,51 @@
         current.textContent='Saved holdings could not be verified. Showing statements only. Check Data Input.';
       }
     }
+    let wealthState={};
+    const portfolio=byId('wealthPortfolio'), broker=byId('wealthBroker'), cutoff=byId('wealthCutoff');
+    cutoff.max=localDate(new Date());
+    function refreshWealth() {
+      const {saved,lots}=wealthState;
+      drawAllocation(drawWealth(saved,lots),lots);
+    }
+    portfolio.onchange=()=>{
+      if(portfolio.value!=='invest') broker.value='';
+      refreshWealth();
+    };
+    broker.onchange=()=>{
+      if(broker.value) portfolio.value='invest';
+      refreshWealth();
+    };
+    cutoff.onchange=()=>{
+      if(cutoff.value>cutoff.max) cutoff.value=cutoff.max;
+      refreshWealth();
+    };
+    byId('wealthReset').onclick=()=>{
+      portfolio.value=broker.value=cutoff.value='';
+      refreshWealth();
+      byId('wealthRange').lastElementChild.click();
+    };
+    for(const label of ['1W','30 days','6M','YTD','1Y','MAX']) {
+      const b=document.createElement('button');
+      b.textContent=label;
+      b.setAttribute('aria-pressed',String(label===wealthPeriod));
+      b.onclick=()=>{
+        wealthPeriod=label;
+        for(const item of b.parentElement.children) item.setAttribute('aria-pressed',String(item===b));
+        wealthState.redrawRange?.();
+        if(netWorth.months?.some(r=>r.hasAUD!==false && r.complete!==false && Number.isFinite(r.netWorth))) {
+          drawHistory();
+          bindWorthCharts();
+        }
+      };
+      byId('wealthRange').append(b);
+    }
+
     drawAllocation(drawWealth(null));
     setupBrokerage();
 
     function renderNetWorth() {
-      renderObservations();
+      if(wealthState.display!==displayCurrency) refreshWealth();
       const statements = netWorth.investmentStatements || [];
       byId('investmentStatementCard').hidden = !statements.length;
       byId('investmentStatementBody').innerHTML = statements.map(row => `<tr><td>${esc(row.account_label)}</td><td>${esc(row.statement_start)} – ${esc(row.statement_end)}</td><td class="num">${esc(row.currency)} ${row.closing_value.toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td class="num">${integer.format(row.holding_count)}</td><td>${esc(row.checks.join(' · '))}</td></tr>`).join('');

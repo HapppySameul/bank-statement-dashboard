@@ -70,3 +70,53 @@ const conflict=securityGroups(allocationRows({...snapshot,accounts:[{...a,holdin
 assert.equal(conflict.ambiguous,true);
 assert.equal(conflict.cents,null);
 assert.equal(conflict.lots.length,2);
+
+const {wealthFilter,wealthSelection,wealthPositions}=eval(html.slice(html.indexOf('function convertedCents'),html.indexOf('function drawWealth'))+'({wealthFilter,wealthSelection,wealthPositions})');
+const asOf='2026-04-30';
+const saved={...snapshot,as_of:asOf,accounts:snapshot.accounts.map(a=>({...a,account_value:10}))};
+const dated=[
+  {name:'Bank',code:'AUD',points:[{day:'2026-03-31',value:12}]},
+  {name:'Previous',broker:true,code:'AUD',points:[{day:'2026-02-28',value:50}]}
+];
+const all=wealthFilter('','','',asOf);
+const first=wealthFilter('invest','One','',asOf);
+const lookup=f=>wealthSelection(dated,saved,f);
+assert.equal(lookup(all).tail.total,4200);
+assert.equal(lookup(first).tail.total,1500);
+assert.equal(lookup(wealthFilter('bank','','',asOf)).tail.total,1200);
+assert.equal(lookup(wealthFilter('invest','Previous','',asOf)).tail,null);
+const earlier=wealthFilter('','','2026-03-31',asOf);
+assert.equal(lookup(earlier).doc,null);
+assert.equal(lookup(earlier).tail.total,6200);
+assert.equal(wealthFilter('','','2030-01-01',asOf).end,asOf);
+assert.equal(wealthPositions(saved,[],positions,all).length,2);
+assert.deepEqual(wealthPositions(saved,[],positions,first).map(r=>r.broker),['One']);
+assert.equal(wealthPositions(null,[{symbol:'X',units:1,priceDate:asOf}],[],earlier).length,0);
+const periodRows=eval(html.slice(html.indexOf('function periodRows'),html.indexOf('let wealthPeriod'))+'periodRows');
+assert.deepEqual(periodRows(['2026-03-30','2026-03-31',asOf].map(date=>({date})),'30 days').map(r=>r.date),['2026-03-31',asOf]);
+console.log('Wealth scope, as-of cutoff, superseded brokers, snapshot lots and date ranges passed');
+const datedSubtotal=eval(html.slice(html.indexOf('function datedSubtotal'),html.indexOf('function wealthPositions'))+'datedSubtotal');
+assert.equal(datedSubtotal(lookup(all).tail,asOf,false),3000);
+assert.equal(datedSubtotal(lookup(all).tail,asOf,true),null);
+assert.equal(datedSubtotal(lookup(all).tail,'2026-05-01',false),null);
+assert.equal(datedSubtotal({rows:[{day:asOf,cents:100,source:'stale'},{day:asOf,cents:0}]},asOf,false),0);
+console.log('Same-day totals exclude earlier closes, stale quotes and stale snapshot FX');
+
+// A disputed newer close removes a balance from estimates without erasing the earlier observation.
+const fmtDay=String, transactions=[];
+const extract=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
+const datedObservations=eval(extract('function bankAUD','function observedFlow')+extract('const localDate =','const fmtMonth')+
+  extract('function statementCoverage','function renderAccounts')+
+  extract('function datedObservations','function renderObservations')+'datedObservations');
+const jan={account:'Bank A',currency:'AUD',statement_start:'2026-01-01',statement_end:'2026-01-31',closing_balance:100,reconciled:true};
+const feb={...jan,statement_start:'2026-02-01',statement_end:'2026-02-28',closing_balance:200};
+const accountAt=(records,day)=>wealthSelection(datedObservations(records,[]),null,wealthFilter('bank','',day,asOf)).tail;
+for(const bad of [[feb,{...feb,closing_balance:300}],[{...feb,reconciled:false}],[{...feb,account_currency:'EUR'}],[feb,{...feb,currency:'USD'}]]) {
+  assert.equal(accountAt([jan,...bad],jan.statement_end).total,10000);
+  assert.equal(accountAt([jan,...bad],feb.statement_end),null);
+  const other={...jan,account:'Bank B',closing_balance:20};
+  assert.equal(accountAt([jan,other,...bad],feb.statement_end).total,2000);
+  assert.equal(accountAt([jan,other,...bad,{...feb,statement_start:'2026-03-01',statement_end:'2026-03-31'}],asOf).total,22000);
+}
+assert.equal(accountAt([jan,feb,feb],asOf).total,20000);
+console.log('Ambiguous or unverified closes stop carry-forward until a verified observation');

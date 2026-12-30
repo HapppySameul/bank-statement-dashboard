@@ -293,7 +293,7 @@ private extension ReviewCardsScreen {
         let merchants = round.reviewedMerchants(in: review)
         let allPending = review.items.filter { $0.tier == .manual || $0.tier == .check }.count
         return ScrollView {
-            VStack(spacing: 14) {
+            VStack(spacing: 10) {
                 HStack(spacing: 10) {
                     Image(systemName: round.resolved > 0 ? "checkmark.seal.fill" : "rectangle.stack")
                         .font(.title2).foregroundStyle(.tint)
@@ -313,7 +313,7 @@ private extension ReviewCardsScreen {
                     }
                 }
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.white).padding(18).frame(maxWidth: .infinity)
+                .foregroundStyle(.white).padding(12).frame(maxWidth: .infinity)
                 .background(night, in: RoundedRectangle(cornerRadius: 22))
                 .accessibilityElement(children: .combine)
                 Button(action: dashboard) {
@@ -324,14 +324,12 @@ private extension ReviewCardsScreen {
                     Label(milestone, systemImage: "sparkles").font(.headline)
                 }
                 VStack(spacing: 10) {
-                    ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total)))
-                        .tint(.green).accessibilityLabel("Group progress")
                     statistic("Merchants reviewed", merchants)
                     statistic("Transactions reviewed", round.resolved)
                     Divider()
                     statistic("Uncertain transactions left", allPending)
                 }
-                .padding(20).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+                .padding(12).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
                 if allPending > progress.pendingRows {
                     Text("\(allPending - progress.pendingRows) transactions need individual review in the list.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -353,7 +351,7 @@ private extension ReviewCardsScreen {
                 }
                 undoControl(expanded: true).buttonStyle(.bordered).tint(.primary)
             }
-            .padding(24).frame(maxWidth: 570).frame(maxWidth: .infinity)
+            .padding(16).frame(maxWidth: 570).frame(maxWidth: .infinity)
         }
         .disabled(saving)
     }

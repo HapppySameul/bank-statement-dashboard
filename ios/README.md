@@ -8,6 +8,10 @@ Open `MonthlyLedger.xcodeproj`, select the `MonthlyLedger` scheme and an iPhone 
 
 The Xcode build bundles the desktop's dashboard template and the Plotly JavaScript from the repo's Python virtual environment. Complete the [desktop one-time setup](../README.md#one-time-setup) to install that build dependency. The iPhone runs the dashboard offline and does not require Python.
 
+## Navigation
+
+The six tabs switch sections. Back returns from a detail, including Income statement and Transactions opened from Data Input. Review opens inline and List review pushes the category queue. Done returns to Overview. Reduce Motion disables custom section transitions.
+
 ## Review categories
 
 **Manual Review** opens [Review cards](ReviewCards.md) for eligible pending expenses. Choose Merchant or ABN first. The card shows the size of the group, dates and total. Tap a category to save the displayed selection. Open **Preview & split** to isolate a payment, or **More categories** to search. **List review** keeps the original detailed workflow, including single-row review for credits and protected movements.
@@ -15,7 +19,7 @@ The Xcode build bundles the desktop's dashboard template and the Plotly JavaScri
 **Skip for now** defers the group. **Undo** restores the most recent save and any rule it created during this visit. Finish at any time. The next session can resume from the saved group. The bell controls the brief chime after each successful category save. The session stores progress alongside the report’s protected, on-device category edits. Sample edits last only for the sample session.
 
 
-Tap **Review categories** above the dashboard. The on-device results cover the selected report across all its accounts and dates. High confidence entries are optional. **Manual Review** combines suggestions and missing categories into one queue. Opening a single tier narrows the queue to that tier.
+Tap **Review** in the tab bar. The on-device results cover the selected report across all its accounts and dates. High confidence entries are optional. **Manual Review** combines suggestions and missing categories into one queue. Opening a single tier narrows the queue to that tier.
 
 Choose **Merchant** or **ABN** to group pending expenses. The ABN option joins trading names only when the original text includes a labelled, checksum-valid Australian Business Number. Without one, the app falls back to the merchant. Different valid ABNs stay separate. Credits, refunds, transfers and unidentifiable payees remain individual. Expand a group to check the affected accounts and dates. A category tap saves the shown selection and opens the next group. **Undo** restores the last group and any future rule it created. Use **Only this transaction** for a mixed-use merchant, or **Skip for now** to continue and return later.
 
@@ -23,7 +27,7 @@ Choose **Merchant** or **ABN** to group pending expenses. The ABN option joins t
 
 ### AI-assisted Review with Codex
 
-1. Open **Review categories → Start AI Review**. All eligible pending merchant groups are prepared together. Only exact matches to known public business names qualify. Unrecognized, generic, conflicting or previously reviewed groups stay local.
+1. Open **Review → Start AI Review**. All eligible pending merchant groups are prepared together. Only exact matches to known public business names qualify. Unrecognized, generic, conflicting or previously reviewed groups stay local.
 2. Check the counts and **Inspect exact prompt**. It includes public names, labelled checksum-validated ABNs when available, random IDs, standard categories and research instructions.
 3. Tap **Confirm and copy to clipboard**. Paste into a separate Codex task on this device with web access. It checks business sites and ABN Lookup using your Codex quota. The app has no API connection or billing for this exchange.
 4. Paste the entire AI reply, including any commentary or Markdown fences, and tap **Validate and preview**. The preview lists all received groups, shows who needs individual review and lets you copy just the unanswered groups. You can leave and return on the same dashboard. After restarting the app, copy a fresh request for outstanding replies. Validated recommendations are cached locally under iOS file protection and can be cleared by iOS. Samples stay in memory.

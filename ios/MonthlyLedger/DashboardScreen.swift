@@ -27,7 +27,8 @@ struct DashboardScreen: View {
     @State private var recovery = false
     @State private var managingPasswords = false
     @State private var showingReview = false
-    @State private var categorising = false
+    @State private var savingReview = false
+    @State private var tabSelection = 0
     @State private var changedCategories = false
     @State private var source: Source
     @State private var report: Report?
@@ -51,7 +52,7 @@ struct DashboardScreen: View {
         case transactions = "transactionSection"
     }
 
-    private enum Panel { case settings, statements }
+    private enum Panel { case settings, statements, review }
 
     private var activeCode: String {
         DisplayRates.codes.contains(displayCode) ? displayCode : "AUD"
@@ -208,6 +209,7 @@ struct DashboardScreen: View {
     }
 
     private func select(_ destination: ReportPage) {
+        tabSelection += 1
         page = destination
         panel = nil
     }
@@ -227,8 +229,8 @@ struct DashboardScreen: View {
                         panel == .statements || (panel == nil && [.income, .transactions].contains(page))) {
                 panel = .statements
             }
-            destination("Review", "checklist", categorising) {
-                categorising = true
+            destination("Review", "checklist", panel == .review) {
+                panel = .review
             }.disabled(report?.key != reportKey)
             destination("Settings", "gearshape.fill", panel == .settings) {
                 panel = .settings
@@ -279,7 +281,8 @@ struct DashboardScreen: View {
             .defaultScrollAnchor(.center)
         } else if let report, report.key == reportKey {
             DashboardWebView(html: report.html, currencyScript: currencyScript,
-                             page: page.rawValue, showCurrency: { showingCurrency = true },
+                             page: page.rawValue, selection: tabSelection, covered: panel != nil,
+                             showCurrency: { showingCurrency = true },
                              didNavigate: { id in
                                  if let destination = ReportPage(rawValue: id) { page = destination }
                              },
@@ -310,12 +313,16 @@ struct DashboardScreen: View {
         }
     }
 
-    @ViewBuilder private var reviewSheet: some View {
+    private var panelTransition: AnyTransition {
+        reduceMotion ? .identity : .offset(x: 108).combined(with: .opacity)
+    }
+
+    @ViewBuilder private var reviewRoot: some View {
         if let report, report.key == reportKey {
             let isSample = report.key == .sample
             let edits = report.isDesktop ? store.dashboard.desktopEdits :
                 isSample ? sampleEdits : store.dashboard.deviceEdits
-            CategoryReviewScreen(payload: report.payload, initial: edits, onDashboard: { select(.overview) }) { expected, updated in
+            CategoryReviewScreen(payload: report.payload, initial: edits, saving: $savingReview, onDashboard: { select(.overview) }) { expected, updated in
                 let current = report.isDesktop ? store.dashboard.desktopEdits :
                     isSample ? sampleEdits : store.dashboard.deviceEdits
                 guard expected == current, !report.isDesktop || report.payload.generatedAt == store.dashboard.desktop?.generatedAt else { throw DashboardError.missingTransaction }
@@ -330,7 +337,7 @@ struct DashboardScreen: View {
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
             VStack(spacing: 0) {
                 if let error = store.storageError ?? store.dashboardStorageError {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -344,7 +351,10 @@ struct DashboardScreen: View {
                             .accessibilityHidden(panel != nil)
                             .allowsHitTesting(panel == nil)
                     }
-                    if let panel {
+                    if panel == .review {
+                        reviewRoot
+                            .transition(panelTransition)
+                    } else if let panel {
                         VStack(spacing: 0) {
                             Text(panel == .settings ? "Settings" : "Data Input")
                                 .font(.largeTitle.bold())
@@ -354,28 +364,25 @@ struct DashboardScreen: View {
                             switch panel {
                             case .settings: settings
                             case .statements: statements
+                            case .review: EmptyView()
                             }
                         }
                         .background(Color(uiColor: .systemGroupedBackground))
-                        .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
+                        .transition(panelTransition)
                     }
                 }
-                .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: panel)
-                navigation
+                .animation(reduceMotion ? nil : .smooth(duration: 0.42), value: panel)
+                navigation.disabled(savingReview)
             }
-            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $recovery) { BankRecovery(store: store) }
             .sheet(isPresented: $showingCurrency) {
                 CurrencyPicker(code: $displayCode, table: $rates)
             }
-            .sheet(isPresented: $categorising, onDismiss: {
-                if changedCategories {
-                    select(.overview)
+            .onChange(of: panel) { previous, current in
+                if previous == .review, current != .review, changedCategories {
                     changedCategories = false
                     Task { await load(source) }
                 }
-            }) {
-                reviewSheet
             }
             .overlay {
                 if isImporting {
@@ -551,6 +558,8 @@ private struct DashboardWebView: UIViewRepresentable {
     let html: String
     let currencyScript: String
     let page: String
+    let selection: Int
+    let covered: Bool
     let showCurrency: () -> Void
     let didNavigate: (String) -> Void
     let brokerage: ((String?) throws -> String)?
@@ -575,9 +584,16 @@ private struct DashboardWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
+        web.accessibilityElementsHidden = covered
+        // WKWebView exposes its remote accessibility tree even behind a SwiftUI panel.
+        if context.coordinator.covered != covered {
+            context.coordinator.covered = covered
+            if !web.isLoading { web.evaluateJavaScript(context.coordinator.coverScript) }
+        }
         context.coordinator.showCurrency = showCurrency
         context.coordinator.didNavigate = didNavigate
-        let moved = context.coordinator.page != page
+        let moved = context.coordinator.selection != selection
+        context.coordinator.selection = selection
         context.coordinator.page = page
         context.coordinator.brokerage = brokerage
         context.coordinator.openDataInput = openDataInput
@@ -637,11 +653,14 @@ private struct DashboardWebView: UIViewRepresentable {
         var save: ([String], String, Bool, Bool) throws -> DashboardEdits.Change
         var showCurrency: (() -> Void)?
         var didNavigate: ((String) -> Void)?
+        var covered = false
+        var coverScript: String { "document.body.inert = \(covered)" }
+        var selection = 0
         var page = "overview"
         var pageScript: String { "selectLedgerPage('\(page)')" }
         var script = ""
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            webView.evaluateJavaScript(script + "; " + pageScript)
+            webView.evaluateJavaScript(script + "; " + pageScript + "; " + coverScript)
         }
         var currentHTML: String?
         weak var web: WKWebView?

@@ -1,5 +1,9 @@
 # Wealth
 
+Use **As of** for the cutoff and **Filters** for portfolio or broker. Choosing a broker narrows the view to investments. **Reset Wealth** restores all sources and the full timeline. The single range control changes chart history. Spending filters stay with the activity report.
+
+The same-day subtotal includes verified observations for the date shown. A dash means no usable amount. The separately labeled historical estimate can include earlier closes. A disputed or unverified later statement prevents carrying the older close through that date. Missing conversions leave native values visible. The display currency changes estimates while allocation uses AUD as its common basis.
+
 Use **Data Input → Add holding** to search the local directory by ticker or name. Select the exchange and currency, or enter the exact ticker and exchange for an unlisted security. Review the broker, purchase date, units and unit price or total cost before saving.
 
 The app checks the issuer’s [daily NAV download](https://www.betashares.com.au/fund/australia-200-etf/) for ASX A200, NDQ and QLTY during review. For another ASX fund in AUD, confirm the issuer with the Betashares toggle when entering its ticker. Only the public ticker is requested. This delayed fund value can differ from the traded price. Unavailable quotes leave units and cost visible and contribute no market value. Review saved lots in Add holding. You can archive and restore a previous estimate there.

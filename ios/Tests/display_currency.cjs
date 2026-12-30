@@ -4,11 +4,12 @@ const fs = require('node:fs');
 const html = fs.readFileSync(__dirname+'/../../src/dashboard_template.html','utf8');
 const block = (start,end) => html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
 const Plotly = {react: (id,traces,layout)=>({traces,layout})};
-const nativeDashboard=true, netWorth={}, visits=[{}];
+const nativeDashboard=true, netWorth={}, visits=[{index:0}], sections=[{id:'overview'}];
 let position=0;
 const closeSheet=()=>{}, render=()=>{}, byId=()=>({});
 const api = eval(block('    const CURRENCY_SYMBOL', '    const integer')+
     block('    function addSource','    const parseDate')+
+    block('    const inputReport=', '    let switchingTab')+
     block('    let ledgerRatio','    const plotConfig')+
     '({sum,setLedgerCurrency,plot,format:value=>currency.format(value)})');
 const original = [{x:['May'],y:[0.07+81.99],hovertemplate:'%{y:$,.2f}'}];

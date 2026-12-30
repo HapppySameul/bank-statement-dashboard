@@ -4,10 +4,10 @@ struct CategoryReviewScreen: View {
     private var feedback = ReviewFeedback()
     let payload: DashboardPayload
     let initial: DashboardEdits
+    @Binding var saving: Bool
     let onDashboard: () -> Void
     let save: (DashboardEdits, DashboardEdits) throws -> Void
     @Environment(\.displayMoney) private var displayMoney
-    @Environment(\.dismiss) private var dismiss
     @State private var review: CategoryReview?
     @State private var edits = DashboardEdits()
     @State private var error: String?
@@ -24,18 +24,13 @@ struct CategoryReviewScreen: View {
     @State private var assisted: String?
     @State private var researching = false
     @State private var status = ""
-    @State private var saving = false
     @State private var undo: (DashboardEdits, CategoryReview)?
 
     var body: some View {
         NavigationStack {
             Group {
                 if let review {
-                    if showingQueue {
-                        queue(review)
-                    } else {
-                        summary(review)
-                    }
+                    summary(review)
                 } else if let error {
                     ContentUnavailableView("Review unavailable", systemImage: "exclamationmark.circle",
                                            description: Text(error))
@@ -43,17 +38,24 @@ struct CategoryReviewScreen: View {
                     ProgressView("Checking categories…")
                 }
             }
-            .navigationTitle(showingQueue ? "Review categories" : "On-device results")
+            .toolbar(.visible, for: .navigationBar)
+            .navigationTitle("On-device results")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if showingQueue {
-                    ToolbarItem(placement: .primaryAction) { feedback.control }
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Results") { showingQueue = false; reset() }
-                            .disabled(saving)
-                    }
+                ToolbarItem(placement: .confirmationAction) { Button("Done", action: onDashboard) }
+            }
+            .navigationDestination(isPresented: $showingQueue) {
+                if let review {
+                    queue(review)
+                        .navigationTitle("Review categories")
+                        .navigationBarBackButtonHidden(saving)
+                        .toolbar {
+                            ToolbarItem(placement: .primaryAction) { feedback.control }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done", action: onDashboard).disabled(saving)
+                            }
+                        }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(saving) }
             }
         }
         .fullScreenCover(isPresented: $showingBatch, onDismiss: {
@@ -72,7 +74,6 @@ struct CategoryReviewScreen: View {
         .fullScreenCover(isPresented: $showingCards, onDismiss: {
             if returningHome {
                 onDashboard()
-                dismiss()
             }
         }) {
             if let review {
@@ -128,6 +129,7 @@ struct CategoryReviewScreen: View {
                     Text("\(pending) to review · \(groups.count) groups")
                         .font(.subheadline)
                 }.padding(.vertical, 6)
+                grouping
                 if cardRows.isEmpty && resume {
                     Button("Review session summary") { showingCards = true }
                 }
@@ -153,19 +155,14 @@ struct CategoryReviewScreen: View {
                 }
             }
             Section {
-                forTier(.high, "95%+ score · Review optional", "checkmark.shield", counts)
-                forTier(.check, "Confirm or change a suggestion", "list.bullet.clipboard", counts)
-                forTier(.manual, "Choose yourself or use AI help", "questionmark.circle", counts)
                 if counts[.confirmed] != nil {
                     forTier(.confirmed, "Your confirmed choices", "person.crop.circle.badge.checkmark", counts)
                 }
+                forTier(.high, "95%+ score · Review optional", "checkmark.shield", counts)
+                forTier(.check, "Confirm or change a suggestion", "list.bullet.clipboard", counts)
+                forTier(.manual, "Choose yourself or use AI help", "questionmark.circle", counts)
             } footer: {
-                Text("Scores reflect rule strength. A 95% score has not been verified as 95% accuracy. Review includes all imported accounts in this report.")
-            }
-            Section {
-                grouping
-                Text("ABN groups use valid business numbers printed on statements. Expenses without one stay grouped by merchant.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Text("Scores measure rule strength, not accuracy. Includes all imported accounts.")
             }
         }
     }

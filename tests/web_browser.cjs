@@ -108,7 +108,24 @@ const {chromium}=require('playwright');
     for(const name of ['Wealth','Accounts','Data Input','Settings','Review','Overview']) {
       await tab(name);
       await p.waitForFunction(name=>document.querySelector('.nav a.active')?.ariaLabel===name,name);
-      await p.waitForTimeout(370);
+      assert.equal(await p.locator('#pageBack').isVisible(),false,name+' root has no Back');
+      if(name==='Wealth') {
+        assert.equal(await p.locator('#wealthRange').count(),1);
+        assert.equal(await p.locator('#timeframePreset').isVisible(),false);
+        await click('#filtersToggle');
+        assert.equal(await p.locator('#wealthPortfolio').isVisible(),true);
+        assert.equal(await p.locator('#categoryFilter').isVisible(),false);
+        await p.selectOption('#wealthPortfolio','bank');
+        await p.fill('#wealthCutoff','2026-01-31');
+        await p.dispatchEvent('#wealthCutoff','change');
+        assert.match(await p.innerText('#wealthScope'),/Bank accounts.*2026-01-31/);
+        assert.equal(await p.locator('#wealthBroker').isDisabled(),true);
+        await click('#wealthReset');
+        assert.equal(await p.locator('#wealthCutoff').inputValue(),'');
+        assert.equal(await p.locator('#wealthScope').isVisible(),false);
+        await click('#filtersToggle');
+      }
+      await p.evaluate(()=>Promise.all(sections[visits[position].index].getAnimations().map(a=>a.finished)));
       assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,name+' at '+width);
       if(name==='Overview' && width<=390) {
         assert(await p.evaluate(()=>{
@@ -120,6 +137,12 @@ const {chromium}=require('playwright');
       if(width===390) await p.screenshot({path:process.argv[4]+'/'+name+'.png'});
     }
   }
+  await p.keyboard.press('ArrowRight');
+  await wait('#net-worth.current');
+  assert.equal(await p.locator('#pageBack').isVisible(),false);
+  await p.keyboard.press('ArrowLeft');
+  await wait('#overview.current');
+  assert.equal(await p.locator('#pageBack').isVisible(),false);
   await tab('Review');
   await wait('.aiRound');
   await p.evaluate(()=>transactions.forEach(row=>row.merchant='Unknown'));

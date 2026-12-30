@@ -14,9 +14,14 @@ function projection(template,transactions,statements,netWorth,accounts) {
   const TRANSFER_KINDS=new Set(['incoming_transfer','outgoing_transfer']), fmtDay=String;
   return eval(segment('function addSource','const fmtMonth')+segment('function flowOf','const spendRows')+
     segment('function statementCoverage','function renderAccounts')+
-    segment('const selectedBanks','function deltaText')+segment('function allocationRows','function groupAllocation')+
+    segment('const selectedBanks','function deltaText')+
+    segment('function datedObservations','function renderObservations')+
+    segment('function wealthHistory','function portfolioInsights')+segment('function allocationRows','function groupAllocation')+
     `const activity=[...recordedRows].map(r=>({...r,flow:flowOf(r)}));
-    JSON.stringify([activity.length,activity.reduce((n,r)=>addSource(n,r.signed_amount),0),
+    const series=datedObservations(statements,netWorth.investmentStatements||[]);
+    const history=wealthHistory(series,null,new Date().toISOString().slice(0,10));
+    JSON.stringify([accounts.length,history.map(p=>[p.day,p.total,p.broker,p.assets,p.debt,
+      p.rows.map(r=>[r.name,r.day,r.code,r.value,r.cents])]),activity.length,activity.reduce((n,r)=>addSource(n,r.signed_amount),0),
       activity.reduce((n,r)=>addSource(n,incomeValue(r)),0),activity.reduce((n,r)=>addSource(n,spendValue(r)),0),
       accounts.map(a=>verifiedPeriods.get(a).map(s=>[s.statement_end,s.closing_balance])),
       allocationRows(null,netWorth.holdings).map(({exchange,quote,name,price,...financial})=>financial)])`);
@@ -40,7 +45,7 @@ function run(local) {
   const before=JSON.stringify([transactions,statements,netWorth]);
   const accounts=[...new Set(statements.map(s=>s.account))],nodes={};
   if(local) {
-    const prior=require('node:child_process').execFileSync('git',['show','0c1209a47c9931f9be9b96249ad94a62020dba03:src/dashboard_template.html'],{cwd:root,encoding:'utf8'});
+    const prior=require('node:child_process').execFileSync('git',['show','c17f6679735ee8dff467265b9af3226e1a7dc0a3:src/dashboard_template.html'],{cwd:root,encoding:'utf8'});
     const project=template=>projection(template,transactions,statements,netWorth,accounts);
     check(project(prior)===project(html),'Private activity or holdings totals changed');
   }

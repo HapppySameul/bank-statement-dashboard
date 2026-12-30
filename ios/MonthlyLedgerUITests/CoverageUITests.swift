@@ -194,7 +194,17 @@ extension CoverageUITests {
         tap("Earlier balance")
         check("2026-09-29 · known sum")
         tap("Later balance")
-        tap("North ›")
+        check("2026-09-30 · known sum")
+        let broker = web.buttons.matching(NSPredicate(format: "label BEGINSWITH 'North ›'")).firstMatch
+        XCTAssertTrue(broker.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !broker.isHittable { web.swipeUp(velocity: .slow) }
+        XCTAssertTrue(broker.isHittable)
+        // The date control recreates the rows. Tap the visible row without resolving
+        // the old multiline accessibility label again during event dispatch.
+        let point = broker.frame.intersection(web.frame)
+        XCTAssertFalse(point.isEmpty)
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: point.midX, dy: point.midY)).tap()
         check("Native")
         capture("Account")
         web.buttons["Close"].tap()
@@ -355,6 +365,10 @@ extension CoverageUITests {
                 "label CONTAINS 'Sample bank' AND label CONTAINS '0.99' AND label CONTAINS '29 Sep' AND label CONTAINS '2026' AND label CONTAINS %@", context)).firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 15), context)
         }
+        func root(line: UInt = #line) {
+            let back = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Back'")).firstMatch
+            XCTAssertTrue(back.waitForNonExistence(timeout: 3), "Root still has Back", line: line)
+        }
         tab("Explore sample")
         bank("Closing balance")
         let period = web.otherElements.matching(NSPredicate(format: "value == 'All dates'")).firstMatch
@@ -368,18 +382,31 @@ extension CoverageUITests {
         bank("Closing balance")
         tab("Accounts")
         bank("Transactions")
+        root()
         capture("Account after date changes")
         tab("Wealth")
         let source = web.buttons.matching(NSPredicate(format: "label CONTAINS 'Sample bank' AND label CONTAINS '0.99' AND label CONTAINS '2026-09-29'")).firstMatch
         XCTAssertTrue(source.waitForExistence(timeout: 10))
+        root()
         capture("Known total")
         tab("Data Input")
         XCTAssertTrue(app.buttons["Income statement"].waitForExistence(timeout: 8))
+        root()
+        tab("Income statement")
+        let back = web.buttons.matching(NSPredicate(format: "label ENDSWITH 'Back'")).firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        back.tap()
+        XCTAssertTrue(app.buttons["Income statement"].waitForExistence(timeout: 8))
+        tab("Review")
+        XCTAssertTrue(app.buttons["Manual Review"].waitForExistence(timeout: 10))
+        root()
         tab("Settings")
         XCTAssertTrue(app.buttons["Exit sample"].waitForExistence(timeout: 8))
+        root()
         capture("Settings")
         tab("Overview")
         bank("Closing balance")
+        root()
     }
 }
 
