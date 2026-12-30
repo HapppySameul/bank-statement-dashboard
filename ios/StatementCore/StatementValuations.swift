@@ -8,10 +8,12 @@ enum StatementValuations {
         let brokerPeriods = ledger.brokerageStatements.sorted { ($0.end, $0.accountID, $0.start) > ($1.end, $1.accountID, $1.start) }
         let brokerIDs = Dictionary(uniqueKeysWithValues: brokerAccounts.keys.sorted().enumerated().map { ($1, $0) })
         let registered = brokerPeriods.map { item -> [String: Any] in
-            ["coverage_id": brokerIDs[item.accountID] ?? 0, "reconciled": !item.checks.isEmpty,
+            var row: [String: Any] = ["coverage_id": brokerIDs[item.accountID] ?? 0, "reconciled": !item.checks.isEmpty,
              "account_label": item.accountLabel, "statement_start": item.start, "statement_end": item.end,
              "currency": item.currency, "closing_value": dollars(item.closingCents),
              "holding_count": item.holdings.count, "checks": item.checks]
+            row["audValue"] = audValue(item.closingCents, for: item, rates: rates)
+            return row
         }
 
         // Keep one observation per calendar month, dated to the latest imported

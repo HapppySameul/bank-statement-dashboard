@@ -560,6 +560,15 @@
     .wealthChips {display:flex;flex-wrap:wrap;gap:5px;margin:14px 0}
     .wealthChips button {background:var(--panel-alt);color:var(--ink);min-height:36px;padding:6px 10px;font-size:.8rem}
     .wealthChips button[aria-pressed=true] {background:var(--ink);color:var(--panel)}
+    .canvas:has(#net-worth.current) > :is(.topbar,#activeChips,#filterPanel),
+    #net-worth:has(#knownWealth:not([hidden])) > .section-title {display:none!important}
+    #knownWealth .wealthRow:not(button) {padding:8px 0}
+    #knownWealth .wealthChips {margin:8px 0}
+    #knownWealth p {font-size:.82rem;line-height:1.35}
+    button.wealthRow {background:transparent;color:var(--ink);width:100%;text-align:left;border-radius:0}
+    #knownWealth .big {font-size:clamp(22px,6vw,42px);font-weight:700;letter-spacing:-.04em;margin:8px 0}
+    #wealthInsights summary {padding:14px 0;border-top:1px solid var(--line);cursor:pointer}
+    #wealthInsights button {margin-top:12px}
     .wealthRow {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:13px 0;font-size:.88rem;font-variant-numeric:tabular-nums}
     #net-worth details {margin:12px 0;padding:8px 0}
     #net-worth summary {cursor:pointer;font-weight:600}
@@ -712,8 +721,10 @@
 
       <section id="net-worth" class="page-section">
         <div class="section-title"><h2>Net worth</h2><p id="netWorthNote">Bank cash and investments. The filters above do not apply here.</p></div>
-        <div id="brokerageCurrent" class="card" hidden></div>
+        <article id="knownWealth" class="card section"></article>
+        <article id="wealthInsights" class="card section"></article>
         <article class="card section no-print" id="wealthAllocation"></article>
+        <div id="brokerageCurrent" class="card" hidden></div>
         <article class="card section" id="datedCloses" hidden></article>
         <div id="netWorthAlerts" class="alerts"></div>
         <div class="nw-hero" id="netWorthHero">
@@ -732,10 +743,6 @@
         </div>
         <div class="card chart-card" id="netWorthHistoryCard"><div class="card-head"><div><h2>Net worth by month</h2><p id="netWorthHistoryNote">Cash and investments at each month end</p></div></div><div id="wealthRange" class="wealthChips"></div><p id="wealthDelta"></p><div id="netWorthChart" aria-label="Net worth by month"></div></div>
 
-        <article class="card section"><h2>Actual portfolio performance</h2>
-          <p>The timeline shows recorded balances. Screenshot valuations are excluded from history. Verified external contributions and withdrawals are incomplete, so gain and time-weighted return are unavailable. Transfers between tracked accounts are internal.</p>
-          <details><summary>What else is missing?</summary><p>Movers require comparable prices and quantities. Realised gains, open gains and dividends need a complete trade and distribution record. Risk metrics and a hypothetical current-weight backtest require aligned return series, dated FX and a comparable benchmark. No performance is inferred from allocation weights.</p></details>
-        </article>
         <div class="card chart-card" id="netWorthFlowCard"><div class="card-head"><div><h2>Estimated sources of change</h2><p>Estimated market movement and other change</p></div></div><div id="netWorthFlowChart" aria-label="Estimated market movement and other change"></div></div>
         <div class="card section" id="netWorthHoldingsCard">
           <div class="card-head"><div><h2>Holdings</h2><p id="holdingsNote"></p></div></div>
@@ -757,6 +764,19 @@
           <button type="button" id="brokeragePhotos" hidden>Scan screenshots</button>
           <details id="brokerageImport"><summary>Import brokerage snapshot · JSON</summary>
             <p>Choose version 1 JSON or paste it below. Include every broker, combining accounts at the same broker.</p>
+            <details><summary>Return data format</summary>
+              <p>Optional analytics object. Use sourced monthly AUD total returns as decimals, including distributions. Only use month-end external flows (withdrawals negative). Match every holding’s series_id to its assets key. Include every month through the snapshot. Provide annual effective risk_free and source for series and rate. For gain attribution include realised, unrealised_change, dividends and other in AUD across the period.</p>
+              <pre style="white-space:pre-wrap">"analytics": {
+  "source": "Replace with records and index sources",
+  "basis": "AUD total return · month-end flows",
+  "coverage": "all snapshot accounts",
+  "risk_free": 0.03,
+  "months": [
+    {"date":"2025-01-31","nav":100},
+    {"date":"2025-02-28","nav":112,"flow":10,"QQQ":0.02,"S&amp;P 500":0.01,"assets":{"example":0.02}}
+  ]
+}</pre>
+            </details>
             <input id="brokerageFile" type="file" accept=".json,application/json" style="max-width:100%">
             <textarea id="brokerageText" aria-label="Snapshot JSON" placeholder="Paste snapshot JSON" rows="3" spellcheck="false" autocorrect="off" style="width:100%;font-size:16px"></textarea>
             <button type="button" id="brokerageReview">Preview snapshot</button>
@@ -2370,7 +2390,7 @@
           const name=broker?r.account_label:r.account;
           const code=closingCurrency(r,broker);
           const key=JSON.stringify([broker,r.coverage_id??r.account_id??name,code]);
-          if(!groups.has(key)) groups.set(key,{name,code,broker,items:[]});
+          if(!groups.has(key)) groups.set(key,{name,code,broker,identity:JSON.stringify([broker,r.coverage_id??r.account_id??name]),items:[]});
           groups.get(key).items.push(r);
         }
       }
@@ -2379,7 +2399,7 @@
         const points=items.filter(r=>r.reconciled===true &&
           items.filter(x=>x.statement_end===r.statement_end).length===1 &&
           (!r.currency || !r.account_currency || r.currency===r.account_currency))
-          .map(r=>({day:r.statement_end,value:group.broker?r.closing_value:r.closing_balance}))
+          .map(r=>({day:r.statement_end,audValue:r.audValue,value:group.broker?r.closing_value:r.closing_balance}))
           .filter(r=>Number.isFinite(r.value)).sort((a,b)=>a.day.localeCompare(b.day));
         return {...group,points};
       }).filter(g=>g.points.length && /^[A-Z]{3}$/.test(g.code||''));
@@ -2489,6 +2509,7 @@
     }
 
     function convertedCents(value,rate) {
+      if(rate===undefined) return null;
       const [digits,fraction='']=String(rate).split('.');
       if(!/^\d+$/.test(digits+fraction)) throw Error('Unsupported rate');
       const scale=10n**BigInt(fraction.length);
@@ -2504,7 +2525,7 @@
 
     function allocationRows(doc,records) {
       if(doc) return doc.accounts.flatMap(a=>(a.holdings||[]).map(h=>({
-        symbol:String(h.symbol||'Unlabelled'), exchange:h.exchange,quote:h.quote_currency,broker:a.broker, code:a.currency, date:doc.as_of,
+        kind:h.asset_class,region:h.exposure_region,sector:h.sector,domicile:h.domicile,symbol:String(h.symbol||'Unlabelled'), exchange:h.exchange,quote:h.quote_currency,broker:a.broker, code:a.currency, date:doc.as_of,
         native:h.market_value, units:h.quantity,
         cents:convertedCents(Math.round(h.market_value*100),doc.fx.aud_per_unit[a.currency])
       })));
@@ -2529,6 +2550,199 @@
       return Number(rounded);
     }
 
+    function wealthHistory(series,doc,today) {
+      const snapshot=doc && doc.as_of<=today ? doc : null;
+      const groups=series.map((g,id)=>({...g,id}));
+      const dates=new Set(groups.flatMap(g=>g.points.map(p=>p.day)).filter(d=>d<=today));
+      if(snapshot) dates.add(snapshot.as_of);
+      return [...dates].sort().map(day=>{
+        const useSnapshot=snapshot && day>=snapshot.as_of &&
+          !groups.some(g=>g.broker && g.points.some(p=>p.day>snapshot.as_of && p.day<=day));
+        const rows=[];
+        for(const g of groups) {
+          if(g.broker && useSnapshot) continue;
+          const p=g.points.findLast(p=>p.day<=day);
+          if(!p) continue;
+          // One observation per account even if the reporting currency changes.
+          if(g.identity && groups.some(other=>other!==g && other.identity===g.identity &&
+             other.points.some(q=>q.day>=p.day && q.day<=day))) continue;
+          const aud=g.code==='AUD'?p.value:g.broker?p.audValue:null;
+          rows.push({id:g.id,name:g.name,broker:g.broker,day:p.day,code:g.code,value:p.value,
+            source:'Statement'+(g.code!=='AUD' && Number.isFinite(aud)?' · FX '+p.day:''),
+            cents:Number.isFinite(aud)?Math.round(aud*100):null});
+        }
+        if(useSnapshot) snapshot.accounts.forEach((a,i)=>rows.push({
+          id:groups.length+i,name:[a.broker,a.account_id].filter(Boolean).join(' · '),broker:true,
+          day:snapshot.as_of,value:a.account_value,code:a.currency,source:snapshot.source+' · FX '+snapshot.fx.source+' '+snapshot.fx.as_of,
+          cents:convertedCents(Math.round(a.account_value*100),snapshot.fx.aud_per_unit[a.currency])}));
+        const known=rows.filter(r=>Number.isSafeInteger(r.cents));
+        const sum=list=>list.length?list.reduce((s,r)=>s+r.cents,0):null;
+        return {day,rows,snapshot:!!useSnapshot,total:sum(known),broker:sum(known.filter(r=>r.broker)),
+          assets:sum(known.filter(r=>r.cents>=0))||0,debt:Math.abs(sum(known.filter(r=>r.cents<0))||0)};
+      });
+    }
+
+    // Month-end NAV is after external flows. Distributions retained in NAV are never added twice.
+    function portfolioInsights(doc,nav) {
+      const a=doc?.analytics;
+      const need=message=>({error:message});
+      if(!a || !Array.isArray(a.months) || a.months.length<2 || a.basis!=='AUD total return · month-end flows' ||
+         a.coverage!=='all snapshot accounts' || typeof a.source!=='string' || !a.source.trim())
+        return need('Supply sourced AUD month-end balances and external flows for every snapshot account.');
+      if(doc.accounts.some(x=>doc.fx.aud_per_unit[x.currency]===undefined))
+        return need('Supply every snapshot exchange rate before reconciling portfolio performance.');
+      const months=a.months, last=months.at(-1), first=months[0];
+      const money=n=>Number.isFinite(n)&&Math.abs(n)<1e12&&Math.abs(n*100-Math.round(n*100))<.001;
+      if(months.some((p,i)=>{
+        if(!p || !money(p.nav) || p.nav<=0 || (i && !money(p.flow)) || !/^\d{4}-\d\d-\d\d$/.test(p.date)) return true;
+        const date=new Date(p.date);
+        return !Number.isFinite(+date) || new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).toISOString().slice(0,10)!==p.date ||
+          i && months[i-1].date.slice(0,7)!==new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),0)).toISOString().slice(0,7);
+      }) || last.date!==doc.as_of || Math.round(last.nav*100)!==nav || (first.flow??0)!==0)
+        return need('Use consecutive month ends, positive NAV and signed flows. End at the snapshot date and match its AUD brokerage total.');
+      const periods=months.slice(1), n=periods.length;
+      const returns=periods.map((p,i)=>(p.nav-p.flow)/months[i].nav-1);
+      if(returns.some(x=>x<=-1)) return need('Check flow timing and pre-flow values.');
+      const compound=xs=>xs.reduce((v,x)=>v*(1+x),1)-1;
+      const mean=xs=>xs.reduce((s,x)=>s+x,0)/xs.length;
+      const cov=(x,y)=>{const u=mean(x),v=mean(y);return x.reduce((s,r,i)=>s+(r-u)*(y[i]-v),0)/(n-1)};
+      let value=1,peak=1,drawdown=0;
+      for(const r of returns) {value*=1+r;peak=Math.max(peak,value);drawdown=Math.min(drawdown,value/peak-1)}
+      const flows=periods.reduce((s,p)=>s+Math.round(p.flow*100),0);
+      const gain=nav-Math.round(first.nav*100)-flows;
+      const out={first,last,n,flows,gain,drawdown,total:value-1,years:[],indices:[],assets:[]};
+      for(const year of new Set(periods.map(p=>p.date.slice(0,4)))) {
+        const xs=returns.filter((_,i)=>periods[i].date.startsWith(year));
+        if(xs.length===12) out.years.push([year,compound(xs)]);
+      }
+      const fields=['realised','unrealised_change','dividends','other'];
+      if(fields.every(k=>money(a[k])) && fields.reduce((s,k)=>s+Math.round(a[k]*100),0)===gain) out.attribution=fields.map(k=>a[k]);
+      if(n>=12) {
+        out.annual=value**(12/n)-1;
+        out.vol=Math.sqrt(cov(returns,returns)*12);
+        if(Number.isFinite(a.risk_free)&&a.risk_free>-1) {
+          const rf=(1+a.risk_free)**(1/12)-1;
+          if(out.vol>1e-10) out.sharpe=12*(mean(returns)-rf)/out.vol;
+        }
+      }
+      const valid=xs=>xs.every(x=>Number.isFinite(x)&&x>=-1&&x<100);
+      for(const k of ['QQQ','S&P 500']) {
+        const xs=periods.map(p=>p[k]);
+        if(!valid(xs)) continue;
+        const index={name:k,total:compound(xs)};
+        if(n>=12 && cov(xs,xs)>1e-14) {
+          index.beta=cov(returns,xs)/cov(xs,xs);
+          if(Number.isFinite(a.risk_free)&&a.risk_free>-1) {
+            const rf=(1+a.risk_free)**(1/12)-1;
+            index.alpha=12*(mean(returns)-rf-index.beta*(mean(xs)-rf));
+          }
+        }
+        out.indices.push(index);
+      }
+      const weights=Array(n).fill(0);
+      let complete=doc.accounts.every(x=>!incompleteAccount(x)&&x.cash===0);
+      for(const account of doc.accounts) for(const h of account.holdings||[]) {
+        const xs=periods.map(p=>p.assets?.[h.series_id]);
+        if(!h.series_id||!valid(xs)||h.market_value<0) {complete=false;continue}
+        const weight=convertedCents(Math.round(h.market_value*100),doc.fx.aud_per_unit[account.currency])/nav;
+        out.assets.push({name:account.broker+' · '+h.symbol,total:compound(xs),move:xs.at(-1),weight});
+        xs.forEach((x,i)=>weights[i]+=weight*x);
+      }
+      if(complete && Math.abs(out.assets.reduce((s,x)=>s+x.weight,0)-1)<1e-10 && out.indices.length)
+        out.backtest=compound(weights);
+      return out;
+    }
+
+    function drawWealth(saved) {
+      const series=datedObservations(statements,netWorth.investmentStatements||[]);
+      const history=wealthHistory(series,saved,localDate(new Date()));
+      const tail=history.at(-1),doc=tail?.snapshot?saved:null;
+      const hero=byId('knownWealth'), insights=byId('wealthInsights');
+      const aud=n=>n==null?'—':'AUD '+(n/100).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2});
+      const pct=n=>Number.isFinite(n)?(n*100).toFixed(2)+'%':'—';
+      const palette=['#189e78','#5788e4','#e88f49','#a867bf','#da5677','#579eaf'];
+      const line=(k,v)=>`<div class="wealthRow"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`;
+      hero.hidden=!tail;
+      if(tail) {
+        const dates=tail.rows.map(r=>r.day).sort();
+        hero.innerHTML=`<h2>Estimated net worth · partial</h2><div class="big">${aud(tail.total)}</div>
+          <p>Known balances only · ${!dates.length||dates[0]===tail.day?tail.day:dates[0]+' – '+tail.day}. Earlier closes carried forward. Excludes missing FX and unverified balances.</p>
+          ${tail.total==null?'':line('Positive balances',aud(tail.assets))+line('Liabilities',aud(tail.debt))}
+          ${line('Brokerage subtotal',aud(tail.broker))}
+          <p>${doc?'Snapshot replaces all broker statements · FX '+doc.fx.as_of:saved?'Statement history only · snapshot predates newer closes or is future dated.':'Statement history'} · Changes include cash flows.</p>
+          <div class="wealthChips" id="knownRanges"></div><div id="knownChart"></div><div id="knownBreakdown"></div>`;
+        const ranges=byId('knownRanges'), chart=byId('knownChart');
+        function range(days) {
+          for(const b of ranges.children) b.setAttribute('aria-pressed',String(+b.dataset.days===days));
+          const data=history.filter(p=>!days||Date.parse(tail.day)-Date.parse(p.day)<=days*86400000);
+          const high=Math.max(0,...data.map(p=>p.assets)),low=-Math.max(0,...data.map(p=>p.debt));
+          const y=v=>6+132*(high-v)/(high-low||1), w=320/data.length;
+          function select(i) {
+            const point=data[i], box=byId('knownBreakdown');
+            chart.querySelector('line').setAttribute('x1',(i+.5)*w);
+            chart.querySelector('line').setAttribute('x2',(i+.5)*w);
+            box.innerHTML=line(point.day+' · known sum',aud(point.total))+point.rows.map(r=>
+              `<button class="wealthRow"><span style="border-left:4px solid ${palette[r.id%6]};padding-left:8px">${esc(r.name)} ›<br>${r.day}</span><strong>${r.cents==null?esc(r.code+' '+r.value)+' · FX missing':aud(r.cents)}</strong></button>`).join('');
+            [...box.querySelectorAll('button')].forEach((b,j)=>{
+              const r=point.rows[j],account=point.snapshot&&r.broker?saved.accounts[r.id-series.length]:null;
+              b.onclick=()=>openSheet({title:r.name,subtitle:r.day,facts:[['Source',r.source],['Native',r.code+' '+r.value],['Estimate',aud(r.cents)],
+                ...(account?.holdings||[]).map(h=>[String(h.symbol||'Position'),r.code+' '+h.market_value]),
+                ...(account?.cash!=null?[['Cash',r.code+' '+account.cash]]:[])]});
+            });
+          }
+          const signature=p=>JSON.stringify(p.rows.filter(r=>r.cents!=null).map(r=>r.id));
+          const changes=data.some((p,i)=>i && signature(p)!==signature(data[i-1]));
+          const stacks=data.map((p,i)=>{
+            let up=0,down=0;
+            return p.rows.map(r=>{
+              if(!r.cents)return '';
+              const v=r.cents>0?(up+=r.cents):down;
+              if(r.cents<0)down+=r.cents;
+              return `<rect x="${i*w}" width="${w}" y="${y(v)}" height="${Math.abs(y(r.cents)-y(0))}" fill="${palette[r.id%6]}"/>`;
+            }).join('');
+          });
+          chart.innerHTML=`<svg viewBox="0 0 320 146" width="100%" role="img" aria-label="Known balances by observation"><path stroke="currentColor" d="M0 ${y(0)}H320"/>${stacks.join('')}<line y1="0" y2="146" stroke="currentColor" stroke-dasharray="3 2"/></svg>
+            <div class="wealthRow"><button aria-label="Earlier balance">‹</button>${data[0].day} – ${tail.day}<button aria-label="Later balance">›</button></div>`;
+          chart.insertAdjacentHTML('beforeend','<p>Observed dates · scale '+aud(low||0)+' to '+aud(high)+
+            (changes?' · Account coverage changes. Totals are not comparable.':'')+'</p>');
+          let i=data.length-1;
+          const [prev,next]=chart.querySelectorAll('button');
+          prev.onclick=()=>select(i=Math.max(0,i-1));
+          next.onclick=()=>select(i=Math.min(data.length-1,i+1));
+          chart.firstChild.onclick=e=>{
+            const rect=chart.firstChild.getBoundingClientRect();
+            select(i=Math.max(0,Math.min(data.length-1,Math.floor((e.clientX-rect.left)*data.length/rect.width))));
+          };
+          select(i);
+        }
+        for(const [label,d] of [['30 days',30],['6 months',183],['1 year',365],['All history',0]]) {
+          const b=document.createElement('button');
+          b.textContent=label;b.dataset.days=d;b.onclick=()=>range(d);ranges.append(b);
+        }
+        range(183);
+      }
+      const m=portfolioInsights(doc,tail?.broker);
+      const details=(name,body)=>`<details><summary>${name}</summary>${body}</details>`;
+      const number=x=>Number.isFinite(x)?x.toFixed(3):'—';
+      insights.innerHTML='<h2>Portfolio insights</h2>'+(m.error?
+        `<p>${esc(m.error)} Value changes alone cannot establish returns. For alpha, beta, Sharpe and volatility include 12 monthly returns, matching QQQ or S&amp;P 500 returns and an annual risk-free rate. Add holding series for movers and simulations.</p>`:
+        `<p>${m.first.date} – ${m.last.date} · All snapshot accounts · ${esc(doc.analytics.source)} · AUD total returns, external flows at month end</p>`+
+        line('Time-weighted return',pct(m.total))+
+        details('Performance & dividends',line('Start',aud(Math.round(m.first.nav*100)))+line('Net capital flow',aud(m.flows))+line('Investment gain',aud(m.gain))+line('End',aud(tail.broker))+
+          line('Annualised',pct(m.annual))+m.years.map(([k,v])=>line(k,pct(v))).join('')+
+          (m.attribution?['Realised','Unrealised change','Dividends','Other incl. FX'].map((k,i)=>line(k,aud(Math.round(m.attribution[i]*100)))).join(''):'Supply reconciled realised gains, unrealised change, dividends and other effects.'))+
+        details('Portfolio vitals',line('Monthly peak drawdown',pct(m.drawdown))+line('Annual volatility',pct(m.vol))+line('Annual risk-free rate',pct(doc.analytics.risk_free))+line('Sharpe',number(m.sharpe))+
+          m.indices.map(x=>line(x.name+' return',pct(x.total))+line('Annual alpha',pct(x.alpha))+line('Beta',number(x.beta))).join('')+
+          '<p>Risk ratios require 12 months and nonzero variance. Use aligned monthly benchmark returns and an annual risk-free rate for excess returns.</p>')+
+        details('Top movers & holding returns','<p>Latest month / full period · reported AUD total returns by current asset, excluding trades. '+m.assets.length+' of '+doc.accounts.reduce((s,x)=>s+(x.holdings?.length||0),0)+' positions.</p>'+
+          m.assets.sort((x,y)=>Math.abs(y.move)-Math.abs(x.move)).map(x=>line(x.name,pct(x.move)+' / '+pct(x.total))).join(''))+
+        details('Hypothetical · current weights',m.backtest==null?'Requires fully reconciled invested positions, zero cash, complete asset returns and a benchmark.':
+          line('Monthly rebalance · no costs',pct(m.backtest))+m.indices.map(x=>line(x.name,pct(x.total))).join('')+'<p>Uses today’s holdings retrospectively. Excludes trades, costs and taxes.</p>'))+
+        '<button id="wealthData">Open Data Input</button>';
+      byId('wealthData').onclick=()=>nativeDashboard?nativeDashboard.postMessage({action:'openDataInput'}):window.selectLedgerPage('income-statement');
+      return doc;
+    }
+
     function drawAllocation(doc) {
       const host=byId('wealthAllocation');
       byId('allocationInputs').replaceChildren();
@@ -2550,10 +2764,13 @@
         r.exposure=r.exchange&&r.quote?[r.symbol,r.exchange,r.quote].join(' · '):
           [r.symbol,r.broker,'Unresolved '+(i+1)].join(' · ');
         r.sleeve='Unassigned';
-        r.kind='Unclassified';
-        list.insertAdjacentHTML('beforeend',`<div class="wealthRow"><div><strong>${esc(r.symbol)}</strong> · ${esc(r.broker)}
-          <br>${esc(r.date)} ${r.units==null?'':' · '+esc(r.units)+' units'}${r.native==null?'':' · '+esc(r.code)+' '+esc(r.native)}</div>
-          <strong>${r.cents==null?'FX missing':aud(r.cents)} ${valid?' · '+pct(r.cents):''}</strong></div>`);
+        for(const k of ['kind','sector','region']) r[k]=typeof r[k]==='string'&&r[k].trim()?r[k]:'Unclassified';
+        list.insertAdjacentHTML('beforeend',`<button class="wealthRow"><span><strong>${esc(r.symbol)}</strong> · ${esc(r.broker)}
+          <br>${esc(r.date)} ${r.units==null?'':' · '+esc(r.units)+' units'}${r.native==null?'':' · '+esc(r.code)+' '+esc(r.native)}</span>
+          <strong>${r.cents==null?'FX missing':aud(r.cents)} ${valid?' · '+pct(r.cents):''}</strong></button>`);
+        list.lastElementChild.onclick=()=>openSheet({title:r.symbol,subtitle:r.broker+' · '+r.date,
+          facts:[['Units',String(r.units??'Unknown')],['Native',r.code+' '+(r.native??'—')],['AUD value',r.cents==null?'Missing FX':aud(r.cents)],
+            ['Asset class',r.kind],['Exposure region',r.region],['Sector',r.sector],['Domicile',String(r.domicile||'Unknown')]]});
       }
       if(!valid) {
         panel.textContent='Combined allocation unavailable. Check missing FX, short positions or non-positive holdings totals.';
@@ -2570,7 +2787,7 @@
       panel.innerHTML=`<h3>${aud(total)} in listed positions</h3>
         <div class="wealthChips" id="allocationModes"></div><div id="allocationChart"></div>
         <details><summary>Group exposures and asset types</summary>
-        <p>Use matching names to combine exposures across brokers. Automatic grouping requires the same symbol, exchange and quote currency. Unresolved positions stay separate. These are your classifications. Sector and geographic look-through are unavailable. Edits and scenarios last until the report or snapshot reloads.</p>
+        <p>Use matching names to combine exposures across brokers. Automatic grouping requires the same symbol, exchange and quote currency. Unresolved positions stay separate. These are your classifications. Supply sector and exposure_region on holdings. Domicile is not investment exposure. Edits and scenarios last until the report or snapshot reloads.</p>
         <div id="allocationNames"></div></details>
         <details><summary>Targets and hypothetical shocks</summary>
         <p>Set desired weights for the selected groups. Positive gaps indicate a shortfall. Shocks apply once to current AUD values with FX held fixed. Blank shocks mean unchanged.</p>
@@ -2602,7 +2819,28 @@
           return colors[i%colors.length]+' '+from+'deg '+angle+'deg';
         });
         chart.innerHTML=`<div class="wealthRing" style="background:conic-gradient(${stops.join(',')})"></div>`+
-          groups.map(([k,v],i)=>`<div class="wealthRow"><span><b style="color:${colors[i%colors.length]}">●</b> ${esc(k)}</span><strong>${pct(v)} · ${aud(v)}</strong></div>`).join('');
+          groups.map(([k,v],i)=>`<button class="wealthRow"><span><b style="color:${colors[i%colors.length]}">●</b> ${esc(k)}</span><strong>${pct(v)} · ${aud(v)}</strong></button>`).join('');
+        const show=([name,value])=>openSheet({title:name,subtitle:pct(value)+' · '+aud(value),
+          facts:rows.filter(r=>r[mode]===name).map(r=>[r.broker+' · '+r.symbol,aud(r.cents)])});
+        chart.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>show(groups[i]));
+        const ring=chart.firstChild;
+        ring.style.position='relative';
+        let midpoint=0;
+        for(const [,v] of groups) {
+          const part=v/total, angle=(midpoint+part/2)*2*Math.PI;
+          midpoint+=part;
+          if(part<.09) continue;
+          const badge=document.createElement('span');
+          badge.style.cssText='position:absolute;transform:translate(-50%,-50%);font-size:11px;font-weight:700;color:white;text-shadow:0 1px 3px #111;left:'+(50+40*Math.sin(angle))+'%;top:'+(50-40*Math.cos(angle))+'%';
+          badge.textContent=Math.round(part*100)+'%';
+          ring.append(badge);
+        }
+        ring.onclick=e=>{
+          const rect=ring.getBoundingClientRect();
+          const fraction=(Math.atan2(e.clientX-rect.left-rect.width/2,rect.top+rect.height/2-e.clientY)/(2*Math.PI)+1)%1;
+          let remaining=fraction*total;
+          show(groups.find(([,v])=>(remaining-=v)<0)||groups.at(-1));
+        };
         plan.replaceChildren();
         const entries=groups.map(([name,value])=>{
           const key=JSON.stringify([mode,name]), saved=plans.get(key)||['',''];
@@ -2638,7 +2876,7 @@
         }
         calculate();
       }
-      for(const [key,label] of Object.entries({exposure:'Holding',broker:'Portfolio',code:'Account currency',kind:'Asset type',sleeve:'Sleeve'})) {
+      for(const [key,label] of Object.entries({exposure:'Holding',broker:'Portfolio',code:'Account currency',kind:'Asset type',region:'Exposure region',sector:'Sector',sleeve:'Sleeve'})) {
         const b=document.createElement('button');
         b.dataset.mode=key;b.textContent=label;b.onclick=()=>{mode=key;draw();};
         byId('allocationModes').append(b);
@@ -2677,7 +2915,7 @@
         Array.isArray(accounts) && accounts.length>0 && accounts.length<=100);
       const seen=new Map();
 
-      let total=0;
+      let total=0, converted=0;
       const rows=accounts.map(a=>{
         check(label(a.broker) && typeof a.currency==='string' && /^[A-Z]{3}$/.test(a.currency));
         const {key,accountID}=brokerIdentity(a);
@@ -2686,11 +2924,14 @@
           throw Error('Possible duplicate broker. Use a single total or distinct account_id values with coverage set to individual. Never mix combined and individual totals.');
         seen.set(key,(prior||new Set()).add(accountID));
         const rate=fx.aud_per_unit[a.currency], value=cents(a.account_value);
-        check(Number.isFinite(rate) && rate>0);
+        check(rate===undefined || (Number.isFinite(rate) && rate>0));
         // Round each converted account to AUD cents, including negative balances.
         const aud=convertedCents(value,rate);
-        total+=aud;
-        check(Number.isSafeInteger(total) && Number.isSafeInteger(aud));
+        if(aud!==null) {
+          converted++;
+          total+=aud;
+          check(Number.isSafeInteger(total) && Number.isSafeInteger(aud));
+        }
         const cash=a.cash==null?null:cents(a.cash);
         check(a.holdings==null||Array.isArray(a.holdings));
         const positions=a.holdings?.length?a.holdings.reduce((sum,h)=>sum+cents(h.market_value),0):null;
@@ -2705,7 +2946,7 @@
           (h.reported_weight_percent==null?'':' derived from '+esc(h.reported_weight_percent)+'% of '+(h.weight_basis==='holdings'?'reported holdings':h.weight_basis==='account'?'account':'unverified basis'))+
           (h.exchange&&h.quote_currency?' · '+esc(h.exchange)+' '+esc(h.quote_currency):' · listing unresolved')+
           (h.quantity==null?'':' · '+esc(h.quantity)+' units')).join(' · ');
-        return `<p><strong>${esc(a.broker)} ${esc(a.account_hint||a.account_id||'')}</strong> · ${a.currency} ${money(value)} × ${rate} = AUD ${money(aud)}<br>${detail}<br>${esc(a.source_ref||doc.source)} ${esc(a.source_status||'')} ${esc(a.currency_status||'')}</p>`;
+        return `<p><strong>${esc(a.broker)} ${esc(a.account_hint||a.account_id||'')}</strong> · ${a.currency} ${money(value)} ${aud===null?'· Missing FX · excluded':'× '+rate+' = AUD '+money(aud)}<br>${detail}<br>${esc(a.source_ref||doc.source)} ${esc(a.source_status||'')} ${esc(a.currency_status||'')}</p>`;
       });
       const subtotal=total;
       const cash=banks.map(b=>{
@@ -2714,7 +2955,7 @@
         check(Number.isSafeInteger(total));
         return `${esc(b.name)} · ${b.date} · AUD ${money(cents(b.value))}`;
       });
-      return `<div class="big">AUD ${money(total)}</div><p>${cash.length?'Tracked net worth estimate':'Brokerage only'} · Snapshot ${day}</p><h3>Brokerage snapshot · ${day} · AUD ${money(subtotal)}</h3>
+      return `<div class="big">${converted||cash.length?'AUD '+money(total):'—'}</div><p>${converted<accounts.length?'Partial · Missing FX · ':''}${cash.length?'Tracked net worth estimate':'Brokerage only'} · Snapshot ${day}</p><h3>Brokerage snapshot · ${day} · ${converted?'AUD '+money(subtotal):'—'}</h3>
         <p>Unreconciled estimate · ${esc(doc.source)}<br>FX ${fx.as_of} · ${esc(fx.source)}</p>
         ${rows.join('')}<p>${esc((doc.notes||[]).join(' '))}</p>
         ${cash.length?`<p>Latest available bank statements<br>${cash.join('<br>')}</p>
@@ -2778,7 +3019,7 @@
           try { html=show(state.active.doc); }
           catch { validDoc=null; html='<p>Saved snapshot needs review. Check account coverage and replace it.</p>'; }
         }
-        drawAllocation(validDoc);
+        drawAllocation(drawWealth(validDoc));
         if(state.active) byId('brokerageImport').open=false;
         current.hidden=!state.active;
         current.innerHTML=state.active?html+
@@ -2877,7 +3118,7 @@
       };
       undo.onclick=()=>save({active:state.previous});
     }
-    drawAllocation(null);
+    drawAllocation(drawWealth(null));
     setupBrokerage();
 
     function renderNetWorth() {

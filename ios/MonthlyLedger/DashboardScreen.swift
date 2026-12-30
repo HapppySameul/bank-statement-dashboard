@@ -281,6 +281,7 @@ struct DashboardScreen: View {
                                  guard store.sample == nil else { throw DashboardError.invalidExport }
                                  return try store.updateBrokerageOverlay(value)
                              },
+                             openDataInput: { panel = .statements },
                              pickStatements: report.isDesktop || store.sample != nil ? nil : { panel = .statements }) { ids, category, merchant, future in
                 if store.sample != nil && !report.isDesktop {
                     if ids.count > 1 {
@@ -562,6 +563,7 @@ private struct DashboardWebView: UIViewRepresentable {
     let showCurrency: () -> Void
     let didNavigate: (String) -> Void
     let brokerage: ((String?) throws -> String)?
+    let openDataInput: () -> Void
     let pickStatements: (() -> Void)?
     let save: ([String], String, Bool, Bool) throws -> DashboardEdits.Change
 
@@ -587,6 +589,7 @@ private struct DashboardWebView: UIViewRepresentable {
         let moved = context.coordinator.page != page
         context.coordinator.page = page
         context.coordinator.brokerage = brokerage
+        context.coordinator.openDataInput = openDataInput
         context.coordinator.pickStatements = pickStatements
         context.coordinator.takeScan = {
             defer { pendingScan = nil }
@@ -602,6 +605,29 @@ private struct DashboardWebView: UIViewRepresentable {
         }
         let controller = web.configuration.userContentController
         controller.removeAllUserScripts()
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-CoverageFixture"),
+           let json = ProcessInfo.processInfo.environment["SamplePortfolio"],
+           let data = json.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let encoded = try? JSONSerialization.data(withJSONObject: object),
+           let literal = String(data: encoded, encoding: .utf8) {
+            let script = """
+            if (statements.some(s=>s.account==='Sample bank')) {
+              const fixture=\(literal);
+              if(fixture.accounts) {
+                brokeragePreview(fixture,[]);
+                drawAllocation(drawWealth(fixture));
+              } else {
+                netWorth.investmentStatements=fixture.periods;
+                netWorth.holdings=fixture.holdings;
+                drawAllocation(drawWealth(null));
+              }
+            }
+            """
+            controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
+        #endif
         if pickStatements != nil {
             let flags = "window.canImportStatements=true;window.hasScanDraft=\(pendingScan != nil)"
             controller.addUserScript(WKUserScript(source: flags,
@@ -619,6 +645,7 @@ private struct DashboardWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         var takeScan: (() -> String?)?
+        var openDataInput: (() -> Void)?
         var pickStatements: (() -> Void)?
         var brokerage: ((String?) throws -> String)?
         var save: ([String], String, Bool, Bool) throws -> DashboardEdits.Change
@@ -685,6 +712,9 @@ private struct DashboardWebView: UIViewRepresentable {
                         "ok": true, "updated_transaction_ids": result.ids, "updated_count": result.ids.count,
                         "apply_to_merchant": merchant, "apply_to_future": result.futureRuleSaved
                     ], nil)
+                case "openDataInput":
+                    openDataInput?()
+                    replyHandler(true, nil)
                 case "importStatements":
                     guard let pickStatements else { return replyHandler(nil, "Open the device ledger first.") }
                     pickStatements()

@@ -161,3 +161,79 @@ final class BankRecoveryUITests: XCTestCase {
         XCTAssertTrue(period.waitForExistence(timeout: 5))
     }
 }
+
+extension CoverageUITests {
+    @MainActor func testInvestmentDashboard() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-CoverageFixture"]
+        let web = app.webViews.firstMatch
+        func start(_ json: String) {
+            app.launchEnvironment["SamplePortfolio"] = json
+            app.launch()
+            app.buttons["Explore sample"].tap()
+            XCTAssertTrue(app.buttons["Wealth"].waitForExistence(timeout: 20))
+            app.buttons["Wealth"].tap()
+        }
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func check(_ text: String) {
+            XCTAssertTrue(web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 8), text)
+        }
+        func tap(_ label: String) {
+            let item = web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5), label)
+            for _ in 0..<8 where !item.isHittable { web.swipeUp(velocity: .slow) }
+            item.tap()
+        }
+        let dates = ["2025-10-31", "2025-11-30", "2025-12-31", "2026-01-31", "2026-02-28",
+                     "2026-03-31", "2026-04-30", "2026-05-31", "2026-06-30", "2026-07-31", "2026-08-31"]
+        let flat = dates.map { date in
+            #"{"date":"\#(date)","nav":100,"flow":0,"QQQ":0,"S&P 500":0,"assets":{"A":0,"B":0}}"#
+        }.joined(separator: ",")
+        start(#"{"version":1,"source":"Synthetic","as_of":"2026-09-30","fx":{"source":"Example","as_of":"2026-09-30","aud_per_unit":{"AUD":1,"USD":1.5}},"accounts":[{"broker":"North","currency":"AUD","account_value":60,"cash":0,"holdings":[{"symbol":"AAA","series_id":"A","market_value":60,"quantity":2,"sector":"Energy"}]},{"broker":"West","currency":"USD","account_value":40,"cash":0,"holdings":[{"symbol":"BBB","series_id":"B","quantity":1,"market_value":40}]}],"analytics":{"basis":"AUD total return · month-end flows","source":"Example","coverage":"all snapshot accounts","risk_free":0,"realised":3,"unrealised_change":5,"dividends":2,"other":0,"months":[{"date":"2025-09-30","nav":100},\#(flat),{"date":"2026-09-30","nav":120,"flow":10,"QQQ":0.1,"S&P 500":0.05,"assets":{"A":0.1,"B":0.2}}]}}"#)
+        check("AUD 120.99")
+        capture("Estimate")
+        tap("30 days")
+        tap("Earlier balance")
+        check("2026-09-29 · known sum")
+        tap("Later balance")
+        tap("North ›")
+        check("Native")
+        capture("Account")
+        web.buttons["Close"].tap()
+        check("10.00%")
+        tap("Performance & dividends")
+        check("Investment gain")
+        web.swipeUp(velocity: .slow)
+        capture("Performance")
+        tap("Portfolio vitals")
+        check("Annual volatility")
+        check("2.000")
+        web.swipeUp(velocity: .slow)
+        capture("Vitals")
+        tap("Hypothetical · current weights")
+        check("15.00%")
+        tap("Sector")
+        capture("Allocation")
+        tap("Energy")
+        check("North · AAA")
+        web.buttons["Close"].tap()
+        tap("BBB · West")
+        check("Domicile")
+        capture("Position")
+        app.terminate()
+        start(#"{"periods":[{"coverage_id":1,"account_label":"West","currency":"USD","reconciled":true,"statement_start":"2026-09-01","statement_end":"2026-09-30","closing_value":40}],"holdings":[{"symbol":"BBB","account":"West","units":1,"priceDate":"2026-09-30","statementValue":40,"currency":"USD"}]}"#)
+        check("AUD 0.99")
+        let missing = web.buttons.matching(NSPredicate(format: "label CONTAINS %@", "USD 40 · FX missing")).firstMatch
+        XCTAssertTrue(missing.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !missing.isHittable { web.swipeUp(velocity: .slow) }
+        capture("Missing FX")
+        tap("Open Data Input")
+        XCTAssertTrue(app.buttons["Snapshot JSON & allocation settings"].waitForExistence(timeout: 10))
+    }
+}

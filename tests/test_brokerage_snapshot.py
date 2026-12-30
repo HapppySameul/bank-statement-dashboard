@@ -71,6 +71,10 @@ def test_local_snapshot(tmp_path):
       const account={broker:'Demo',currency:'USD',account_value:10.01,cash:2,holdings:[{market_value:7}]};
       const doc={version:1,source:'Example',as_of:day,accounts:[account],
         fx:{as_of:day,source:'Fixture',aud_per_unit:{AUD:1,USD:1.5}}};
+      const noFX={...doc,fx:{...doc.fx,aud_per_unit:{AUD:1}},accounts:[account,{broker:'Other',currency:'AUD',account_value:8}]};
+      const partialHTML=brokeragePreview(noFX,[]);
+      check(partialHTML.includes('AUD 8.00') && partialHTML.includes('USD 10.01 · Missing FX') &&
+        allocationRows(noFX,[])[0].cents===null,'missing conversion keeps known account and native holding');
       const partial={broker:'IBKR',currency:'AUD',account_value:1000,cash:200,holdings:[{market_value:480}]};
       check(incompleteAccount(partial) && brokeragePreview({...doc,accounts:[partial]},[]).includes('Incomplete coverage'),'incomplete allocation');
       check(!incompleteAccount({...partial,holdings:[...partial.holdings,{market_value:320}]}),'balanced allocation');
