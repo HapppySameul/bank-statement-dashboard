@@ -712,22 +712,9 @@
 
       <section id="net-worth" class="page-section">
         <div class="section-title"><h2>Net worth</h2><p id="netWorthNote">Bank cash and investments. The filters above do not apply here.</p></div>
-        <fieldset class="card no-print" id="brokerageCard" hidden style="min-width:0;overflow-wrap:anywhere">
-          <h2>Current brokerage</h2>
-          <p id="brokerageScope"></p>
-          <div id="brokerageCurrent"></div>
-          <button type="button" id="brokerageUndo" hidden>Remove snapshot</button>
-          <button type="button" id="brokeragePhotos" hidden>Scan screenshots</button>
-          <details id="brokerageImport"><summary>Import brokerage snapshot</summary>
-            <p>Choose version 1 JSON or paste it below. Include every broker, combining accounts at the same broker.</p>
-            <input id="brokerageFile" type="file" accept=".json,application/json" style="max-width:100%">
-            <textarea id="brokerageText" aria-label="Snapshot JSON" placeholder="Paste snapshot JSON" rows="3" spellcheck="false" autocorrect="off" style="width:100%;font-size:16px"></textarea>
-            <button type="button" id="brokerageReview">Preview snapshot</button>
-            <div id="brokeragePreview"></div>
-            <button type="button" id="brokerageApply" hidden>Use snapshot</button>
-          </details>
-          <p role="status" id="brokerageStatus"></p>
-        </fieldset>
+        <div id="brokerageCurrent" class="card" hidden></div>
+        <article class="card section no-print" id="wealthAllocation"></article>
+        <article class="card section" id="datedCloses" hidden></article>
         <div id="netWorthAlerts" class="alerts"></div>
         <div class="nw-hero" id="netWorthHero">
           <div class="card">
@@ -744,7 +731,7 @@
           </div>
         </div>
         <div class="card chart-card" id="netWorthHistoryCard"><div class="card-head"><div><h2>Net worth by month</h2><p id="netWorthHistoryNote">Cash and investments at each month end</p></div></div><div id="wealthRange" class="wealthChips"></div><p id="wealthDelta"></p><div id="netWorthChart" aria-label="Net worth by month"></div></div>
-        <article class="card section no-print" id="wealthAllocation"></article>
+
         <article class="card section"><h2>Actual portfolio performance</h2>
           <p>The timeline shows recorded balances. Screenshot valuations are excluded from history. Verified external contributions and withdrawals are incomplete, so gain and time-weighted return are unavailable. Transfers between tracked accounts are internal.</p>
           <details><summary>What else is missing?</summary><p>Movers require comparable prices and quantities. Realised gains, open gains and dividends need a complete trade and distribution record. Risk metrics and a hypothetical current-weight backtest require aligned return series, dated FX and a comparable benchmark. No performance is inferred from allocation weights.</p></details>
@@ -762,6 +749,23 @@
       </section>
 
       <section id="income-statement" class="page-section">
+        <fieldset class="card no-print" id="brokerageCard" hidden style="min-width:0;overflow-wrap:anywhere">
+          <h2>Portfolio input</h2>
+          <p id="brokerageScope"></p>
+
+          <button type="button" id="brokerageUndo" hidden>Remove snapshot</button>
+          <button type="button" id="brokeragePhotos" hidden>Scan screenshots</button>
+          <details id="brokerageImport"><summary>Import brokerage snapshot · JSON</summary>
+            <p>Choose version 1 JSON or paste it below. Include every broker, combining accounts at the same broker.</p>
+            <input id="brokerageFile" type="file" accept=".json,application/json" style="max-width:100%">
+            <textarea id="brokerageText" aria-label="Snapshot JSON" placeholder="Paste snapshot JSON" rows="3" spellcheck="false" autocorrect="off" style="width:100%;font-size:16px"></textarea>
+            <button type="button" id="brokerageReview">Preview snapshot</button>
+            <div id="brokeragePreview"></div>
+            <button type="button" id="brokerageApply" hidden>Use snapshot</button>
+          </details>
+          <p role="status" id="brokerageStatus"></p><div id="allocationInputs"></div>
+        </fieldset>
+
         <div class="card section">
           <div class="card-head"><div><h2>Income statement</h2><p>Choose a month for its summary or an amount for its transactions.</p></div><button id="exportStatement" aria-label="Export income statement CSV" class="secondary no-print" type="button">Export CSV</button></div>
           <div class="table-wrap"><table class="statement-table"><thead id="statementHead"></thead><tbody id="statementBody"></tbody></table></div>
@@ -882,12 +886,12 @@
       const nav=document.querySelector('.nav');
       nav.insertAdjacentHTML('beforeend',`<a href="#settings"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h8m4 0h6M3 17h3m4 0h11"/><circle cx="13" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span class="label"></span><span class="short"></span></a>`);
       nav.querySelectorAll('a').forEach((link,i)=>{
-        const title=['Overview','Wealth','Accounts','Statements','Review','Settings'][i];
+        const title=['Overview','Wealth','Accounts','Data Input','Review','Settings'][i];
         link.querySelectorAll('span').forEach(label=>label.textContent=title);
         link.setAttribute('aria-label',title);
       });
       byId('transactionSection').insertAdjacentHTML('afterbegin','<h1>Review</h1><div id="roundStatus" class="review-bar" hidden></div>');
-      byId('income-statement').insertAdjacentHTML('afterbegin','<h1>Statements</h1><div id="intake" hidden></div>');
+      byId('income-statement').insertAdjacentHTML('afterbegin','<h1>Data Input</h1><div id="intake" hidden></div>');
     } else {
       const picker=document.createElement('button');
       picker.id='displayCurrency';
@@ -1158,6 +1162,14 @@
       if(!complete) {
         for(const id of ['netKpi','healthNet','rateKpi','incomeKpi','spendKpi']) byId(id).textContent='–';
         for(const id of ['incomeDelta','spendDelta','netDelta','rateDelta']) byId(id).textContent=status;
+        const observed=rows.filter(r=>recordedRows.has(r));
+        const partial=totals(observed);
+        for(const [id,value] of [['income',partial.income],['spend',partial.spend]]) {
+          if(value!==0) {
+            byId(id+'Kpi').textContent=currency.format(value);
+            byId(id+'Delta').textContent='Partial · recorded only';
+          }
+        }
       }
       const balanceAccounts=selectedBanks();
       const endDay=range.end||lastDate, closing=totalBalanceAt(balanceAccounts,endDay), priorClosing=prior ? totalBalanceAt(balanceAccounts,prior.end) : null;
@@ -1457,12 +1469,14 @@
       // Account cards, styled like bank cards.
       const end=range.end||lastDate, shownAccounts=byId('accountFilter').value ? [byId('accountFilter').value] : accounts;
       byId('walletCards').innerHTML=shownAccounts.map((account,index)=>{
-        const items=statements.filter(row=>row.account===account), ok=items.filter(row=>row.reconciled).length, balance=balanceAt(account,end);
-        return `<button type="button" class="wallet ${index?'alt':''}" data-account="${esc(account)}"><span class="row"><span>Closing balance</span><span class="name">${esc(account)}</span></span><span class="row"><span class="chipmark"></span></span><span><strong>${balance===undefined||balance===null?'–':esc(currency.format(balance))}</strong><span class="row"><span>${balance==null?'No verified balance': 'As at '+esc(fmtDay(end))}</span><span class="check">${items.length?`${ok}/${items.length} reconciled`:'No statements'}</span></span></span></button>`;
+        const items=statements.filter(row=>row.account===account), ok=items.filter(row=>row.reconciled).length;
+        const ambiguous=new Set(items.map(s=>s.coverage_id??s.account_id)).size>1;
+        const {balance,label}=statementClose(ambiguous?[]:statementCoverage(items).items,end);
+        return `<button type="button" class="wallet ${index?'alt':''}" data-account="${esc(account)}" data-close="${esc(label)}"><span class="row"><span>Closing balance</span><span class="name">${esc(account)}</span></span><span class="row"><span class="chipmark"></span></span><span><strong>${esc(balance)}</strong><span class="row"><span>${esc(ambiguous?'See individual accounts':label)}</span><span class="check">${items.length?`${ok}/${items.length} reconciled`:'No statements'}</span></span></span></button>`;
       }).join('') || '<p class="empty-note">No accounts yet.</p>';
       byId('walletCards').querySelectorAll('.wallet').forEach(card=>card.addEventListener('click',()=>{
         const account=card.dataset.account;
-        openAccount(account,card.querySelector('strong').textContent);
+        openAccount(account,card.querySelector('strong').textContent,card.dataset.close);
       }));
 
       // Latest transactions.
@@ -1584,6 +1598,28 @@
         edges:(opened ? 'Opened '+fmtDay(opened) : 'Opening date unknown')+' · '+tail};
     }
 
+    function closingCurrency(r,broker) {
+      if(!r) return null;
+      if(broker) return r.currency;
+      if(r.currency===null || r.account_currency===null ||
+         (r.currency!==undefined && r.account_currency!==undefined && r.currency!==r.account_currency)) return null;
+      return r.account_currency??r.currency??(bankAUD(r)?'AUD':null);
+    }
+    function statementClose(items,end,broker=false) {
+      const sorted=items.filter(r=>r.statement_end<=end).sort((a,b)=>a.statement_end.localeCompare(b.statement_end));
+      const latest=sorted.at(-1), day=latest?.statement_end;
+      const code=closingCurrency(latest,broker);
+      const value=broker?latest?.closing_value:latest?.closing_balance;
+      const known=latest?.reconciled===true && sorted.at(-2)?.statement_end!==day &&
+        /^[A-Z]{3}$/.test(code||'') && Number.isFinite(value) &&
+        !(latest.currency && latest.account_currency && latest.currency!==latest.account_currency);
+      const native=known?moneyFormat(code,{currencyDisplay:'code'}).format(value):'Unknown';
+      const convert=known && code==='AUD' && displayCurrency!==code;
+      const balance=convert?currency.format(value):native;
+      const label=known?(day<end?'Last close':'Reconciled close')+' · '+fmtDay(day):'No verified close by '+fmtDay(end);
+      return {sorted,latest,day,code,known,native,convert,balance,label};
+    }
+
     function renderAccounts(range) {
       const start=range.start||firstDate, end=range.end||lastDate;
       const groups=new Map();
@@ -1612,19 +1648,10 @@
       const alerts=byId('coverageAlerts');
       function wallet(r,index) {
         const {account,items,broker,ok,warnings,gaps}=r;
-        const sorted=[...items].sort((a,b)=>a.statement_end.localeCompare(b.statement_end));
-        const latest=sorted.at(-1);
-        const verified=sorted.filter(x=>x.reconciled);
-        const lastCheck=verified.at(-1)?.statement_end;
-        const codeFor=x=>broker ? x?.currency : x?.account_currency ?? x?.currency ?? 'AUD';
-        const code=codeFor(latest);
+        const {sorted,day,known,code,native,convert,balance,label}=statementClose(items,end,broker);
+        const lastCheck=sorted.filter(x=>x.reconciled).at(-1)?.statement_end;
+        const codeFor=x=>closingCurrency(x,broker);
         const amount=x=>broker ? x.closing_value : x.closing_balance;
-        const uniqueEnd=sorted.length<2 || sorted.at(-2).statement_end!==r.end;
-        const known=latest?.reconciled && uniqueEnd && /^[A-Z]{3}$/.test(code||'') && Number.isFinite(amount(latest));
-        const value=known ? amount(latest) : null;
-        const native=known ? moneyFormat(code,{currencyDisplay:'code'}).format(value) : 'Unknown';
-        const convert=known && code==='AUD' && displayCurrency!==code;
-        const balance=convert ? currency.format(value) : native;
         const comparable=known && sorted.length>1 && !gaps.length && sorted.every((x,i)=>
           x.reconciled && codeFor(x)===code && Number.isFinite(amount(x)) &&
           (!i || (x.statement_start>=sorted[i-1].statement_end && x.statement_end>sorted[i-1].statement_end)));
@@ -1632,7 +1659,7 @@
         if (comparable) {
           const values=sorted.map(amount), low=Math.min(...values), span=Math.max(...values)-low;
           const start=Date.parse(sorted[0].statement_end);
-          const points=sorted.map((x,i)=>[3+90*(Date.parse(x.statement_end)-start)/(Date.parse(r.end)-start),
+          const points=sorted.map((x,i)=>[3+90*(Date.parse(x.statement_end)-start)/(Date.parse(day)-start),
             span ? 29-26*(values[i]-low)/span : 16]);
           trend=`<svg width="96" height="32" viewBox="0 0 96 32" role="img" aria-label="${values.length} statement closes, ${values.at(-1)>values[0]?'up':values.at(-1)<values[0]?'down':'unchanged'} overall"><polyline points="${points.join(' ')}" stroke="currentColor" stroke-width="2" fill="none"/>${points.map(([x,y])=>`<circle cx="${x}" cy="${y}" r="2.5" fill="currentColor"/>`).join('')}</svg>`;
         }
@@ -1652,8 +1679,8 @@
             <span class="row"><span class="name">${esc(account)}</span><span class="chipmark" aria-hidden="true"></span></span>
             <strong>${esc(balance)}</strong>
             ${convert?`<span class="row">${esc(native)}</span>`:''}
-            <span class="row"><span>${known?'Reconciled close':'Statement'} · ${esc(fmtDay(r.end)||'Unknown date')}</span>${trend}</span>
-            ${(!known || lastCheck!==r.end) && lastCheck?`<span class="row">Last reconciled · ${esc(fmtDay(lastCheck))}</span>`:''}
+            <span class="row"><span>${esc(label)}</span>${trend}</span>
+            ${(!known || lastCheck!==day) && lastCheck?`<span class="row">Last reconciled · ${esc(fmtDay(lastCheck))}</span>`:''}
             ${canOpen?'<span class="row">Transactions →</span>':''}
           </${tag}>
           <div class="coverage">
@@ -1672,7 +1699,7 @@
         '<p>No statement balances are available yet.</p>';
       alerts.querySelectorAll('[data-report]').forEach(button=>button.onclick=()=>{
         const report=reports[Number(button.dataset.report)];
-        openAccount(report.account,button.querySelector('strong').textContent,report.end?'Close · '+fmtDay(report.end):'Close');
+        openAccount(report.account,button.querySelector('strong').textContent,'Close · '+fmtDay(statementClose(report.items,end).day));
       });
       if (attention.length && nativeDashboard && window.canImportStatements) {
         const button=document.createElement('button');
@@ -1875,6 +1902,14 @@
     const sumBy = (rows, fn) => rows.reduce((t,row)=>addSource(t,fn(row)),0);
     const amountFor = mode => mode==='spend' ? spendValue : mode==='income' ? incomeValue : row=>Number(row.signed_amount||0);
 
+    if(nativeDashboard) {
+      const input=document.createElement('section');
+      input.id='portfolio-input';
+      input.className='page-section';
+      input.append(byId('brokerageCard'));
+      byId('income-statement').after(input);
+      document.querySelector('.nav').insertAdjacentHTML('beforeend','<a hidden href="#portfolio-input"><span class="label">Portfolio input</span></a>');
+    }
     const sectionLinks=[...document.querySelectorAll('.nav a')];
     const sections=sectionLinks.map(link=>byId(link.hash.slice(1)));
     const sectionName=index=>sectionLinks[index].querySelector('.label').textContent;
@@ -2328,6 +2363,47 @@
       byId('filtersSummary').textContent=chips.length ? String(chips.length) : '';
     }
 
+    function datedObservations(bankRows,brokerRows) {
+      const groups=new Map();
+      for(const [broker,rows] of [[true,brokerRows],[false,bankRows]]) {
+        for(const r of rows) {
+          const name=broker?r.account_label:r.account;
+          const code=closingCurrency(r,broker);
+          const key=JSON.stringify([broker,r.coverage_id??r.account_id??name,code]);
+          if(!groups.has(key)) groups.set(key,{name,code,broker,items:[]});
+          groups.get(key).items.push(r);
+        }
+      }
+      return [...groups.values()].map(group=>{
+        const {items}=statementCoverage(group.items);
+        const points=items.filter(r=>r.reconciled===true &&
+          items.filter(x=>x.statement_end===r.statement_end).length===1 &&
+          (!r.currency || !r.account_currency || r.currency===r.account_currency))
+          .map(r=>({day:r.statement_end,value:group.broker?r.closing_value:r.closing_balance}))
+          .filter(r=>Number.isFinite(r.value)).sort((a,b)=>a.day.localeCompare(b.day));
+        return {...group,points};
+      }).filter(g=>g.points.length && /^[A-Z]{3}$/.test(g.code||''));
+    }
+
+    function renderObservations() {
+      const host=byId('datedCloses');
+      const series=datedObservations(statements,netWorth.investmentStatements||[]);
+      host.hidden=!series.length;
+      host.innerHTML='<h2>Statement history</h2><p>Verified closing values in original currencies. Dates differ. Changes include deposits and withdrawals and do not measure investment returns.</p>'+
+        series.map(({name,code,points})=>{
+          const format=v=>moneyFormat(code,{currencyDisplay:'code'}).format(v);
+          const latest=points.at(-1), values=points.map(p=>p.value);
+          const low=Math.min(0,...values), high=Math.max(0,...values), span=high-low||1;
+          const y=v=>68-64*(v-low)/span;
+          const width=300/points.length;
+          const bars=points.map(({day,value},i)=>`<rect x="${(i+.1)*width}" y="${Math.min(y(0),y(value))}" width="${width*.8}" height="${Math.abs(y(value)-y(0))}" rx="2" fill="var(--series-ink)"><title>${day} · ${esc(format(value))}</title></rect>`).join('');
+          return `<h3>${esc(name)} · ${esc(format(latest.value))}</h3><p>Last close · ${latest.day}</p>
+            ${points.length>1?`<svg viewBox="0 0 300 72" width="100%" role="img" aria-label="${points.length} dated closes"><path d="M0 ${y(0)}H300" stroke="var(--ink-3)"/>${bars}</svg>
+            <details><summary>${points[0].day} – ${latest.day} · ${points.length} statements</summary>
+            ${points.map(p=>`<p>${p.day} · ${esc(format(p.value))}</p>`).join('')}</details>`:''}`;
+        }).join('');
+    }
+
     function renderStatementValuations() {
       const months=netWorth.months||[], latest=months.at(-1);
       const aud=months.filter(row=>row.hasAUD && row.complete===true);
@@ -2338,7 +2414,7 @@
       byId('netWorthHoldingsCard').hidden=!latest;
       byId('netWorthMethod').hidden=true;
       byId('netWorthTitle').textContent='Statement net worth ('+displayCurrency+')';
-      byId('netWorthNote').textContent='Latest bank balances and brokerage values from your imported statements.';
+      byId('netWorthNote').textContent=latest?.complete?'Verified statement total · '+latest.date:'Partial coverage · Dated values shown separately. No verified combined total.';
       byId('investmentStatementNote').textContent='Broker-reported closing values in the statement currency.';
       byId('holdingsNote').textContent='Latest available balance or positions for each account.';
       byId('holdingsDateLabel').textContent='Statement date';
@@ -2455,12 +2531,13 @@
 
     function drawAllocation(doc) {
       const host=byId('wealthAllocation');
+      byId('allocationInputs').replaceChildren();
       const rows=allocationRows(doc,netWorth.holdings||[]).sort((a,b)=>b.cents-a.cents);
       const aud=n=>'AUD '+(n/100).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2});
       const total=rows.reduce((s,r)=>s+(r.cents??0),0);
       const valid=total>0 && Number.isSafeInteger(total) && rows.every(r=>r.cents!==null && r.cents>=0);
       const pct=n=>(n/total*100).toFixed(2)+'%';
-      host.innerHTML='<h2>Current allocation</h2>';
+      host.innerHTML=doc?'<h2>Snapshot allocation</h2>':'<h2>Statement allocation</h2>';
       if(!rows.length) {
         host.insertAdjacentHTML('beforeend','<p>No itemised holdings. Scan a brokerage screenshot or import a statement with positions to see weights.</p>');
         return;
@@ -2479,7 +2556,15 @@
           <strong>${r.cents==null?'FX missing':aud(r.cents)} ${valid?' · '+pct(r.cents):''}</strong></div>`);
       }
       if(!valid) {
-        panel.textContent='Allocation unavailable. Check missing FX, short positions or non-positive holdings totals.';
+        panel.textContent='Combined allocation unavailable. Check missing FX, short positions or non-positive holdings totals.';
+        for(const code of new Set(rows.map(r=>r.code))) {
+          const group=rows.filter(r=>r.code===code);
+          const subtotal=group.reduce((sum,r)=>sum+r.native,0);
+          if(!(subtotal>0) || !group.every(r=>Number.isFinite(r.native)&&r.native>=0)) continue;
+          panel.insertAdjacentHTML('beforeend',`<h3>${esc(code)} · listed positions only</h3>`+
+            group.map(r=>`<div>${esc(r.symbol)} · ${(100*r.native/subtotal).toFixed(1)}%
+              <progress style="width:100%" max="1" value="${r.native/subtotal}"></progress></div>`).join(''));
+        }
         return;
       }
       panel.innerHTML=`<h3>${aud(total)} in listed positions</h3>
@@ -2490,6 +2575,7 @@
         <details><summary>Targets and hypothetical shocks</summary>
         <p>Set desired weights for the selected groups. Positive gaps indicate a shortfall. Shocks apply once to current AUD values with FX held fixed. Blank shocks mean unchanged.</p>
         <div id="allocationPlan"></div><p id="allocationResult"></p></details>`;
+      byId('allocationInputs').append(...panel.querySelectorAll('details'));
       let mode='exposure';
       const plans=new Map();
       for(const r of rows) {
@@ -2669,7 +2755,8 @@
       const current=byId('brokerageCurrent'), apply=byId('brokerageApply');
       // Never reuse desktop cashAccounts, which may contain brokerage cash.
       const {banks,skipped}=snapshotBanks(nativeDashboard&&!device?[]:netWorth.bankCandidates||statements);
-      const show=doc=>brokeragePreview(doc,banks)+(skipped.length?
+      const show=doc=>brokeragePreview(doc,banks.filter(b=>b.date===doc.as_of))+
+        (banks.some(b=>b.date!==doc.as_of)?'<p>Other statement dates excluded. See statement history for dated bank closes.</p>':'')+(skipped.length?
         '<p>Missing, conflicting or unverified bank balances excluded · '+esc(skipped.join(', '))+'</p>':'');
       const registered=new Map();
       for(const r of netWorth.investmentStatements||[]) {
@@ -2693,6 +2780,7 @@
         }
         drawAllocation(validDoc);
         if(state.active) byId('brokerageImport').open=false;
+        current.hidden=!state.active;
         current.innerHTML=state.active?html+
           state.active.matches.map(([name,target])=>'<p>'+esc(name)+' → '+esc(target)+'</p>').join(''):'';
         undo.hidden=!state.active;
@@ -2707,6 +2795,7 @@
           if(device) await nativeDashboard.postMessage({action:'brokerage',value:JSON.stringify(next)});
           state=next;
           refresh();
+          status.textContent=state.active?'Snapshot saved · View allocation in Wealth':'Snapshot removed';
         } catch { status.textContent='Could not save snapshot. Check device storage or file size.'; }
         finally { card.disabled=false; }
       }
@@ -2722,7 +2811,7 @@
       file.onchange=()=>{input.value='';clearPreview();};
       if(nativeDashboard) {
         const photos=byId('brokeragePhotos');
-        photos.hidden=false;
+        photos.hidden=true;
         const reviewPhoto=async action=>{
           photos.disabled=true;
           try {
@@ -2737,7 +2826,7 @@
           finally { photos.disabled=false; }
         };
         photos.onclick=()=>reviewPhoto('brokeragePhotos');
-        if(device && window.hasScanDraft) reviewPhoto('takeScan');
+        if(device && window.hasScanDraft) queueMicrotask(()=>reviewPhoto('takeScan'));
       }
       byId('brokerageReview').onclick=async()=>{
         clearPreview();
@@ -2792,6 +2881,7 @@
     setupBrokerage();
 
     function renderNetWorth() {
+      renderObservations();
       const statements = netWorth.investmentStatements || [];
       byId('investmentStatementCard').hidden = !statements.length;
       byId('investmentStatementBody').innerHTML = statements.map(row => `<tr><td>${esc(row.account_label)}</td><td>${esc(row.statement_start)} – ${esc(row.statement_end)}</td><td class="num">${esc(row.currency)} ${row.closing_value.toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td class="num">${integer.format(row.holding_count)}</td><td>${esc(row.checks.join(' · '))}</td></tr>`).join('');

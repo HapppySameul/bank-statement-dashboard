@@ -5,6 +5,7 @@ final class ScanDraftUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-CoverageFixture", "-ScanDraft" + state]
         app.launch()
+        app.buttons["Data Input"].tap()
         XCTAssertTrue(app.buttons["Scan holdings"].waitForExistence(timeout: 12))
         app.buttons["Scan holdings"].tap()
         XCTAssertTrue(app.buttons["AI help with this scan"].waitForExistence(timeout: 30))

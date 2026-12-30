@@ -85,8 +85,8 @@ extension RecapUITests {
     @MainActor
     func testRelocatedPickersAndEmptyState() {
         let app = XCUIApplication()
-        for (section, control) in [("", "Import PDFs"), ("Statements", "Import folder"),
-                                   ("Statements", "Import Desktop Dashboard"), ("Settings", "Import merchant rules")] {
+        for (section, control) in [("Data Input", "Import PDFs"), ("Data Input", "Import folder"),
+                                   ("Data Input", "Import Desktop Dashboard"), ("Settings", "Import merchant rules")] {
             app.launch()
             XCTAssertTrue(app.buttons["Explore sample"].waitForExistence(timeout: 8))
             XCTAssertFalse(app.buttons["Review"].isEnabled)

@@ -38,6 +38,7 @@ jobs:
           node-version: 22
       - run: npm install --no-save --ignore-scripts playwright@1.66.1
       - run: npx playwright install chromium --only-shell
+      - run: node ios/Tests/release_observations.cjs
       - run: PYTHONPATH=src python tests/web_browser.py
 
   swift:

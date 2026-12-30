@@ -66,7 +66,7 @@ console.log('Statement coverage and August aggregation passed');
     let selectedStatements=()=>[a,b].map(x=>({...x,account:'Bank',coverage_id:0}))
         .concat({...bridge,account:'Bank',coverage_id:1});
     const statementCoverage=coverage;
-    const render=eval(block('function renderAccounts','function renderQuality')+'renderAccounts');
+    const render=eval(block('function bankAUD','function observedFlow')+block('function closingCurrency','function renderQuality')+'renderAccounts');
     render({start:'2026-08-01',end:'2026-08-31'});
     assert.match(nodes.coverageAlerts.innerHTML,/2026-07-30 – 2026-08-27/);
     assert.equal(nodes.coverageReminder.hidden,false);
@@ -74,7 +74,7 @@ console.log('Statement coverage and August aggregation passed');
     nodes.coverageAlerts.button.onclick();
     assert.deepEqual(actions,[{action:'importStatements'}]);
     const cards=(rows,brokers=[])=>{
-        selectedStatements=()=>rows.map(x=>({account:'Bank',...x}));
+        selectedStatements=()=>rows.map(x=>({account:'Bank',account_currency:'AUD',...x}));
         netWorth.investmentStatements=brokers;
         render({start:'2026-01-01',end:'2026-12-31'});
         return nodes.coverageAlerts.innerHTML.replaceAll('\u00a0',' ');

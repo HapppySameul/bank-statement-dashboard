@@ -20,24 +20,26 @@ final class CoverageUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-CoverageFixture", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
         app.launch()
-        XCTAssertTrue(app.buttons["Import PDFs"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Open Data Input"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Explore sample"].exists)
+        app.buttons["Open Data Input"].tap()
+        XCTAssertTrue(app.buttons["Import PDFs"].waitForExistence(timeout: 10))
         let scan = app.buttons["Scan holdings"]
         XCTAssertTrue(scan.exists)
         if !scan.isHittable { app.swipeUp() }
         scan.tap()
         XCTAssertTrue(app.buttons["Choose screenshots"].waitForExistence(timeout: 30))
         app.buttons["Cancel"].tap()
-        XCTAssertTrue(app.webViews.buttons["Scan screenshots"].waitForExistence(timeout: 60))
-        app.buttons["Overview"].tap()
         XCTAssertTrue(app.buttons["Scan holdings"].waitForExistence(timeout: 10))
+        app.buttons["Overview"].tap()
+        XCTAssertTrue(app.buttons["Open Data Input"].waitForExistence(timeout: 10))
     }
 
     @MainActor func testAccountsGap() {
         let app = XCUIApplication()
         app.launchArguments = ["-CoverageFixture"]
         app.launch()
-        XCTAssertTrue(app.buttons["Import PDFs"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Open Data Input"].waitForExistence(timeout: 10))
         app.buttons["Explore sample"].tap()
         let accounts = app.buttons["Accounts"]
         XCTAssertTrue(accounts.waitForExistence(timeout: 30))
@@ -73,6 +75,10 @@ extension CoverageUITests {
         func item(_ label: String) -> XCUIElement {
             web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
         }
+        XCTAssertTrue(item("allocation").waitForExistence(timeout: 30))
+        XCTAssertFalse(item("Import brokerage snapshot").exists)
+        app.buttons["Data Input"].tap()
+        app.buttons["Snapshot JSON & allocation settings"].tap()
         let button = item("Import brokerage snapshot")
         XCTAssertTrue(button.waitForExistence(timeout: 10))
         for _ in 0..<8 where !button.isHittable { web.swipeUp() }
@@ -93,7 +99,7 @@ extension CoverageUITests {
         app.launch()
         app.buttons["Wealth"].tap()
         let web = app.webViews.firstMatch
-        XCTAssertTrue(web.buttons["Scan screenshots"].waitForExistence(timeout: 30))
+        XCTAssertTrue(web.staticTexts["Statement allocation"].waitForExistence(timeout: 30))
         app.buttons["Overview"].tap()
         XCTAssertTrue(app.buttons["Explore sample"].waitForExistence(timeout: 10))
         app.buttons["Explore sample"].tap()
@@ -117,12 +123,10 @@ extension CoverageUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-CoverageFixture"]
         app.launch()
-        app.buttons["Explore sample"].tap()
         XCTAssertTrue(app.buttons["Wealth"].waitForExistence(timeout: 30))
         app.buttons["Wealth"].tap()
-        let web = app.webViews.firstMatch
-        XCTAssertTrue(web.buttons["Scan screenshots"].waitForExistence(timeout: 30))
-        web.buttons["Scan screenshots"].tap()
+        app.buttons["Data Input"].tap()
+        app.buttons["Scan holdings"].tap()
         app.buttons["Choose screenshots"].tap()
         let picker = app.buttons["Photos"]
         _ = picker.waitForExistence(timeout: 12)
@@ -143,7 +147,7 @@ final class BankRecoveryUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["Imported"].waitForExistence(timeout: 25))
         app.buttons["Done"].tap()
-        app.buttons["Statements"].tap()
+        app.buttons["Data Input"].tap()
         app.buttons["Manage bank statements & backups"].tap()
         let period = app.buttons.matching(NSPredicate(format: "label CONTAINS '1234'")).firstMatch
         XCTAssertTrue(period.waitForExistence(timeout: 5))

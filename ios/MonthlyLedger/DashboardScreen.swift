@@ -21,6 +21,7 @@ struct DashboardScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var openHoldingsScan = false
     @State private var pendingScan: String?
+    @State private var scanRevision = 0
     @State private var isPickingFiles = false
     @State private var isPickingFolder = false
     @State private var recovery = false
@@ -48,6 +49,7 @@ struct DashboardScreen: View {
     private enum ReportPage: String {
         case overview, accounts
         case wealth = "net-worth"
+        case portfolioInput = "portfolio-input"
         case income = "income-statement"
         case transactions = "transactionSection"
     }
@@ -91,7 +93,7 @@ struct DashboardScreen: View {
         if source == .desktop { return .desktop }
         if store.sample != nil { return .sample }
         if store.isImporting { return .importing }
-        return store.hasStatements || page == .wealth ? .device(store.ledgerRevision) : .empty
+        return store.hasStatements || page == .wealth || page == .portfolioInput ? .device(store.ledgerRevision) : .empty
     }
 
     @ViewBuilder
@@ -129,11 +131,6 @@ struct DashboardScreen: View {
                 Button { showingCurrency = true } label: {
                     Label("Display currency · " + activeCode, systemImage: "globe")
                 }
-                if !usdDates.isEmpty {
-                    Button { isEditingRates = true } label: {
-                        Label("USD Exchange Rates", systemImage: "arrow.left.arrow.right")
-                    }
-                }
                 if store.sample != nil {
                     Button("Exit sample") {
                         store.hideSample()
@@ -166,7 +163,24 @@ struct DashboardScreen: View {
 
     private var statements: some View {
         List {
-            Section("Import") { importActions }
+            Section("Statements") { importActions }
+            Section("Portfolio") {
+                if store.sample == nil && source == .device {
+                    Button { openHoldingsScan = true } label: {
+                        Label("Scan holdings", systemImage: "viewfinder")
+                    }.disabled(store.isImporting || store.storageError != nil || store.dashboardStorageError != nil)
+                    Text("Choose screenshots or enter holdings manually. Review figures before saving.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Button { select(.portfolioInput) } label: {
+                    Label("Snapshot JSON & allocation settings", systemImage: "slider.horizontal.3")
+                }
+                if !usdDates.isEmpty {
+                    Button { isEditingRates = true } label: {
+                        Label("USD Exchange Rates", systemImage: "arrow.left.arrow.right")
+                    }
+                }
+            }
             if store.sample == nil {
                 Button("Manage bank statements & backups") { recovery = true }
             }
@@ -203,8 +217,8 @@ struct DashboardScreen: View {
             destination("Accounts", "building.columns.fill", panel == nil && page == .accounts) {
                 select(.accounts)
             }.disabled(report?.key != reportKey)
-            destination("Statements", "doc.on.doc.fill",
-                        panel == .statements || (panel == nil && [.income, .transactions].contains(page))) {
+            destination("Data Input", "doc.on.doc.fill",
+                        panel == .statements || (panel == nil && [.income, .transactions, .portfolioInput].contains(page))) {
                 panel = .statements
             }
             destination("Review", "checklist", categorising) {
@@ -247,18 +261,8 @@ struct DashboardScreen: View {
                         .font(.title.bold())
                         .accessibilityAddTraits(.isHeader)
                     Text("Import statements or scan brokerage screenshots to get started.")
-                    Button("Import PDFs") { isPickingFiles = true }
+                    Button("Open Data Input") { panel = .statements }
                         .buttonStyle(.borderedProminent)
-                        .disabled(store.isImporting || store.storageError != nil)
-                    Button {
-                        openHoldingsScan = true
-                    } label: {
-                        Label("Scan holdings", systemImage: "viewfinder")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(store.isImporting || store.storageError != nil || store.dashboardStorageError != nil)
-                    Text("Screenshots are read on this device. Edit and review the figures before saving.")
-                        .font(.footnote).foregroundStyle(.secondary)
                     Button("Explore sample") { store.showSample() }
                 }
                 .multilineTextAlignment(.center)
@@ -277,7 +281,7 @@ struct DashboardScreen: View {
                                  guard store.sample == nil else { throw DashboardError.invalidExport }
                                  return try store.updateBrokerageOverlay(value)
                              },
-                             pickStatements: report.isDesktop || store.sample != nil ? nil : { isPickingFiles = true }) { ids, category, merchant, future in
+                             pickStatements: report.isDesktop || store.sample != nil ? nil : { panel = .statements }) { ids, category, merchant, future in
                 if store.sample != nil && !report.isDesktop {
                     if ids.count > 1 {
                         return try sampleEdits.reviewExpenses(category, ids: ids, in: report.payload)
@@ -289,6 +293,7 @@ struct DashboardScreen: View {
                                                        desktop: report.isDesktop, merchant: merchant, future: future)
             }
             .id(source)
+            .id(scanRevision)
 
         } else if problem != nil {
             ContentUnavailableView("Dashboard unavailable", systemImage: "chart.bar.xaxis",
@@ -325,12 +330,6 @@ struct DashboardScreen: View {
                         .font(.footnote)
                         .padding()
                 }
-                if panel == nil && page == .overview && store.hasStatements && store.sample == nil && source == .device {
-                    Button { isPickingFiles = true } label: {
-                        Label("Import PDFs", systemImage: "doc.badge.plus").frame(maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent).padding(.horizontal)
-                    .disabled(store.isImporting || store.storageError != nil)
-                }
                 ZStack {
                     if panel == nil || reportKey != .empty {
                         dashboard
@@ -340,7 +339,7 @@ struct DashboardScreen: View {
                     }
                     if let panel {
                         VStack(spacing: 0) {
-                            Text(panel == .settings ? "Settings" : "Statements")
+                            Text(panel == .settings ? "Settings" : "Data Input")
                                 .font(.largeTitle.bold())
                                 .accessibilityAddTraits(.isHeader)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -386,7 +385,7 @@ struct DashboardScreen: View {
                 }
                 // Avoid rebuilding the web report for each PDF in a batch.
                 if reportKey == .importing { return }
-                if page != .wealth { page = .overview }
+                if page != .wealth && page != .portfolioInput { page = .overview }
                 report = nil
                 if reportKey != .empty { await load(source) }
             }
@@ -411,7 +410,12 @@ struct DashboardScreen: View {
                 case .failure(let error): store.reportPickerFailure(error)
                 }
             }
-            .sheet(isPresented: $openHoldingsScan, onDismiss: { select(.wealth) }) {
+            .sheet(isPresented: $openHoldingsScan, onDismiss: {
+                if pendingScan != nil {
+                    scanRevision += 1
+                    select(.portfolioInput)
+                }
+            }) {
                 BrokeragePhotos { json in
                     pendingScan = json
                     openHoldingsScan = false

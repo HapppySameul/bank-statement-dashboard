@@ -111,6 +111,13 @@ def test_local_snapshot(tmp_path):
       const current=()=>el('Current').textContent;
       check(current().includes('Brokerage only') && current().includes('AUD 15.02') &&
         current().includes('Existing → Demo') && !current().includes('999'),'file and replacement');
+      const saved=current();
+      for(const section of ['net-worth','accounts','overview','income-statement','net-worth']) {
+        window.selectLedgerPage(section);
+        check(current()===saved,'snapshot changed on navigation');
+      }
+      check(!document.querySelector('#net-worth input,#net-worth textarea,#net-worth #brokerageCard'),'Wealth input leak');
+      check(document.querySelector('#income-statement #brokerageCard'),'missing Data Input');
       const missing={...account,holdings:null,reported_market_value:8.01};
       check(brokeragePreview({...doc,accounts:[missing]},[]).includes('Captured positions unknown · Residual 0.00'),'unknown positions');
       const fields=document.querySelectorAll('#allocationPlan input');

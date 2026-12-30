@@ -32,11 +32,11 @@ const {chromium}=require('playwright');
   const tab=name=>click('.nav a[aria-label="'+name+'"]');
   await p.goto(url);
   assert.deepEqual(await p.locator('.nav a').evaluateAll(links=>links.map(a=>a.ariaLabel)),
-    ['Overview','Wealth','Accounts','Statements','Review','Settings']);
+    ['Overview','Wealth','Accounts','Data Input','Review','Settings']);
   assert.equal(await p.locator('link[rel=icon]').count(),1);
   for(const width of [320,390,768,1280]) {
     await p.setViewportSize({width,height:840});
-    for(const name of ['Wealth','Accounts','Statements','Settings','Review','Overview']) {
+    for(const name of ['Wealth','Accounts','Data Input','Settings','Review','Overview']) {
       await tab(name);
       await p.waitForFunction(name=>document.querySelector('.nav a.active')?.ariaLabel===name,name);
       await p.waitForTimeout(370);
@@ -304,7 +304,7 @@ const {chromium}=require('playwright');
   await p.waitForFunction(()=>webEditor);
   assert.equal(await p.evaluate(()=>transactions.filter(r=>r.category==='Travel').length),1);
   assert.equal(await snapshot(),original);
-  await tab('Statements');
+  await tab('Data Input');
   await p.setInputFiles('#pdfFiles',process.argv[4]+'/test.pdf');
   await click('#importSelected');
   await p.waitForFunction(()=>document.querySelector('#importState')?.textContent.includes('1 transactions added'));

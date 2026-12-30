@@ -214,7 +214,7 @@ final class MonthlyReviewUITests: XCTestCase {
         app.buttons["Done"].tap()
         app.buttons["Exit sample"].tap()
         XCTAssertTrue(sample.waitForExistence(timeout: 5))
-        app.buttons["Statements"].tap()
+        app.buttons["Data Input"].tap()
         XCTAssertTrue(app.buttons["Import folder"].exists)
         XCTAssertTrue(app.buttons["Import Desktop Dashboard"].exists)
         XCTAssertTrue(app.buttons["Import results"].exists)
@@ -263,7 +263,7 @@ final class MonthlyReviewUITests: XCTestCase {
         web.buttons["Close"].firstMatch.tap()
 
         XCTAssertTrue(web.staticTexts["Category breakdown"].waitForExistence(timeout: 5))
-        app.buttons["Statements"].tap()
+        app.buttons["Data Input"].tap()
         app.buttons["Income statement"].tap()
         XCTAssertTrue(web.staticTexts["Income statement"].waitForExistence(timeout: 5))
         app.buttons["Overview"].tap()
@@ -279,7 +279,7 @@ final class MonthlyReviewUITests: XCTestCase {
         guard app.staticTexts["Bank Statement Dashboard"].waitForExistence(timeout: 20) else {
             return XCTFail("The dashboard title did not appear.")
         }
-        for name in ["Overview", "Accounts", "Statements", "Review", "Settings"] {
+        for name in ["Overview", "Accounts", "Data Input", "Review", "Settings"] {
             XCTAssertTrue(app.buttons[name].isHittable)
         }
         XCTAssertFalse(app.buttons["More"].exists)
@@ -305,7 +305,7 @@ final class MonthlyReviewUITests: XCTestCase {
         preview.lifetime = .keepAlways
         add(preview)
 
-        app.buttons["Statements"].tap()
+        app.buttons["Data Input"].tap()
         let history = app.buttons["Transactions"]
         XCTAssertTrue(history.exists)
         history.tap()
