@@ -15,7 +15,7 @@ if (( $# == 0 )); then
   node ios/Tests/release_observations.cjs --local
   node ios/Tests/display_currency.cjs
   node ios/Tests/wealth.cjs
-  set -- CoverageUITests/testReleaseNavigationAndBalances CoverageUITests/testPartialMonthSelection \
+  set -- CoverageUITests/testOverviewChoices CoverageUITests/testReleaseNavigationAndBalances CoverageUITests/testPartialMonthSelection \
     MonthlyReviewUITests/testOverviewMonthPreviewAndNavigation CoverageUITests/testAccountsGap \
     CoverageUITests/testWealthTimeline CoverageUITests/testInvestmentDashboard \
     CoverageUITests/testManualHolding CoverageUITests/testFirstRunPortfolio \

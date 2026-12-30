@@ -219,6 +219,16 @@
     .history-head { display:flex; justify-content:space-between; font-size:.8rem; color:var(--ink-3); padding-bottom:6px; border-bottom:1px solid var(--line); margin-bottom:4px; }
 
     /* Filters (opened from the top bar) */
+    .card[hidden] { display:none !important; }
+    .choice-dialog { width:min(92vw,390px); max-height:80dvh; padding:18px; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:18px; }
+    .choice-dialog[open] { display:flex; flex-direction:column; gap:10px; }
+    .choice-dialog::backdrop { background:#09192080; }
+    .choice-dialog div { display:flex; gap:8px; align-items:center; }
+    .choice-dialog button { min-height:44px; flex:1; }
+    .choice-dialog section { overflow:auto; overscroll-behavior:contain; }
+    .choice-dialog label { display:flex; gap:12px; align-items:center; min-height:46px; margin:0; border-bottom:1px solid var(--line); color:inherit; font-size:1rem; cursor:pointer; overflow-wrap:anywhere; }
+    .choice-dialog input { width:21px; height:21px; flex:none; }
+    .filters .choice { width:100%; min-height:44px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .filters { display:none; grid-template-columns:repeat(5,minmax(130px,1fr)) auto; gap:12px; margin-bottom:18px; align-items:end; padding:18px 20px; }
     .filters.open { display:grid; }
     .filters input, .filters select, .filters button { height:42px; }
@@ -627,8 +637,8 @@
       <section id="filterPanel" class="card filters" aria-label="Dashboard filters">
         <div><label for="startDate">From</label><input id="startDate" type="date"></div>
         <div><label for="endDate">To</label><input id="endDate" type="date"></div>
-        <div><label for="accountFilter">Account</label><select id="accountFilter"><option value="">All accounts</option></select></div>
-        <div><label for="categoryFilter">Category</label><select id="categoryFilter"><option value="">All categories</option></select></div>
+        <div><label aria-hidden="true">Account</label><button type="button" class="secondary choice" aria-haspopup="dialog" id="accountFilter"></button></div>
+        <div><label aria-hidden="true">Category</label><button type="button" class="secondary choice" aria-haspopup="dialog" id="categoryFilter"></button></div>
         <div><label for="kindFilter">Transaction type</label><select id="kindFilter"><option value="">All types</option></select></div>
         <button id="resetFilters" class="secondary" type="button">Reset</button>
       </section>
@@ -1007,22 +1017,69 @@
       return name && name!=='Bank transfer' ? name : 'Unidentified account';
     }
 
+    // Store a snapshot-compatible value on the trigger. Empty string follows all
+    // options, while an explicit empty array matches nothing.
+    function choiceFilter(id,title,options) {
+      const trigger=byId(id), dialog=document.createElement('dialog');
+      dialog.className='choice-dialog';
+      dialog.setAttribute('aria-label',title);
+      dialog.innerHTML=`<div><h2>${esc(title)}</h2><output></output></div>
+        <div><button class="secondary">Select all</button><button class="secondary">Clear all</button></div>
+        <section>${options.map(name=>`<label><input type="checkbox">${esc(name)}</label>`).join('')}</section>
+        <div><button class="secondary">Cancel</button><button class="primary">Apply</button></div>`;
+      document.body.append(dialog);
+      const boxes=[...dialog.querySelectorAll('input')];
+      const [all,none,cancel,apply]=dialog.querySelectorAll('button');
+      const checked=()=>options.filter((_,i)=>boxes[i].checked);
+      const count=()=>dialog.querySelector('output').textContent=checked().length+' of '+options.length;
+      function mark(test) {
+        boxes.forEach((box,i)=>box.checked=test(options[i]));
+        count();
+      }
+      trigger.onclick=()=>{
+        const selected=new Set(trigger.value?JSON.parse(trigger.value):options);
+        mark(name=>selected.has(name));
+        dialog.showModal();
+        dialog.querySelector('section').scrollTop=0;
+      };
+      dialog.onchange=count;
+      all.onclick=()=>mark(()=>true);
+      none.onclick=()=>mark(()=>false);
+      cancel.onclick=()=>dialog.close();
+      apply.onclick=()=>{
+        const values=checked();
+        trigger.value=values.length===options.length?'':JSON.stringify(values);
+        dialog.close();
+        trigger.dispatchEvent(new Event('change'));
+      };
+      return ()=>{
+        const values=trigger.value?JSON.parse(trigger.value):options;
+        const summary=!values.length?'None':!trigger.value?'All ('+options.length+')':
+          values.length===1?values[0]:values.length+' of '+options.length;
+        trigger.textContent=summary;
+        trigger.setAttribute('aria-label',title+' · '+summary);
+        return trigger.value?[id,title+' · '+summary]:null;
+      };
+    }
+    const choiceSummaries=[];
     function populateFilters() {
       byId('startDate').value=firstDate; byId('endDate').value=lastDate;
-      accounts.forEach(value => byId('accountFilter').insertAdjacentHTML('beforeend', `<option value="${esc(value)}">${esc(value)}</option>`));
-      categoryOptions.forEach(value => byId('categoryFilter').insertAdjacentHTML('beforeend', `<option value="${esc(value)}">${esc(value)}</option>`));
+      choiceSummaries.push(choiceFilter('accountFilter','Accounts',accounts),
+        choiceFilter('categoryFilter','Categories',[...new Set([...categoryOptions,...transactions.map(r=>r.category||'Uncategorised')])].sort()));
       [...new Set(transactions.map(row => row.kind).filter(Boolean))].sort().forEach(value => byId('kindFilter').insertAdjacentHTML('beforeend', `<option value="${esc(value)}">${esc(value.replaceAll('_',' '))}</option>`));
     }
 
     function filteredRows(range=currentRange()) {
-      const account=byId('accountFilter').value, category=byId('categoryFilter').value, kind=byId('kindFilter').value, query=byId('searchFilter').value.trim().toLowerCase();
-      return transactions.filter(row => (!selection || selection.rows.has(row)) && (!range.start || row.date>=range.start) && (!range.end || row.date<=range.end) && (!account || row.account===account) && (!category || row.category===category) && (!kind || row.kind===kind) && (!query || `${row.merchant} ${row.raw_description}`.toLowerCase().includes(query)));
+      const banks=byId('accountFilter').value?new Set(selectedBanks()):null, raw=byId('categoryFilter').value;
+      const categories=raw?new Set(JSON.parse(raw)):null, kind=byId('kindFilter').value, query=byId('searchFilter').value.trim().toLowerCase();
+      return transactions.filter(row => (!selection || selection.rows.has(row)) && (!range.start || row.date>=range.start) && (!range.end || row.date<=range.end) && (!banks || banks.has(row.account)) && (!categories || categories.has(row.category||'Uncategorised')) && (!kind || row.kind===kind) && (!query || `${row.merchant} ${row.raw_description}`.toLowerCase().includes(query)));
     }
-    function selectedStatements() { const account=byId('accountFilter').value; return statements.filter(row => !account || row.account===account); }
+    function selectedStatements() { const banks=new Set(selectedBanks()); return statements.filter(row=>banks.has(row.account)); }
 
     // Daily running balance per account, rebuilt from each statement's opening
     // balance plus its own transactions, so it is independent of the filters.
-    const selectedBanks=()=>byId('accountFilter').value ? [byId('accountFilter').value] : accounts;
+    const selectedBanks=()=>byId('accountFilter').value ? JSON.parse(byId('accountFilter').value) : accounts;
+    const netLabel=()=>byId('categoryFilter').value?'Filtered net':'Net savings';
     // Older desktop account_details exports omit both currency keys only for AUD.
     function bankAUD(s) {
       if([s.currency,s.account_currency].some(c=>c!==undefined && c!=='AUD')) return false;
@@ -1154,6 +1211,7 @@
       byId('netKpi').textContent=currency.format(now.net); byId('netDelta').innerHTML=deltaText(now.net, before?.net, true);
       byId('rateKpi').textContent=now.rate===null ? '–' : `${(now.rate*100).toFixed(1)}%`; byId('rateDelta').innerHTML=now.rate===null ? 'No income in this period' : deltaText(now.rate, before?.rate ?? null, true, true);
       byId('healthNet').textContent=currency.format(now.net); byId('healthNet').style.color=now.net<-0.005 ? 'var(--bad)' : '';
+      byId('rateGauge').closest('.card').hidden=!!byId('categoryFilter').value;
       renderGauge(complete?now.rate:null);
       if(!complete) {
         for(const id of ['netKpi','healthNet','rateKpi','incomeKpi','spendKpi']) byId(id).textContent='–';
@@ -1192,7 +1250,7 @@
         : `<i class="fill stripes" style="flex:0 0 ${fillWidth.toFixed(1)}%"></i><i class="rest"></i>`;
       byId('spendMeterSpent').textContent=`${currency.format(now.spend)} out`;
       byId('spendMeterIncome').textContent=`${currency.format(now.income)} in`;
-      byId('spendMeterNote').textContent=share===null ? (now.spend>0.005 ? 'No money in this period' : 'No activity in this period') : over ? `Spending is ${currency.format(now.spend-now.income)} more than money in` : `You spent ${(share*100).toFixed(0)}% of what came in`;
+      byId('spendMeterNote').textContent=byId('categoryFilter').value?'Selected categories only':share===null ? (now.spend>0.005 ? 'No money in this period' : 'No activity in this period') : over ? `Spending is ${currency.format(now.spend-now.income)} more than money in` : `You spent ${(share*100).toFixed(0)}% of what came in`;
     }
     // Segmented half-circle gauge for the savings rate.
     function renderGauge(rate) {
@@ -1342,22 +1400,24 @@
       flowPoints=monthlyFlows(months,recorded);
       const complete=flowPoints.map(p=>p.complete);
       const excluded=rows.length-recorded.length;
-      byId('flowCoverage').textContent=complete.every(Boolean) && !excluded?'':
+      byId('flowCoverage').textContent=(!selectedBanks().length?'No accounts selected.':
+        byId('categoryFilter').value?'Categories filter activity only. Bank balances include all categories. ':'')+
+        (!selectedBanks().length || complete.every(Boolean) && !excluded?'':
         'Partial coverage · Dotted line and diamonds show recorded net only. Overlaps can double-count activity. Savings require complete months.'+
-        (excluded?' '+excluded+' unverified or possibly duplicated rows excluded from bars.':'');
+        (excluded?' '+excluded+' unverified or possibly duplicated rows excluded from bars.':''));
       resetCashflowPreview();
       plot('cashflowChart',[
         {name:'Money in',x:months,y:flowPoints.map(p=>p.moneyIn),customdata:months,type:'bar',marker:{color:lime,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money in</extra>'},
         {name:'Money out',x:months,y:flowPoints.map(p=>p.moneyOut),customdata:months,type:'bar',marker:{color:orange,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money out</extra>'},
         {name:'Recorded net · partial',x:months,y:flowPoints.map((p,i)=>!p.complete || complete[i-1]===false || complete[i+1]===false?p.net:null),
           type:'scatter',mode:'lines+markers',line:{color:t.line,width:1.5,dash:'dot'},marker:{symbol:'diamond',size:flowPoints.map(p=>p.complete?0:7),color:t.line}},
-        {name:'Net savings',x:months,y:flowPoints.map(p=>p.complete?p.net:null),customdata:months,type:'scatter',mode:'lines+markers',line:{color:t.line,width:1.5},marker:{size:7,color:t.panel,line:{color:t.line,width:2}},hovertemplate:'%{y:$,.2f}<extra>Net</extra>'}
+        {name:netLabel(),x:months,y:flowPoints.map(p=>p.complete?p.net:null),customdata:months,type:'scatter',mode:'lines+markers',line:{color:t.line,width:1.5},marker:{size:7,color:t.panel,line:{color:t.line,width:2}},hovertemplate:'%{y:$,.2f}<extra>Net</extra>'}
       ], baseLayout('',{margin:{l:44,r:8,t:10,b:30},barmode:'group',bargap:.28,bargroupgap:.08,hovermode:false,xaxis:{gridcolor:t.panel,type:'date',tickformat:'%b',dtick:'M1',hoverformat:'%B %Y'},yaxis:{gridcolor:t.grid,griddash:'dot',tickprefix:'$',tickformat:'~s',zeroline:true,zerolinecolor:t.line2}}), plotConfig);
 
       // Category share
-      const categories=Object.entries(groupSum(spendRows(rows),row=>row.category,spendValue)).filter(x=>x[1]>0.005).sort((a,b)=>a[1]-b[1]);
+      const categories=Object.entries(groupSum(spendRows(rows),row=>row.category,spendValue)).filter(x=>Math.abs(x[1])>0.005).sort((a,b)=>a[1]-b[1]);
       const spendTotal=categories.reduce((t,x)=>addSource(t,x[1]),0);
-      plot('categoryChart',[{x:categories.map(x=>x[1]),y:categories.map(x=>x[0]),type:'bar',orientation:'h',marker:{color:categories.map(x=>categoryColor(x[0])),pattern:stripes(t)},text:categories.map(x=>spendTotal?`${(x[1]/spendTotal*100).toFixed(0)}%`:''),textposition:'outside',cliponaxis:false,textfont:{color:t.ink2},hovertemplate:'%{y}<br>%{x:$,.2f}<extra></extra>'}],baseLayout('',{margin:{l:140,r:44,t:10,b:36},xaxis:{tickprefix:'$',gridcolor:t.grid,griddash:'dot',tickformat:'~s'},yaxis:{gridcolor:t.panel,automargin:true,tickfont:{color:t.ink2}}}),plotConfig);
+      plot('categoryChart',[{x:categories.map(x=>x[1]),y:categories.map(x=>x[0]),type:'bar',orientation:'h',marker:{color:categories.map(x=>categoryColor(x[0])),pattern:stripes(t)},text:categories.map(x=>categories[0][1]<0?currency.format(x[1]):spendTotal?`${(x[1]/spendTotal*100).toFixed(0)}%`:''),textposition:'outside',cliponaxis:false,textfont:{color:t.ink2},hovertemplate:'%{y}<br>%{x:$,.2f}<extra></extra>'}],baseLayout('',{margin:{l:140,r:44,t:10,b:36},xaxis:{tickprefix:'$',gridcolor:t.grid,griddash:'dot',tickformat:'~s'},yaxis:{gridcolor:t.panel,automargin:true,tickfont:{color:t.ink2}}}),plotConfig);
 
       // Category trend (top five categories + other)
       const trendRows=spendRows(rows), groups=[...topCategories, 'Other'];
@@ -1401,11 +1461,11 @@
         `<tr class="group"><td colspan="${width}">Spending</td></tr>`,
         ...(Object.keys(spendLines).length ? sortLines(spendLines).map(entry=>lineRow(entry,true)) : [`<tr><td class="indent" colspan="${width}">No spending in this period</td></tr>`]),
         `<tr class="subtotal"><td>Total spending</td>${cells(spendTotal,'spend|')}</tr>`,
-        `<tr class="grand"><td>Net savings</td>${cells(net,'net|')}</tr>`,
-        `<tr class="ratio"><td>Savings rate</td>${months.map(m=>`<td class="num drill" data-drill="net|" data-month="${m}">${monthCoverage(m)!=='Verified complete'||rate[m]===null?'–':`${(rate[m]*100).toFixed(1)}%`}</td>`).join('')}<td class="num total drill" data-drill="net|" data-month="">${totalRate===null?'–':`${(totalRate*100).toFixed(1)}%`}</td><td class="num"></td></tr>`
+        `<tr class="grand"><td>${netLabel()}</td>${cells(net,'net|')}</tr>`,
+        byId('categoryFilter').value?'':`<tr class="ratio"><td>Savings rate</td>${months.map(m=>`<td class="num drill" data-drill="net|" data-month="${m}">${monthCoverage(m)!=='Verified complete'||rate[m]===null?'–':`${(rate[m]*100).toFixed(1)}%`}</td>`).join('')}<td class="num total drill" data-drill="net|" data-month="">${totalRate===null?'–':`${(totalRate*100).toFixed(1)}%`}</td><td class="num"></td></tr>`
       ];
       byId('statementBody').innerHTML=body.join('');
-      lastStatement={months, sections:[['Income',sortLines(incomeLines)],['Total income',[['',incomeTotal]]],['Spending',sortLines(spendLines)],['Total spending',[['',spendTotal]]],['Net savings',[['',net]]]], rowTotal, count};
+      lastStatement={months, sections:[['Income',sortLines(incomeLines)],['Total income',[['',incomeTotal]]],['Spending',sortLines(spendLines)],['Total spending',[['',spendTotal]]],[netLabel(),[['',net]]]], rowTotal, count};
     }
 
     function renderCategoryTable(rows, priorRows, range) {
@@ -1441,12 +1501,13 @@
     const avatar = (name, color) => `<span class="avatar" style="background:${color}" aria-hidden="true">${esc(initials(name))}</span>`;
     function renderOverviewCards(rows, priorRows, recurring, range) {
       // Cost analysis: the biggest categories in the period plus everything else.
-      const spend=spendRows(rows), byCategory=Object.entries(groupSum(spend,row=>row.category||'Uncategorised',spendValue)).filter(x=>x[1]>0.005).sort((a,b)=>b[1]-a[1]);
-      const total=byCategory.reduce((t,x)=>addSource(t,x[1]),0), shown=byCategory.slice(0,6), rest=byCategory.slice(6), restTotal=rest.reduce((t,x)=>addSource(t,x[1]),0);
+      const spend=spendRows(rows), byCategory=Object.entries(groupSum(spend,row=>row.category||'Uncategorised',spendValue)).filter(x=>Math.abs(x[1])>0.005).sort((a,b)=>b[1]-a[1]);
+      const total=byCategory.reduce((t,x)=>addSource(t,x[1]),0), hasRefunds=byCategory.some(x=>x[1]<0), shown=hasRefunds?byCategory:byCategory.slice(0,6), rest=byCategory.slice(shown.length), restTotal=rest.reduce((t,x)=>addSource(t,x[1]),0);
       const parts=shown.map(([category,value])=>({category,value,color:categoryColor(category)})).concat(restTotal>0.005?[{category:'Other',value:restTotal,color:cssVar('--series-other'),other:rest.map(x=>x[0])}]:[]);
       byId('costTotal').textContent=currency.format(total);
-      byId('costSegments').innerHTML=parts.length ? parts.map(part=>`<i class="stripes" style="flex:${Math.max(part.value/total,.02).toFixed(4)} 1 0;background-color:${part.color}" title="${esc(part.category)}"></i>`).join('') : '<i style="flex:1;background:var(--panel-alt)"></i>';
-      byId('costList').innerHTML=parts.map((part,index)=>`<button type="button" class="cost-row" data-index="${index}"><i style="background:${part.color}"></i><span>${esc(part.category)}</span><b>${(part.value/total*100).toFixed(0)}%</b></button>`).join('') || '<p class="empty-note">No spending in this period.</p>';
+      byId('costSegments').hidden=hasRefunds;
+      byId('costSegments').innerHTML=hasRefunds?'':parts.length ? parts.map(part=>`<i class="stripes" style="flex:${Math.max(part.value/total,.02).toFixed(4)} 1 0;background-color:${part.color}" title="${esc(part.category)}"></i>`).join('') : '<i style="flex:1;background:var(--panel-alt)"></i>';
+      byId('costList').innerHTML=parts.map((part,index)=>`<button type="button" class="cost-row" data-index="${index}"><i style="background:${part.color}"></i><span>${esc(part.category)}</span><b>${hasRefunds?esc(currency.format(part.value)):(part.value/total*100).toFixed(0)+'%'}</b></button>`).join('') || '<p class="empty-note">No spending in this period.</p>';
       byId('costList').querySelectorAll('.cost-row').forEach(button=>button.addEventListener('click',()=>{
         const part=parts[Number(button.dataset.index)];
         if (part.other) openSheet({title:'Other categories', subtitle:'Selected period', rows:spend.filter(row=>part.other.includes(row.category||'Uncategorised')), mode:'spend'});
@@ -1471,9 +1532,9 @@
         const move=moves[0];
         if (move && Math.abs(move[1])>1) tips.push(`<strong>${esc(move[0])}</strong> is ${move[1]>0?'up':'down'} ${currency.format(Math.abs(move[1]))} (${Math.abs(move[1]/move[2]*100).toFixed(0)}%) on the prior period.`);
       }
-      if (byCategory[0] && total>0) tips.push(`<strong>${esc(byCategory[0][0])}</strong> is your biggest cost at ${(byCategory[0][1]/total*100).toFixed(0)}% of spending.`);
+      if (!hasRefunds && byCategory[0] && total>0) tips.push(`<strong>${esc(byCategory[0][0])}</strong> is your biggest cost at ${(byCategory[0][1]/total*100).toFixed(0)}% of spending.`);
       if (recurring.fixedTotal>0.005) tips.push(`Fixed recurring payments come to about <strong>${currency.format(recurring.fixedTotal)}</strong> a month.`);
-      if (now.rate!==null && before?.rate!==null && before?.rate!==undefined) tips.push(`You saved <strong>${(now.rate*100).toFixed(0)}%</strong> of money in, ${now.rate>=before.rate?'up':'down'} from ${(before.rate*100).toFixed(0)}% in the prior period.`);
+      if (!byId('categoryFilter').value && now.rate!==null && before?.rate!==null && before?.rate!==undefined) tips.push(`You saved <strong>${(now.rate*100).toFixed(0)}%</strong> of money in, ${now.rate>=before.rate?'up':'down'} from ${(before.rate*100).toFixed(0)}% in the prior period.`);
       const review=rows.filter(row=>row.review_status==='review').length;
       if (review) tips.push(`<strong>${integer.format(review)}</strong> transaction${review===1?'':'s'} need a category check in the review queue.`);
       byId('insightList').innerHTML=tips.slice(0,3).map(tip=>`<li>${tip}</li>`).join('') || '<li>Not enough activity in this period for insights yet.</li>';
@@ -1485,13 +1546,13 @@
       byId('recurringTracker').querySelectorAll('.tracker-row').forEach(button=>button.addEventListener('click',()=>drillFromTable(`merchant|${button.dataset.merchant}`,'')));
 
       // Account cards, styled like bank cards.
-      const end=range.end||lastDate, shownAccounts=byId('accountFilter').value ? [byId('accountFilter').value] : accounts;
+      const end=range.end||lastDate, shownAccounts=selectedBanks();
       byId('walletCards').innerHTML=shownAccounts.map((account,index)=>{
         const items=statements.filter(row=>row.account===account), ok=items.filter(row=>row.reconciled).length;
         const ambiguous=new Set(items.map(s=>s.coverage_id??s.account_id)).size>1;
         const {balance,label}=statementClose(ambiguous?[]:statementCoverage(items).items,end);
         return `<button type="button" class="wallet ${index?'alt':''}" data-account="${esc(account)}" data-close="${esc(label)}"><span class="row"><span>Closing balance</span><span class="name">${esc(account)}</span></span><span class="row"><span class="chipmark"></span></span><span><strong>${esc(balance)}</strong><span class="row"><span>${esc(ambiguous?'See individual accounts':label)}</span><span class="check">${items.length?`${ok}/${items.length} reconciled`:'No statements'}</span></span></span></button>`;
-      }).join('') || '<p class="empty-note">No accounts yet.</p>';
+      }).join('') || '<p class="empty-note">No accounts selected.</p>';
       byId('walletCards').querySelectorAll('.wallet').forEach(card=>card.addEventListener('click',()=>{
         const account=card.dataset.account;
         openAccount(account,card.querySelector('strong').textContent,card.dataset.close);
@@ -2180,7 +2241,7 @@
         addStat('Money in',currency.format(moneyIn),child('Money in',incoming,'income'));
         addStat('Money out',currency.format(moneyOut),child('Money out',outgoing,'spend'));
         if (extraStat) addStat(...extraStat);
-        else addStat('Net savings',currency.format(moneyIn-moneyOut),child('Net savings',rows,'all'));
+        else addStat(netLabel(),currency.format(moneyIn-moneyOut),child(netLabel(),rows,'all'));
       } else if (!transaction && !facts) {
         addStat(mode==='spend'?'Spent':mode==='income'?'Received':'Net',currency.format(total));
         addStat('Transactions',integer.format(rows.length),()=>{
@@ -2269,7 +2330,7 @@
       else if (kind==='income') openSheet({title:label||'All income', subtitle:when, rows:currentRows.filter(row=>row.flow==='income' && inMonth(row) && (!label || incomeLabel(row)===label)), mode:'income', grouped:!!label});
       else if (kind==='net' || kind==='month') {
         const rows=currentRows.filter(row=>inMonth(row) && row.flow!=='transfer');
-        openSheet({title:kind==='month'?when:'Net savings',subtitle:kind==='month'?'Money in and money out':when,rows,summary:true});
+        openSheet({title:kind==='month'?when:netLabel(),subtitle:kind==='month'?'Money in and money out':when,rows,summary:true});
       }
       else if (kind==='merchant') openSheet({title:label, subtitle:'Recurring payment · selected period', rows:currentRows.filter(row=>row.flow==='expense' && row.merchant===label), mode:'spend'});
     }
@@ -2295,7 +2356,7 @@
         cursor.style.left=left+'px';
         box.textContent=[fmtMonth(month)+(point.complete?'':' · Partial')+(point.pending?' · Unclassified entries excluded':''),
           'Money in  '+flowAmount(point.moneyIn),'Money out  '+flowAmount(point.moneyOut),
-          point.net==null?'No recorded income or spending':(point.complete?'Net savings  ':'Recorded net  ')+flowAmount(point.net)].join('\n');
+          point.net==null?'No recorded income or spending':(point.complete?netLabel()+'  ':'Recorded net  ')+flowAmount(point.net)].join('\n');
         cursor.hidden=box.hidden=false;
         box.style.left='0px';
         box.style.left=Math.max(0,Math.min(frame.width-box.offsetWidth,left>frame.width/2?left-box.offsetWidth-8:left+8))+'px';
@@ -2348,7 +2409,7 @@
       bind('merchantChart', point => openSheet({title:point.y, subtitle:'Selected period', rows:spendRows(currentRows).filter(row=>row.merchant===point.y), mode:'spend'}));
       bind('balanceChart', point => {
         const day=point.customdata, account=point.data.name, accountsShown=account==='Total' ? null : account;
-        const rows=transactions.filter(row=>row.date===day && (!accountsShown || row.account===accountsShown) && (!byId('accountFilter').value || row.account===byId('accountFilter').value));
+        const rows=currentRows.filter(row=>row.date===day && (!accountsShown || row.account===accountsShown));
         openSheet({title:`${account} balance`, subtitle:fmtDay(day), rows, mode:'all', extraStat:['Balance', point.data.hovertext?.[point.pointNumber] ?? currency.format(Number(point.y))]});
       });
     }
@@ -2385,9 +2446,8 @@
       });
     }
     function renderChips() {
-      const chips=[];
-      if (byId('accountFilter').value) chips.push(['accountFilter', `Account: ${byId('accountFilter').value}`]);
-      if (byId('categoryFilter').value) chips.push(['categoryFilter', byId('categoryFilter').value]);
+      const chips=choiceSummaries.map(update=>update()).filter(Boolean);
+      byId('netKpiButton').querySelector('span').textContent=netLabel();
       if (byId('kindFilter').value) chips.push(['kindFilter', byId('kindFilter').value.replaceAll('_',' ')]);
       if (byId('searchFilter').value.trim()) chips.push(['searchFilter', `“${byId('searchFilter').value.trim()}”`]);
       if (selection) chips.push(['selection',selection.label]);

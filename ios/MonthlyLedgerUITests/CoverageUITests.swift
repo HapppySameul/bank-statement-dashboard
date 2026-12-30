@@ -231,6 +231,69 @@ extension CoverageUITests {
 }
 
 extension CoverageUITests {
+    @MainActor func testOverviewChoices() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-PartialFlowFixture", "-ledger.displayCurrency", "AUD"]
+        app.launch()
+        app.buttons["Explore sample"].tap()
+        let web = app.webViews.firstMatch
+        func tap(_ prefix: String) {
+            let item = web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 10), prefix)
+            item.tap()
+        }
+        tap("Filters")
+        tap("Accounts · All")
+        tap("Clear all")
+        tap("Apply")
+        tap("Accounts · None")
+        tap("First")
+        tap("Second")
+        tap("Apply")
+        tap("Categories · All")
+        tap("Clear all")
+        tap("Apply")
+        XCTAssertTrue(web.buttons["$930.00"].exists)
+        tap("Categories · None")
+        tap("Select all")
+        tap("Apply")
+        tap("Accounts · 2 of 3")
+        tap("Select all")
+        tap("Apply")
+        tap("Accounts · All")
+        tap("Cancel")
+        tap("Accounts · All")
+        tap("Third")
+        tap("Apply")
+        tap("Categories · All")
+        tap("Clear all")
+        tap("Cafes & Drinks")
+        tap("Groceries")
+        tap("Apply")
+        tap("Filters")
+        XCTAssertTrue(web.buttons["$930.00"].exists)
+        let chart = web.descendants(matching: .any)["Monthly cash flow preview"]
+        if !chart.isHittable { web.swipeUp(velocity: .slow) }
+        let july = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.69, dy: 0.5))
+        let december = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5))
+        func check(_ text: String) {
+            XCTAssertTrue(web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 5), text)
+        }
+        july.tap()
+        check("Filtered net -$70.00")
+        july.press(forDuration: 0.15, thenDragTo: december)
+        check("Recorded net -$120.00")
+        december.doubleTap()
+        check("Savings unavailable")
+        let purchase = web.buttons.matching(NSPredicate(format:
+            "label CONTAINS 'Woolworths' AND label CONTAINS '120.00' AND label CONTAINS 'Groceries'")).firstMatch
+        XCTAssertTrue(purchase.waitForExistence(timeout: 5))
+        XCTAssertFalse(web.buttons.matching(NSPredicate(format: "label CONTAINS 'Salary'")).firstMatch.exists)
+        web.buttons["Close"].tap()
+        XCTAssertTrue(web.buttons["$930.00"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testPartialMonthSelection() {
         continueAfterFailure = false
         let app = XCUIApplication()

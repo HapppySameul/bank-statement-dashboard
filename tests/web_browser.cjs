@@ -28,6 +28,32 @@ const {chromium}=require('playwright');
   assert.equal(await staticPage.locator('.manualRound').count(),0);
   assert.equal(await staticPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(requests,['https://snapshot.invalid/']);
+  // Exercise the actual phone-sized filter controls and the shared activity projection.
+  const phone=staticPage;
+  const choose=async(id,names)=>{
+    await phone.locator('#'+id).tap();
+    const dialog=phone.getByRole('dialog',{name:id==='accountFilter'?'Accounts':'Categories'});
+    await dialog.getByText(names?'Clear all':'Select all').tap();
+    for(const name of names||[]) await dialog.getByRole('checkbox',{name,exact:true}).check();
+    await dialog.getByText('Apply').tap();
+  };
+  await phone.locator('#filtersToggle').tap();
+  const [first,second]=await phone.evaluate(()=>accounts);
+  await choose('accountFilter',[second]);
+  assert.equal(await phone.evaluate(()=>currentRows.length),0);
+  await choose('accountFilter',[first]);
+  const close=await phone.innerText('#balanceKpi');
+  await choose('categoryFilter',[]);
+  assert.equal(await phone.evaluate(()=>currentRows.length),0);
+  assert.equal(await phone.innerText('#balanceKpi'),close);
+  await choose('categoryFilter',['Income','Uncategorised']);
+  assert.deepEqual(await phone.evaluate(()=>[currentRows.length,totals(currentRows).net]),[4,-20]);
+  assert.equal(await phone.innerText('#balanceKpi'),close);
+  assert.equal(await phone.isVisible('#rateGauge'),false);
+  assert.equal(await phone.innerText('#netKpiButton span'),'Filtered net');
+  await choose('categoryFilter',null);
+  await choose('accountFilter',null);
+  await phone.locator('#filtersToggle').tap();
   // This disposable page exercises the real chart and touch handlers. The final five
   // months have recorded entries from one bank after another bank stops reporting.
   await staticPage.evaluate(()=>{
@@ -62,6 +88,15 @@ const {chromium}=require('playwright');
     assert.equal(lines[0],title+(i?' · Partial':''));
     assert.equal(lines[3],(i?'Recorded net  ':'Net savings  ')+await staticPage.evaluate(n=>currency.format(n),30-i*10));
   }
+  // Signed refunds in a separate category must reduce both the chart and total.
+  await phone.evaluate(()=>{
+    const rows=[{flow:'expense',category:'Food',debit:50},{flow:'refund',category:'Transport',credit:10}]
+      .map(r=>({...r,month:'2026-07',date:'2026-07-10',merchant:'Sample',account:accounts[0]}));
+    renderCharts(rows,currentRange());
+    renderOverviewCards(rows,null,{items:[],fixedTotal:0},currentRange());
+  });
+  assert.deepEqual(await phone.evaluate(()=>byId('categoryChart').data[0].x),[-10,50]);
+  assert.equal(await phone.textContent('#costTotal'),await phone.evaluate(()=>currency.format(40)));
   await staticPage.close();
   const tab=name=>click('.nav a[aria-label="'+name+'"]');
   await p.goto(url);

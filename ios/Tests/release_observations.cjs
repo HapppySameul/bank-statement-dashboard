@@ -45,7 +45,7 @@ function run(local) {
     check(project(prior)===project(html),'Private activity or holdings totals changed');
   }
   const byId=k=>nodes[k]??={value:'',firstElementChild:{},querySelectorAll:()=>[]};
-  const selectedStatements=()=>statements,fmtDay=d=>d,esc=String,displayCurrency='AUD',integer={format:String};
+  const selectedBanks=()=>accounts,selectedStatements=()=>statements,fmtDay=d=>d,esc=String,displayCurrency='AUD',integer={format:String};
   const moneyFormat=code=>({format:v=>code+' '+v}),currency=moneyFormat('AUD');
   const nativeDashboard=false,accountColor=()=>'',moneyCell=String;
   const api=eval(block('const localDate =','const fmtMonth')+block('function bankAUD','function observedFlow')+

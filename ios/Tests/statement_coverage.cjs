@@ -193,3 +193,45 @@ if(process.argv.includes('--local')) {
   }
   console.log('Local read-only through',dates.at(-1),points.map(p=>p.month+':'+(p.complete?'complete':p.entries.length?'recorded':'missing')).join(' '));
 }
+
+// Two dimensions intersect. Statement balances always use the full source rows.
+{
+  const accounts=['A','B','C'], controls={}, byId=id=>controls[id]??={value:''};
+  const currentRange=()=>({start:'2026-07-01',end:'2026-07-31'});
+  const statements=accounts.map((account,i)=>({...row('2026-07-01',i===2?'2026-07-20':'2026-07-31'),
+    account,currency:'AUD',opening_balance:100,closing_balance:[152,117,95][i]}));
+  const transactions=[
+    [0,'Income','income',100],[0,'Food','expense',-30],[0,'Food','refund',2],
+    [0,'Transfers','outgoing_transfer',-20],[1,'Transfers','incoming_transfer',20],
+    [1,'Rent','expense',-3],[2,'Food','expense',-5]
+  ].map(([i,category,kind,signed_amount],index)=>{
+    const r={...statements[i],category,kind,signed_amount,date:'2026-07-1'+index,month:'2026-07',
+      credit:Math.max(0,signed_amount),debit:Math.max(0,-signed_amount)};
+    return {...r,flow:flowOf(r)};
+  });
+  const api=eval(block('function addSource','const fmtMonth')+block('function statementCoverage','function renderAccounts')+
+    block('const spendValue','const incomeLabel')+block('const selectedBanks','function deltaText')+
+    block('const sumBy','const amountFor')+block('function monthlyFlows','function renderCharts')+
+    block('function filteredRows','// Daily running balance')+block('function totals(rows)','function renderKpis')+
+    '({filteredRows,selectedStatements,selectedBanks,totalBalanceAt,monthlyFlows,totals})');
+  function check(banks,categories,count,net,balance,complete=true) {
+    byId('accountFilter').value=banks?JSON.stringify(banks):'';
+    byId('categoryFilter').value=categories?JSON.stringify(categories):'';
+    const rows=api.filteredRows(), point=api.monthlyFlows(['2026-07'],rows)[0];
+    assert.equal(rows.length,count);
+    assert.equal(api.totals(rows).net,net??0);
+    assert.equal(point.net,net);
+    assert.equal(point.complete,complete);
+    assert.deepEqual(api.selectedStatements().map(r=>r.account),banks??accounts);
+    assert.equal(api.totalBalanceAt(api.selectedBanks(),currentRange().end),balance);
+  }
+  check(null,null,7,64,null,false);
+  check([],null,0,null,null,false);
+  check(['A'],[],0,0,152);
+  check(['A'],['Food'],2,-28,152);
+  check(['A','B'],['Food','Rent'],3,-31,269);
+  assert.deepEqual(api.filteredRows({start:'2026-07-12',end:'2026-07-14'}).map(r=>r.signed_amount),[2]);
+  check(['A','B'],['Transfers'],2,0,269);
+  check(['A','B'],null,6,69,269);
+  console.log('Overview account/category choices, closes and cash flows passed');
+}
