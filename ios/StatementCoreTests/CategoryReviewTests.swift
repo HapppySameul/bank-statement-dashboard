@@ -211,7 +211,7 @@ extension CategoryReviewTests {
     private func sampleSession(_ merchants: [String]) throws -> MerchantSession {
         let rows: [[String: Any]] = merchants.enumerated().map { index, name in
             ["merchant": name, "transaction_id": "secret-\(index)", "merchant_key": name,
-             "raw_description": "Bistro ABN 51824753556", "kind": "expense", "signed_amount": -3.21,
+             "raw_description": name + " ABN 51824753556", "kind": "expense", "signed_amount": -3.21,
              "review_status": "review", "category": "Uncategorised"]
         }
         return try MerchantSession(CategoryReview(rawRows: rows, names: DashboardPayload.deviceCategories, edits: DashboardEdits()))
@@ -317,5 +317,159 @@ extension CategoryReviewTests {
                     curly.replacingOccurrences(of: batch.batch.uuidString, with: UUID().uuidString)] {
             XCTAssertThrowsError(try read(bad))
         }
+    }
+}
+
+extension CategoryReviewTests {
+    func testAutomaticScaleAndProtection() throws {
+        let publicNames = ["KFC","Hoyts","SkyBus","Decathlon","Bunnings","Klook","Opal","Breadtop","Miniso",
+                           "Amcal","Big W","Kmart","Telstra","Optus","IKEA","Myer","Netflix"]
+        let names = publicNames + (0..<1145).map { "Private Person \($0)" }
+        let session = try sampleSession(names)
+        XCTAssertEqual(session.pendingCount, 1162)
+        XCTAssertEqual(session.makeBatch().businesses.count, 17)
+        XCTAssertEqual(session.excluded.count, 1145)
+        var run = AutomaticReview(session, cache: MerchantAdvice())
+        XCTAssertEqual(run.choices.count, 3)
+        XCTAssertEqual(session.pendingCount - run.choices.count, 1159)
+        XCTAssertEqual(run.request.businesses.count, 14)
+        let prompt = try run.request.compactPrompt()
+        for secret in ["Private", "secret-", "Bistro", "3.21", "transaction_id", "raw_description"] {
+            XCTAssertFalse(prompt.contains(secret))
+        }
+        let first = try XCTUnwrap(run.request.businesses.first { $0.name == "Netflix" })
+        let id = MerchantBatch.short(first.id)
+        let row = #"["\#(id)","Entertainment",90,false,"Streaming","https://www.netflix.com"]"#
+        let valid = #"{"version":2,"batch":"\#(run.request.batch)","results":[\#(row)]}"#
+        for bad in [valid.replacingOccurrences(of: row, with: row + "," + row),
+                    valid.replacingOccurrences(of: id, with: "foreign"),
+                    valid.replacingOccurrences(of: run.request.batch.uuidString, with: UUID().uuidString),
+                    valid.replacingOccurrences(of: "Entertainment", with: "Investments"),
+                    valid.replacingOccurrences(of: "90", with: "101"),
+                    valid.replacingOccurrences(of: ",90,", with: ",true,"),
+                    valid.replacingOccurrences(of: "false", with: "0"), valid + valid, String(valid.dropLast())] {
+            var copy = run
+            XCTAssertThrowsError(try copy.receive(bad))
+            XCTAssertEqual(copy.choices.count, 3)
+        }
+        for uncertain in [valid.replacingOccurrences(of: ",90,", with: ",89,"),
+                          valid.replacingOccurrences(of: "false", with: "true"),
+                          valid.replacingOccurrences(of: "www.netflix.com", with: "netflix.com.other.org"),
+                          valid.replacingOccurrences(of: "https:", with: "http:")] {
+            var copy = run
+            _ = try copy.receive(uncertain)
+            XCTAssertEqual(copy.choices.count, 3)
+            XCTAssertEqual(copy.held.count, 1)
+        }
+        let answers = try run.receive("Here is the result\n```json\n" + valid + "\n```\nCheck the rest.")
+        XCTAssertEqual(run.choices.count, 4)
+        XCTAssertEqual(run.request.businesses.count, 13)
+        XCTAssertThrowsError(try run.receive(valid))
+        var cache = MerchantAdvice()
+        cache.record(answers, session: session)
+        let expanded = AutomaticReview(try sampleSession(names + ["Netflix"]), cache: cache)
+        XCTAssertEqual(expanded.held.count, 1)
+        XCTAssertEqual(expanded.choices.count, 3)
+        XCTAssertFalse(expanded.request.businesses.contains { $0.name == "Netflix" })
+    }
+
+    func testAutomaticPaymentsAndUndo() throws {
+        let entries: [(String, Int64)] = [("KFC",-20),("KFC",-21),("Hoyts",-22),("Bunnings",-23),
+                                          ("Netflix",-24),("Netflix",-25),("KFC refund",20),
+                                          ("Transfer KFC",-11),("ATM withdrawal",-12),("IBKR",-13)]
+        let report = try payload(entries)
+        let baseline = DashboardEdits()
+        let original = try CategoryReview(report, edits: baseline)
+        let session = MerchantSession(original, automatic: true)
+        var run = AutomaticReview(session, cache: MerchantAdvice())
+        XCTAssertEqual(run.choices.count, 2)
+        XCTAssertEqual(run.payments, 3)
+        let target = try XCTUnwrap(run.request.businesses.first { $0.name == "Netflix" })
+        let mixed = try XCTUnwrap(run.request.businesses.first { $0.name == "Bunnings" })
+        _ = try run.receive("""
+        {"version":2,"batch":"\(run.request.batch)","results":[
+        ["\(MerchantBatch.short(target.id))","Entertainment",90,false,"Streaming","https://netflix.com"],
+        ["\(MerchantBatch.short(mixed.id))","Shopping",99,false,"Broad retail","https://bunnings.com.au"]]}
+        """)
+        XCTAssertEqual(run.payments, 5)
+        XCTAssertEqual(run.held.count, 1)
+        var current = try session.applying(run.choices, assisted: true, to: baseline, in: report)
+        let updated = try CategoryReview(report, edits: current)
+        XCTAssertEqual(updated.items.filter { $0.source == "assisted_review" }.count, 5)
+        XCTAssertEqual(original.items.map(\.amount), updated.items.map(\.amount))
+        XCTAssertEqual(original.items.map(\.id), updated.items.map(\.id))
+        XCTAssertThrowsError(try session.applying(run.choices, assisted: true, to: current, in: report))
+        var changed = entries
+        changed[0].1 -= 1
+        XCTAssertThrowsError(try session.applying(run.choices, assisted: true, to: baseline, in: payload(changed)))
+        current = baseline
+        XCTAssertEqual(try CategoryReview(report, edits: current).items, original.items)
+        let unsafe = try payload([("KFC gift card",-10),("Qantas points",-5),("Hoyts refunded",-8),
+                                  ("Starbucks transfer",-10),("Netflix voucher",-10),("KFC Alice",-6)])
+        let blocked = AutomaticReview(try MerchantSession(CategoryReview(unsafe, edits: baseline), automatic: true), cache: MerchantAdvice())
+        XCTAssertTrue(blocked.choices.isEmpty)
+        var revised = try MerchantSession(CategoryReview(payload(changed), edits: baseline), automatic: true)
+        revised.resume(from: session)
+        let kfc = try XCTUnwrap(session.groups.first { $0.first.merchant == "KFC" })
+        XCTAssertNotEqual(revised.ids[kfc.id], session.ids[kfc.id])
+        let global = AutomaticReview(try sampleSession(["東京メトロ","肯德基","Lufthansa","ユニクロ","SNCF"]), cache: MerchantAdvice())
+        XCTAssertEqual(global.payments, 3)
+        XCTAssertEqual(Set(global.request.businesses.map(\.name)), ["ユニクロ","SNCF"])
+    }
+}
+
+extension CategoryReviewTests {
+    func testEntireRemainingQueueAcrossOneOperation() throws {
+        let names = ["KFC","Hoyts","SkyBus"] + Array(repeating: "Netflix", count: 1000)
+            + Array(repeating: "Spotify", count: 150) + Array(repeating: "Bunnings", count: 9)
+        let rows: [[String: Any]] = names.enumerated().map { n, name in
+            ["transaction_id":"private-\(n)", "merchant_key":"branch-\(n)", "merchant":name,
+             "raw_description":name, "account":"Private account", "signed_amount":-3.21,
+             "date":"2026-02-01", "category":"Uncategorised", "kind":"expense", "review_status":"review"]
+        }
+        let data = try JSONSerialization.data(withJSONObject: rows)
+        let report = DashboardPayload(transactions: data, statements: Data(), categories:
+            try JSONSerialization.data(withJSONObject: DashboardPayload.deviceCategories), netWorth: Data(), generatedAt: Date())
+        let undo = DashboardEdits()
+        let original = try CategoryReview(report, edits: undo)
+        let session = MerchantSession(original, automatic: true)
+        var run = AutomaticReview(session, cache: MerchantAdvice())
+        XCTAssertEqual(session.pendingCount, 1162)
+        let local = try session.applying(run.choices, assisted: true, to: undo, in: report)
+        let pending = try CategoryReview(report, edits: local)
+        XCTAssertEqual(pending.groups(by: .merchant).count, 1159)
+        XCTAssertEqual(run.unanswered, 1159)
+        let prompt = try run.request.compactPrompt()
+        for secret in ["private-", "branch-", "account", "3.21", "2026-02"] { XCTAssertFalse(prompt.contains(secret)) }
+        XCTAssertEqual(run.request.businesses.count, 3)
+        let netflix = try XCTUnwrap(run.request.businesses.first { $0.name == "Netflix" })
+        let id = MerchantBatch.short(netflix.id)
+        let json = """
+        {"version":2,"batch":"\(run.request.batch)","results":[["\(id)","Entertainment",90,false,"Streaming","https://netflix.com"]]}
+        """
+        var modified = rows
+        modified[999]["signed_amount"] = -19.0
+        var changed = MerchantSession(try CategoryReview(rawRows: modified, names: original.categories, edits: local), automatic: true)
+        changed.resume(from: session)
+        var stale = AutomaticReview(changed, cache: MerchantAdvice())
+        XCTAssertThrowsError(try stale.receive(json))
+        let answers = try run.receive(json)
+        XCTAssertEqual(answers.count, 1000)
+        XCTAssertEqual(run.unanswered, 159)
+        XCTAssertFalse(try run.request.compactPrompt().contains("Netflix"))
+        let rest = run.request.businesses.map { b in
+            let mixed = b.name == "Bunnings"
+            return #"["\#(MerchantBatch.short(b.id))","\#(mixed ? "Shopping" : "Entertainment")",\#(mixed ? 99 : 89),\#(mixed),"Check","https://example.org"]"#
+        }
+        _ = try run.receive(#"{"version":2,"batch":"\#(run.request.batch)","results":[\#(rest.joined(separator: ","))]}"#)
+        XCTAssertEqual(run.held.count, 159)
+        XCTAssertEqual(run.unanswered, 0)
+        var current = try session.applying(run.choices, assisted: true, to: undo, in: report)
+        let final = try CategoryReview(report, edits: current)
+        XCTAssertEqual(final.groups(by: .merchant).count, 159)
+        XCTAssertEqual(final.items.map(\.amount),original.items.map(\.amount))
+        XCTAssertEqual(final.items.map(\.id),original.items.map(\.id))
+        current = undo
+        XCTAssertEqual(try CategoryReview(report, edits: current).items, original.items)
     }
 }

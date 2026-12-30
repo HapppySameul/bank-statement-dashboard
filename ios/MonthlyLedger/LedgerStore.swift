@@ -97,6 +97,19 @@ final class LedgerStore: ObservableObject {
             var example = Ledger()
             _ = try example.add(StatementImporter.read(ExampleStatement.pdf()))
             #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-AllAdviceFixture") {
+                let publicNames = ["KFC","Hoyts","SkyBus","Decathlon","Bunnings","Klook","Opal","Breadtop","Miniso",
+                                   "Amcal","Big W","Kmart","Telstra","Optus","IKEA","Myer","Netflix"]
+                let names = publicNames + (0..<1145).map { "Private Example X" + String($0, radix: 26) }
+                let rows = names.enumerated().map { index, merchant in
+                    Transaction(date: String(format: "2026-03-%02d", index / 40 + 1), description: merchant,
+                                cents: -100, balanceCents: 200_000 - Int64(index + 1) * 100)
+                }
+                example = Ledger()
+                _ = try example.add(Statement(accountID: "Example", accountLabel: "Sample card", start: "2026-03-01",
+                                              end: "2026-03-31", openingCents: 200_000,
+                                              closingCents: 83_800, transactions: rows))
+            }
             if ProcessInfo.processInfo.arguments.contains("-GroupedReviewFixture") {
                 // Sample-only queue for regression testing mixed and repeated expenses.
                 var balance: Int64 = 200_000

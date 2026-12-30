@@ -214,6 +214,7 @@ struct DashboardEdits: Codable, Sendable, Equatable {
         let futureRuleSaved: Bool
     }
 
+    private var assistedIDs: Set<String>?
     private var byTransaction: [String: String] = [:]
     private struct FutureRule: Codable, Sendable, Equatable {
         let category: String
@@ -253,7 +254,7 @@ struct DashboardEdits: Codable, Sendable, Equatable {
 
     // Validate the whole selection before writing any labels. An imported edit
     // identity must not also address another row, even through a prior ID.
-    mutating func applyReviewedBatch(_ labels: [String: String], rows: [[String: Any]]) throws {
+    mutating func applyReviewedBatch(_ labels: [String: String], rows: [[String: Any]], assisted: Bool = false) throws {
         var writes = [String: String]()
         for row in rows {
             guard let id = row["transaction_id"] as? String, let category = labels[id] else { continue }
@@ -269,6 +270,8 @@ struct DashboardEdits: Codable, Sendable, Equatable {
                 throw DashboardError.missingTransaction
             }
         }
+        if assisted { assistedIDs = (assistedIDs ?? []).union(writes.keys) }
+        else { assistedIDs?.subtract(writes.keys) }
         byTransaction.merge(writes) { _, new in new }
     }
 
@@ -302,7 +305,7 @@ struct DashboardEdits: Codable, Sendable, Equatable {
                 scopedRules?[key] = FutureRule(category: category, alreadyImported: Set(existing.map(Self.identity)))
             }
         }
-        for row in selected { byTransaction[Self.identity(row)] = category }
+        for row in selected { assistedIDs?.remove(Self.identity(row)); byTransaction[Self.identity(row)] = category }
         return try CategoryReview(rawRows: rows, names: names, edits: self)
     }
 
@@ -324,7 +327,7 @@ struct DashboardEdits: Codable, Sendable, Equatable {
             return $0["kind"] as? String == "expense" && $0["review_status"] as? String == "review" && !reviewed($0)
         }
         guard selected.count == ids.count else { throw DashboardError.missingTransaction }
-        for row in selected { byTransaction[Self.identity(row)] = category }
+        for row in selected { assistedIDs?.remove(Self.identity(row)); byTransaction[Self.identity(row)] = category }
         return Change(ids: ids, futureRuleSaved: false)
     }
 
@@ -342,7 +345,7 @@ struct DashboardEdits: Codable, Sendable, Equatable {
             ($0["transaction_id"] as? String) == id || !reviewed($0)
         } : [row]
         let ids = selected.compactMap { $0["transaction_id"] as? String }
-        for item in selected { byTransaction[Self.identity(item)] = category }
+        for item in selected { assistedIDs?.remove(Self.identity(item)); byTransaction[Self.identity(item)] = category }
         let futureRuleSaved = forFuture && (row["kind"] as? String) == "expense" && category != "Uncategorised"
             && category != "Income"
         if forFuture, let scope, category == "Uncategorised" {
@@ -379,8 +382,13 @@ struct DashboardEdits: Codable, Sendable, Equatable {
         }
         result["subcategory"] = manual ? "Manual selection" : "Saved merchant rule"
         result["category_source"] = manual ? "dashboard_manual" : "merchant_rule"
-        result["rule_id"] = result["category_source"]
         result["confidence"] = manual ? 1.0 : 0.95
+        if manual, let key = Self.keys(row).first(where: { byTransaction[$0] != nil }), assistedIDs?.contains(key) == true {
+            result["category_source"] = "assisted_review"
+            result["subcategory"] = "Automatic review"
+            result.removeValue(forKey: "confidence")
+        }
+        result["rule_id"] = result["category_source"]
         result["review_status"] = manual ? "reviewed" : "auto"
         result["quality_flag"] = (row["quality_flag"] as? String ?? "")
             .split(separator: ";").filter { $0 != "needs_category_review" }.joined(separator: ";")

@@ -350,6 +350,7 @@ extension MonthlyReviewUITests {
         let start = app.buttons["Start AI Review"]
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         start.tap()
+        app.buttons["Preview only"].tap()
         func inspect() throws -> (String, Set<String>) {
             let button = app.buttons["Inspect exact prompt"]
             XCTAssertTrue(button.waitForExistence(timeout: 8))
@@ -396,6 +397,7 @@ extension MonthlyReviewUITests {
         let start = app.buttons["Start AI Review"]
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         start.tap()
+        app.buttons["Preview only"].tap()
         let inspect = app.buttons["Inspect exact prompt"]
         XCTAssertTrue(inspect.waitForExistence(timeout: 10))
         inspect.tap()
@@ -412,6 +414,7 @@ extension MonthlyReviewUITests {
         }
         app.navigationBars["AI-assisted Review"].buttons["Done"].tap()
         start.tap()
+        app.buttons["Preview only"].tap()
         let data = try JSONSerialization.data(withJSONObject: ["version":1, "batch":batch, "results":results])
         UIPasteboard.general.setItems([["public.utf8-plain-text": String(decoding: data, as: UTF8.self)]],
                                       options: [.localOnly: true])
@@ -451,6 +454,7 @@ extension MonthlyReviewUITests {
         let ai = app.buttons["Start AI Review"]
         XCTAssertTrue(ai.waitForExistence(timeout: 10))
         ai.tap()
+        app.buttons["Preview only"].tap()
         let copy = app.buttons["batch.copy"]
         XCTAssertTrue(copy.waitForExistence(timeout: 8))
         XCTAssertTrue(copy.isEnabled)
@@ -484,13 +488,17 @@ extension MonthlyReviewUITests {
         if !validate.isHittable { app.swipeUp() }
         validate.tap()
         XCTAssertFalse(app.alerts["Review stopped"].exists)
-        app.buttons["Accept Groceries for all 18"].tap()
+        let accept = app.buttons["Accept Groceries for all 18"]
+        if !accept.isHittable { app.swipeUp() }
+        accept.tap()
+        if !app.buttons["Confirm 1 groups"].isHittable { app.swipeDown() }
         app.buttons["Confirm 1 groups"].tap()
         let undo = app.buttons["Undo batch"]
         XCTAssertTrue(undo.waitForExistence(timeout: 10))
         undo.tap()
         app.navigationBars["AI-assisted Review"].buttons["Done"].tap()
         ai.tap()
+        app.buttons["Preview only"].tap()
         XCTAssertTrue(app.buttons["Select eligible singles"].waitForExistence(timeout: 8))
         XCTAssertFalse(copy.exists)
         app.navigationBars["AI-assisted Review"].buttons["Done"].tap()
@@ -504,5 +512,57 @@ extension MonthlyReviewUITests {
         app.buttons["review.skip"].tap()
         help.tap()
         XCTAssertTrue(app.staticTexts["help.local"].waitForExistence(timeout: 6))
+    }
+}
+
+extension MonthlyReviewUITests {
+    @MainActor
+    func testAutomaticOperation() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AllAdviceFixture"]
+        app.launch()
+        app.buttons["Explore sample"].tap()
+        XCTAssertTrue(app.buttons["Review"].waitForExistence(timeout: 60))
+        app.buttons["Review"].tap()
+        XCTAssertTrue(app.buttons["Start AI Review"].waitForExistence(timeout: 30))
+        app.buttons["Start AI Review"].tap()
+        let start = app.buttons["all.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        start.tap()
+        let copy = app.buttons["all.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["all.count"].label.contains("3 applied"))
+        XCTAssertTrue(app.staticTexts["all.coverage"].label.replacingOccurrences(of: ",", with: "").contains("1145 kept local"))
+        copy.tap()
+        let inspect = app.buttons["Inspect request"]
+        inspect.tap()
+        let prompt = app.staticTexts["all.prompt"].label
+        inspect.tap()
+        let json = try XCTUnwrap(prompt.split(separator: "\n").last)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let businesses = try XCTUnwrap(object["businesses"] as? [[String]])
+        XCTAssertEqual(businesses.count, 14)
+        XCTAssertFalse(prompt.contains("Private Example"))
+        let clear = try XCTUnwrap(businesses.first { $0[1] == "Netflix" }?.first)
+        XCTAssertFalse(businesses.contains { $0[1] == "KFC" })
+        let id = try XCTUnwrap(businesses.first { $0[1] == "Bunnings" }?.first)
+        let batch = try XCTUnwrap(object["batch"] as? String)
+        let result = """
+        Here is the reply
+        {"version":2,"batch":"\(batch)","results":[["\(clear)","Entertainment",90,false,"Streaming","https://netflix.com"],["\(id)","Shopping",98,true,"Mixed","https://bunnings.com.au"]]}
+        """
+        UIPasteboard.general.setItems([["public.utf8-plain-text":result]], options:[.localOnly:true])
+        app.buttons["Paste"].firstMatch.tap()
+        let apply = app.buttons["all.apply"]
+        if !apply.isHittable { app.swipeUp() }
+        apply.tap()
+        let coverage = app.staticTexts["all.coverage"]
+        XCTAssertTrue(coverage.waitForExistence(timeout: 10))
+        XCTAssertTrue(coverage.label.contains("1 need review"), coverage.label)
+        XCTAssertTrue(coverage.label.contains("12 unanswered"))
+        XCTAssertTrue(app.staticTexts["all.count"].label.contains("4 applied"))
+        app.buttons["Undo entire review"].tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["all.count"].label.contains("3 clear matches"))
     }
 }

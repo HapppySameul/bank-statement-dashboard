@@ -37,7 +37,7 @@ struct CategoryReview: Sendable {
         var id: Self { self }
     }
 
-    struct Item: Identifiable, Sendable {
+    struct Item: Identifiable, Sendable, Equatable {
         let id: String
         let merchant: String
         let description: String
@@ -54,6 +54,7 @@ struct CategoryReview: Sendable {
         var score: Double
         var tier: Tier
         var suggestion: String?
+        var source = ""
         var isExpense: Bool { kind == "expense" && amount < 0 }
     }
 
@@ -149,7 +150,7 @@ struct CategoryReview: Sendable {
                              amount: row["signed_amount"] as? Double ??
                                 ((row["credit"] as? Double ?? 0) - (row["debit"] as? Double ?? 0)),
                              kind: row["kind"] as? String ?? "unknown", category: category,
-                             reason: row["subcategory"] as? String ?? "", score: score, tier: tier, suggestion: suggestion))
+                             reason: row["subcategory"] as? String ?? "", score: score, tier: tier, suggestion: suggestion, source: source))
         }
         for (index, scope) in scopes {
             guard let prior = choices[scope], prior.count == 1, let label = prior.first else { continue }

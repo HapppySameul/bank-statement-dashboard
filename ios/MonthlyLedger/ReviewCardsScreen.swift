@@ -293,18 +293,17 @@ private extension ReviewCardsScreen {
         let merchants = round.reviewedMerchants(in: review)
         let allPending = review.items.filter { $0.tier == .manual || $0.tier == .check }.count
         return ScrollView {
-            VStack(spacing: 20) {
-                ZStack {
-                    Circle().fill(mint).frame(width: 94, height: 94)
+            VStack(spacing: 14) {
+                HStack(spacing: 10) {
                     Image(systemName: round.resolved > 0 ? "checkmark.seal.fill" : "rectangle.stack")
-                        .font(.system(size: 48)).foregroundStyle(night)
+                        .font(.title2).foregroundStyle(.tint)
                         .symbolEffect(.bounce, value: reduceMotion ? 0 : celebration)
-                }.accessibilityHidden(true)
-                Text(progress.remaining == 0 ? "All cards reviewed" : "Session paused")
-                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
-                    .multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityFocused($focused)
+                        .accessibilityHidden(true)
+                    Text(progress.remaining == 0 ? "All cards reviewed" : "Session paused")
+                        .font(.system(.title, design: .serif, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityFocused($focused)
+                }
                 VStack(spacing: 6) {
                     Text(recap.count, format: .number)
                         .font(.system(.largeTitle, design: .rounded, weight: .bold))
@@ -324,16 +323,12 @@ private extension ReviewCardsScreen {
                 if let milestone = reward?.milestone {
                     Label(milestone, systemImage: "sparkles").font(.headline)
                 }
-                VStack(spacing: 16) {
+                VStack(spacing: 10) {
                     ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total)))
                         .tint(.green).accessibilityLabel("Group progress")
                     statistic("Merchants reviewed", merchants)
-                    statistic("Groups completed", progress.completed)
                     statistic("Transactions reviewed", round.resolved)
-                    statistic("Missing categories filled", round.filled)
-                    statistic("Best run", round.bestRun)
                     Divider()
-                    statistic("Groups left", progress.remaining)
                     statistic("Uncertain transactions left", allPending)
                 }
                 .padding(20).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))

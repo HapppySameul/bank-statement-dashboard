@@ -261,31 +261,28 @@ struct CategoryReviewScreen: View {
     private func merchant(_ group: CategoryReview.Group, count: Int) -> some View {
         let item = group.first
         return Section {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(item.merchant).font(.title3.bold()).textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: item.merchant).font(.title2.bold()).textSelection(.enabled)
+                Text(ReviewRound.ReviewTotals(group.items).lines(using: displayMoney).joined(separator: " · "))
+                    .font(.title3.weight(.semibold).monospacedDigit())
+                HStack {
+                    Text("\(group.items.count) payment\(group.items.count == 1 ? "" : "s")")
+                    Spacer()
+                    Text(item.tier == .confirmed ? item.category : (group.suggestion ?? "Needs review"))
+                        .foregroundStyle(.tint).fontWeight(.semibold)
+                }.font(.subheadline)
+            }.padding(.vertical, 5)
+            DisclosureGroup("Payment details") {
                 if let abn = item.abn { Text("ABN " + abn).textSelection(.enabled) }
-                Text("\(group.items.count) transaction\(group.items.count == 1 ? "" : "s") · " +
-                     ReviewRound.ReviewTotals(group.items).lines(using: displayMoney).joined(separator: " · "))
-                    .font(.subheadline.monospacedDigit())
-                if item.tier == .confirmed { Text(item.category).bold() }
-                if item.score > 0 && item.tier != .confirmed {
-                    Text("Rule score " + item.score.formatted(.percent.precision(.fractionLength(0))))
-                        .font(.caption.weight(.semibold))
-                }
-                if !item.reason.isEmpty {
-                    Text(item.reason).font(.footnote).foregroundStyle(.secondary)
-                }
+                if !item.reason.isEmpty { Text(item.reason).font(.footnote).foregroundStyle(.secondary) }
+                ForEach(group.items) { transaction($0) }
             }
             if !single && group.canRemember(in: order) {
                 RememberExpenseToggle(group: group, order: order, remember: $remember)
             }
-            if group.items.count == 1 {
-                transaction(item)
-            } else {
-                DisclosureGroup("See all transactions") {
-                    ForEach(group.items) { transaction($0) }
-                }
+            if group.items.count > 1 && item.tier != .confirmed {
                 Toggle("Only this transaction", isOn: $single)
+                    .onChange(of: single) { _, enabled in if !enabled { assisted = nil } }
                 if single { transaction(item) }
             }
         } header: {
@@ -334,15 +331,14 @@ struct CategoryReviewScreen: View {
                 }
             } header: {
                 Text("Apply to \(number) transaction\(number == 1 ? "" : "s")")
-            } footer: {
-                Text("Choosing a category saves immediately and moves to the next group.")
             }
-            Section("Choose category") {
+            Section("Choose to save") {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 8)], spacing: 8) {
                     ForEach(categories, id: \.self) { name in
                         Button(name) { choose(name, group) }
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
+                            .font(.subheadline.weight(.medium))
+                            .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
                             .accessibilityIdentifier("category." + name)
                     }
                 }.buttonStyle(.plain)

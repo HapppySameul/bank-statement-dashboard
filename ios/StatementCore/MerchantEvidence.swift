@@ -17,6 +17,10 @@ enum MerchantEvidence {
         "7523": "Transport", "7832": "Entertainment", "8011": "Health"
     ]
 
+    static func verifiedCategory(in text: String) -> String? {
+        extractCode(from: text).code.flatMap { codes[$0] }
+    }
+
     private static let codeField = try! NSRegularExpression(
         pattern: #"(?i)\b(?:MCC|MERCHANT CATEGORY CODE)\s*(?:[:#=-]\s*)?([0-9]{4})(?![\p{L}\p{N}])"#
     )

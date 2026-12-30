@@ -32,6 +32,9 @@ final class ReviewAdviceStore: ObservableObject {
 struct BatchReviewScreen: View {
     @EnvironmentObject private var advice: ReviewAdviceStore
     let manual: () -> Void
+    @State private var plan: AutomaticReview?
+    @State private var activated = false
+    @State private var originalAdvice: MerchantAdvice?
     @State private var payments = [String: String]()
     @State private var byID = [UUID: CategoryReview.Group]()
     @State private var afterSave: CategoryReview?
@@ -68,7 +71,9 @@ struct BatchReviewScreen: View {
     var body: some View {
         NavigationStack {
             List {
-                if let saved {
+                if let plan {
+                    automatic(plan)
+                } else if let saved {
                     Section {
                         Label("Saved \(selectedGroups) groups", systemImage: "checkmark.circle.fill")
                         Text("\(selectedPayments) payments applied · \(afterSave?.groups(by: .merchant).count ?? 0) groups still pending")
@@ -94,11 +99,13 @@ struct BatchReviewScreen: View {
                 } else { ProgressView("Preparing all groups…") }
             }
             // Each step starts at its header, even after scrolling a long request or preview.
-            .id(saved != nil ? "receipt" : answers.isEmpty ? "exchange" : "preview")
+            .id(plan.map { activated ? "active-\($0.request.businesses.count)" : "start" } ?? (saved != nil ? "receipt" : answers.isEmpty ? "exchange" : "preview"))
             .scrollDismissesKeyboard(.interactively)
             .onAppear {
-                guard batch == nil else { return }
-                prepare(session)
+                guard batch == nil, plan == nil else { return }
+                let current = advice.resume(MerchantSession(review, automatic: true))
+                session = current
+                plan = AutomaticReview(current, cache: advice.cache)
             }
             .navigationTitle("AI-assisted Review")
             .navigationBarTitleDisplayMode(.inline)
@@ -323,6 +330,116 @@ struct BatchReviewScreen: View {
                 try save(previous, updated, refreshed)
                 afterSave = refreshed
                 saved = updated
+            } catch { message = error.localizedDescription }
+        }
+    }
+}
+
+extension BatchReviewScreen {
+    @ViewBuilder private func automatic(_ run: AutomaticReview) -> some View {
+        Section("All pending groups") {
+            Text("\(run.session.pendingCount) groups · \(run.choices.count) \(activated ? "applied" : "clear matches") · \(run.payments) payments")
+                .font(.headline).accessibilityIdentifier("all.count")
+            Text("\(run.held.count) need review · \(run.unanswered) unanswered · \(run.session.excluded.count) kept local")
+                .accessibilityIdentifier("all.coverage")
+            if !activated {
+                Text("Apply clear local matches now. When you paste and apply a reply, only unmixed estimates of 90% or more with supporting evidence and a matching business rule can be saved. Scores are estimates. No future rules. Undo all before leaving.")
+                Button("Apply clear matches and prepare all") { advance(run, results: []) }
+                    .buttonStyle(.borderedProminent).accessibilityIdentifier("all.start")
+                Button("Preview only") {
+                    plan = nil
+                    prepare(MerchantSession(review))
+                }
+            } else {
+                Text("\(run.session.pendingCount - run.choices.count) groups still pending. Undo covers every step until you leave.")
+                Button("Undo entire review", role: .destructive) {
+                    do {
+                        if let saved { try save(saved, initial, review) }
+                        if let originalAdvice { advice.cache = originalAdvice }
+                        self.saved = nil
+                        activated = false
+                        plan = AutomaticReview(session, cache: advice.cache)
+                        prompt = ""
+                        reply = ""
+                    } catch { message = error.localizedDescription }
+                }
+            }
+        }
+        if activated && !run.request.businesses.isEmpty {
+            Section("Research worldwide") {
+                Text("\(run.request.businesses.count) public businesses · \(prompt.utf8.count) bytes. Copy into a separate Codex task. If its output limit is reached, paste a complete subset and copy only what remains.")
+                Text("Only public names, optional ABNs, random IDs and categories are included.")
+                Button("Inspect request") { inspecting.toggle() }
+                if inspecting {
+                    Text(verbatim: prompt).font(.caption).accessibilityIdentifier("all.prompt")
+                }
+                Button(copied ? "Copied · Copy again" : "Copy all unanswered businesses") {
+                    UIPasteboard.general.setItems([["public.utf8-plain-text":prompt]], options:[.localOnly:true])
+                    copied = true
+                }.accessibilityIdentifier("all.copy")
+                PasteButton(payloadType: String.self) { if let value = $0.first { reply = value } }
+                TextEditor(text: $reply).frame(height: 90).autocorrectionDisabled().accessibilityLabel("Full AI reply")
+                Button("Validate and apply clear 90%+ results") {
+                    do {
+                        var next = run
+                        let results = try next.receive(reply)
+                        advance(next, results: results)
+                    } catch { message = error.localizedDescription }
+                }.disabled(reply.isEmpty).accessibilityIdentifier("all.apply")
+            }
+        }
+        if !run.choices.isEmpty {
+            DisclosureGroup(activated ? "Applied categories" : "Inspect clear matches") {
+                ForEach(run.session.groups) { group in
+                    if let id = run.session.ids[group.id], let label = run.choices[id] {
+                        Text(verbatim: group.first.merchant + " · " + label + " · " + String(group.items.count) + " payments")
+                    }
+                }
+            }
+        }
+        if !run.held.isEmpty {
+            Section("Check individually") {
+                ForEach(run.session.groups) { group in
+                    if let id = run.session.ids[group.id], let answer = run.held[id] {
+                        Text(verbatim: group.first.merchant + " · " + answer.category)
+                        Text(answer.holdReason(payments: 1) ?? "Check business and category").font(.caption)
+                        if let rating = answer.rating { Text("Model estimate · \(rating)%").font(.caption) }
+                        Text(verbatim: answer.explanation).font(.caption)
+                    }
+                }
+                Text("Open Manual Review and tap AI help for the recommendation.")
+            }
+        }
+        localGroups
+        if !run.held.isEmpty && session.excluded.isEmpty {
+            Button("Open list review") { manual(); dismiss() }
+        }
+    }
+
+    private func advance(_ next: AutomaticReview, results: [MerchantAnswer]) {
+        let expected = saved ?? initial
+        let baseline = initial, source = payload
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let request = try next.request.compactPrompt()
+                if !next.choices.isEmpty && (!activated || plan?.choices != next.choices) {
+                    let (updated, fresh) = try await Task.detached(priority: .userInitiated) {
+                        let edits = try next.session.applying(next.choices, assisted: true, to: baseline, in: source)
+                        return (edits, try CategoryReview(source, edits: edits))
+                    }.value
+                    try save(expected, updated, fresh)
+                    saved = updated
+                }
+                if !activated { originalAdvice = advice.cache }
+                if !results.isEmpty { advice.cache.record(results, session: next.session) }
+                prompt = request
+                inspecting = false
+                plan = next
+                activated = true
+                reply = ""
+                copied = false
             } catch { message = error.localizedDescription }
         }
     }
