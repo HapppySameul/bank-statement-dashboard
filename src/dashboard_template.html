@@ -298,7 +298,7 @@
     .empty { padding:28px; color:var(--ink-3); text-align:center; }
     .empty-note { color:var(--ink-3); font-size:.88rem; padding:10px 0; }
     .footnote { color:var(--ink-3); font-size:.78rem; margin-top:14px; line-height:1.45; }
-    .chart-hint { color:var(--ink-3); font-size:.8rem; margin:0 0 4px; }
+    .coverage-note, .chart-hint { color:var(--ink-3); font-size:.8rem; margin:0 0 4px; }
     .chart .nsewdrag, .chart .bars .point { cursor:pointer; }
     .drill { cursor:pointer; }
     tr.drill button:focus-visible { outline:2px solid currentColor !important; outline-offset:2px; }
@@ -636,6 +636,7 @@
                   <div><p class="big" id="balanceKpi">–</p><p>Balance overview · <span id="balanceDelta"></span></p></div>
                   <div class="legend" aria-hidden="true"><span><i class="stripes" style="background-color:var(--lime)"></i>Money in</span><span><i class="stripes" style="background-color:var(--orange)"></i>Money out</span><span><i class="line" style="background:var(--series-ink)"></i>Net</span></div>
                 </div>
+                <p id="flowCoverage" class="coverage-note"></p>
                 <p class="chart-hint no-print">Tap or drag to preview. Double-tap a month for transactions.</p>
                 <div class="cashflow-plot">
                   <div id="cashflowChart" aria-label="Monthly money in and money out"></div>
@@ -1022,10 +1023,21 @@
     // Daily running balance per account, rebuilt from each statement's opening
     // balance plus its own transactions, so it is independent of the filters.
     const selectedBanks=()=>byId('accountFilter').value ? [byId('accountFilter').value] : accounts;
-    const verifiedPeriods=new Map();
+    // Older desktop account_details exports omit both currency keys only for AUD.
+    function bankAUD(s) {
+      if([s.currency,s.account_currency].some(c=>c!==undefined && c!=='AUD')) return false;
+      return s.currency==='AUD' || s.account_currency==='AUD' ||
+        !!(s.bank && s.account_id && s.account_label===s.account && s.balance_difference===0 &&
+           !/\([A-Z]{3}\)$/.test(s.account_label));
+    }
+    function observedFlow(line,month,complete) {
+      return Object.hasOwn(line,month) && line[month]!==0 ? line[month] : complete?0:null;
+    }
+    const verifiedPeriods=new Map(), recordedRows=new Set();
     const buildBalanceHistory = () => {
       const result=Object.create(null);
       verifiedPeriods.clear();
+      recordedRows.clear();
       for(const account of accounts) {
         const source=statements.filter(s=>s.account===account);
         const periods=[], points=new Map();
@@ -1034,15 +1046,13 @@
         // Transactions are grouped by display name here. Ambiguous names cannot prove a balance.
         if(new Set(source.map(s=>s.coverage_id ?? s.account_id)).size>1) continue;
         const {items,overlap}=statementCoverage(source);
-        if(overlap || transactions.some(r=>r.account===account && !items.some(s=>
+        if(transactions.some(r=>r.account===account && !items.some(s=>
           r.statement_start===s.statement_start && r.statement_end===s.statement_end &&
           (!r.account_id || !s.account_id || r.account_id===s.account_id)))) continue;
         for(const s of items) {
           const {statement_start:start,statement_end:end}=s;
-          if(!s.reconciled || ![s.currency,s.account_currency].includes('AUD') ||
-              [s.currency,s.account_currency].some(c=>c!=null && c!=='AUD') ||
-              !Number.isFinite(s.opening_balance) || !Number.isFinite(s.closing_balance) ||
-              items.some(other=>other!==s && other.statement_start<end && other.statement_end>start)) continue;
+          if(!s.reconciled || !bankAUD(s) ||
+              !Number.isFinite(s.opening_balance) || !Number.isFinite(s.closing_balance)) continue;
           const rows=transactions.filter(r=>r.account===account && r.statement_start===start && r.statement_end===end);
           if(rows.some(r=>r.date<start || r.date>end || r.signed_amount==null || String(r.signed_amount).trim()==="" || !Number.isFinite(Number(r.signed_amount))) ||
              (s.transaction_count!=null && rows.length!==Number(s.transaction_count))) continue;
@@ -1054,10 +1064,29 @@
             entries.push([day,balance]);
           }
           if(Math.round(balance*100)!==Math.round(s.closing_balance*100)) continue;
+          // Activity can be observed even when overlapping periods prevent a safe balance.
+          for(const row of rows) recordedRows.add(row);
+          if(overlap && items.some(other=>other!==s && other.statement_start<=end && other.statement_end>=start &&
+                 statementCoverage([other,s]).overlap)) continue;
           for(const [day,value] of entries) points.set(day,value);
           points.set(end,s.closing_balance);
           points.set(addDays(end,1),null);
           periods.push(s);
+        }
+        if(overlap) {
+          // Keep both originals for review. A matching row across exports is ambiguous.
+          const seen=new Map();
+          for(const r of transactions) {
+            if(r.account!==account || !recordedRows.has(r)) continue;
+            const key=JSON.stringify([r.date,r.raw_description,r.signed_amount]);
+            const matches=seen.get(key)||[];
+            matches.push(r);
+            seen.set(key,matches);
+          }
+          for(const matches of seen.values()) {
+            if(matches.some(r=>r.statement_start!==matches[0].statement_start || r.statement_end!==matches[0].statement_end))
+              for(const r of matches) recordedRows.delete(r);
+          }
         }
         result[account]=[...points].sort(([a],[b])=>a.localeCompare(b));
       }
@@ -1132,8 +1161,12 @@
       }
       const balanceAccounts=selectedBanks();
       const endDay=range.end||lastDate, closing=totalBalanceAt(balanceAccounts,endDay), priorClosing=prior ? totalBalanceAt(balanceAccounts,prior.end) : null;
-      byId('balanceKpi').textContent=closing===null ? '–' : currency.format(closing);
-      byId('balanceDelta').innerHTML=closing===null ? 'No statement balances available' : `as at ${esc(fmtDay(endDay))}${priorClosing===null ? '' : ` · ${deltaText(closing, priorClosing, true)}`}`;
+      const known=balanceAccounts.map(account=>balanceAt(account,endDay)).filter(Number.isFinite);
+      const partial=closing===null && known.length>0;
+      byId('balanceKpi').textContent=known.length?currency.format(known.reduce(addSource,0)):'–';
+      byId('balanceDelta').innerHTML=!known.length?'No verified balances on '+esc(fmtDay(endDay)):
+        (partial?'Partial · '+known.length+' of '+balanceAccounts.length+' accounts · ':'')+
+        'as at '+esc(fmtDay(endDay))+(partial || priorClosing===null?'':' · '+deltaText(closing,priorClosing,true));
       const reviewCount=rows.filter(row => row.review_status==='review').length;
       byId('reviewKpi').textContent=reviewCount ? integer.format(reviewCount) : ''; byId('reviewKpi').hidden=!reviewCount;
       byId('comparisonLabel').textContent=prior ? `Compared with ${fmtDay(prior.start)} to ${fmtDay(prior.end)}` : '';
@@ -1277,12 +1310,18 @@
       plot('balanceChart', traces, baseLayout('', {showlegend:traces.length>1, legend:{orientation:'h',y:1.1,x:1,xanchor:'right'}, margin:{l:56,r:16,t:traces.length>1?36:16,b:40}, hovermode:'x unified', annotations:traces.length?[]:[{text:'No statement balances available',showarrow:false,xref:'paper',yref:'paper',x:.5,y:.5,font:{color:t.ink3}}]}), plotConfig);
 
       // Money in vs money out (hero chart)
-      const income=groupSum(rows,row=>row.month,incomeValue), spend=groupSum(rows,row=>row.month,spendValue);
+      const recorded=rows.filter(r=>recordedRows.has(r));
+      const income=groupSum(recorded,row=>row.month,incomeValue), spend=groupSum(recorded,row=>row.month,spendValue);
+      const complete=months.map(m=>monthCoverage(m)==='Verified complete');
+      const excluded=rows.length-recorded.length;
+      byId('flowCoverage').textContent=complete.every(Boolean) && !excluded?'':
+        'Partial coverage · Recorded activity only. Overlaps can double-count activity. Savings require complete months.'+
+        (excluded?' '+excluded+' unverified or possibly duplicated rows excluded from bars.':'');
       resetCashflowPreview();
       plot('cashflowChart',[
-        {name:'Money in',x:months,y:months.map(m=>monthCoverage(m)==='Verified complete'?income[m]||0:null),customdata:months,type:'bar',marker:{color:lime,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money in</extra>'},
-        {name:'Money out',x:months,y:months.map(m=>monthCoverage(m)==='Verified complete'?spend[m]||0:null),customdata:months,type:'bar',marker:{color:orange,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money out</extra>'},
-        {name:'Net savings',x:months,y:months.map(m=>monthCoverage(m)==='Verified complete'?(income[m]||0)-(spend[m]||0):null),customdata:months,type:'scatter',mode:'lines+markers',line:{color:t.line,width:1.5},marker:{size:7,color:t.panel,line:{color:t.line,width:2}},hovertemplate:'%{y:$,.2f}<extra>Net</extra>'}
+        {name:'Money in',x:months,y:months.map((m,i)=>observedFlow(income,m,complete[i])),customdata:months,type:'bar',marker:{color:lime,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money in</extra>'},
+        {name:'Money out',x:months,y:months.map((m,i)=>observedFlow(spend,m,complete[i])),customdata:months,type:'bar',marker:{color:orange,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money out</extra>'},
+        {name:'Net savings',x:months,y:months.map((m,i)=>complete[i]?(income[m]||0)-(spend[m]||0):null),customdata:months,type:'scatter',mode:'lines+markers',line:{color:t.line,width:1.5},marker:{size:7,color:t.panel,line:{color:t.line,width:2}},hovertemplate:'%{y:$,.2f}<extra>Net</extra>'}
       ], baseLayout('',{margin:{l:44,r:8,t:10,b:30},barmode:'group',bargap:.28,bargroupgap:.08,hoverdistance:-1,hovermode:'x unified',xaxis:{gridcolor:t.panel,type:'date',tickformat:'%b',dtick:'M1',hoverformat:'%B %Y'},yaxis:{gridcolor:t.grid,griddash:'dot',tickprefix:'$',tickformat:'~s',zeroline:true,zerolinecolor:t.line2}}), plotConfig);
 
       // Category share

@@ -115,3 +115,35 @@ console.log('Statement coverage and August aggregation passed');
   }
   assert.equal(report.monthCoverage('2026-09'),'Unobserved');
 }
+
+{
+  const accounts=['A','B'], currentRange=()=>({});
+  const period=(account,start,end)=>({...row(start,end),account,account_id:account,bank:'Example',
+    account_label:account,balance_difference:0,opening_balance:5,closing_balance:15,transaction_count:1});
+  const statements=[period('A','2026-07-01','2026-07-31'),period('B','2026-08-01','2026-08-31'),
+    period('A','2026-09-01','2026-09-30'),period('A','2026-09-10','2026-10-09')];
+  const transactions=statements.map(s=>({...s,date:s.statement_start.slice(0,7)+'-15',raw_description:'Test',signed_amount:10,credit:10,debit:0,flow:'income',month:s.statement_start.slice(0,7)}));
+  const api=eval(block('function addSource','const fmtMonth')+
+    block('function statementCoverage','function renderAccounts')+
+    block('const selectedBanks','function deltaText')+'({balanceAt,totalBalanceAt,monthCoverage,recordedRows,observedFlow,bankAUD})');
+  assert.equal(api.balanceAt('A','2026-07-31'),15);
+  assert.equal(api.balanceAt('A','2026-08-31'),null);
+  assert.equal(api.balanceAt('B','2026-08-31'),15);
+  assert.equal(api.totalBalanceAt(accounts,'2026-08-31'),null);
+  assert.equal(api.monthCoverage('2026-08'),'Partial');
+  assert.equal(api.observedFlow({'2026-08':10},'2026-08',false),10);
+  assert.equal(api.observedFlow({},'2026-08',false),null);
+  assert.equal(api.observedFlow({},'2026-08',true),0);
+  assert.equal(api.recordedRows.size,2);
+  const rows=transactions, months=['2026-07','2026-08','2026-09'];
+  const t={}, lime='', orange='', plotConfig={}, stripes=()=>{}, baseLayout=()=>{}, resetCashflowPreview=()=>{};
+  let chart;
+  const plot=(id,traces)=>{ chart=traces; };
+  eval(block('function addSource','const fmtMonth')+block('function statementCoverage','function renderAccounts')+
+    block('const spendValue','const spendRows')+block('const selectedBanks','function deltaText')+
+    block('// Money in vs money out (hero chart)','// Category share'));
+  assert.deepEqual(chart.map(trace=>trace.y),[[10,10,null],[null,null,null],[null,null,null]]);
+  assert.equal(api.balanceAt('A','2026-09-15'),null);
+  for(const change of [{currency:'USD'},{currency:null},{bank:null},{account_currency:'GBP'}])
+    assert.equal(api.bankAUD({...statements[0],...change}),false);
+}
