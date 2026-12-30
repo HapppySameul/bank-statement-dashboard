@@ -1,10 +1,21 @@
 import Foundation
 
 enum StatementValuations {
-    static func report(_ ledger: Ledger) -> [String: Any] {
+    static func fxNote(_ table: DisplayRates?) -> String {
+        guard let table, table.ratio("USD") != nil else { return "Frankfurter unavailable · missing USD conversions excluded" }
+        return "Frankfurter · " + table.date + ((table.age(Date()) ?? 5) > 4 ? " · stale" : "")
+            + " · one estimated rate across periods unless a dated rate was saved"
+    }
+
+    static func report(_ ledger: Ledger, displayRates: DisplayRates? = nil) -> [String: Any] {
         let bankAccounts = Dictionary(grouping: ledger.cashSnapshots, by: \.id)
         let brokerAccounts = Dictionary(grouping: ledger.brokerageStatements, by: \.accountID)
-        let rates = ledger.usdToAUDByDate ?? [:]
+        var rates = ledger.usdToAUDByDate ?? [:]
+        if let (usd, aud) = displayRates?.ratio("USD") {
+            for period in ledger.brokerageStatements where period.currency == "USD" && rates[period.end] == nil {
+                rates[period.end] = Decimal(aud) / Decimal(usd)
+            }
+        }
         let brokerPeriods = ledger.brokerageStatements.sorted { ($0.end, $0.accountID, $0.start) > ($1.end, $1.accountID, $1.start) }
         let brokerIDs = Dictionary(uniqueKeysWithValues: brokerAccounts.keys.sorted().enumerated().map { ($1, $0) })
         let registered = brokerPeriods.map { item -> [String: Any] in
@@ -13,6 +24,10 @@ enum StatementValuations {
              "currency": item.currency, "closing_value": dollars(item.closingCents),
              "holding_count": item.holdings.count, "checks": item.checks]
             row["audValue"] = audValue(item.closingCents, for: item, rates: rates)
+            if item.currency == "USD" {
+                row["source"] = ledger.usdToAUDByDate?[item.end] != nil
+                    ? "Statement · saved FX " + item.end : "Statement · " + fxNote(displayRates)
+            }
             return row
         }
 
@@ -66,6 +81,8 @@ enum StatementValuations {
                     "statementValue": dollars(holding.marketValueCents), "account": statement.accountLabel,
                     "priceDate": statement.end, "currency": statement.currency
                 ]
+                row["exchange"] = holding.exchange
+                row["price"] = holding.unitPrice.map { NSDecimalNumber(decimal: $0) }
                 if statement.currency != "AUD" {
                     row["audValue"] = audValue(holding.marketValueCents, for: statement, rates: rates)
                 }
@@ -97,7 +114,7 @@ enum StatementValuations {
         }
         if !incomplete.isEmpty {
             problems.append("Partial totals for " + incomplete.joined(separator: ", ") +
-                            ". Unpriced brokerage balances are excluded. Add USD rates for the missing statement dates.")
+                            ". Unpriced brokerage balances are excluded. Public exchange rates are unavailable.")
         }
         // Expose all latest candidates so a conflicting close cannot silently
         // win by input order in the independent brokerage estimate.
@@ -114,7 +131,7 @@ enum StatementValuations {
                   !failed.contains(last), !rows.contains(where: { $0.date == last.date && $0.cents != last.cents }) else { return nil }
             return ["name": last.name, "value": dollars(last.cents), "date": last.date]
         }
-        return ["available": true, "latestCashAccounts": latestCash, "bankCandidates": bankCandidates, "valuationSource": "statements", "months": months, "asOf": last,
+        return ["available": true, "fxNote": brokerPeriods.contains { $0.currency == "USD" } ? fxNote(displayRates) : "", "latestCashAccounts": latestCash, "bankCandidates": bankCandidates, "valuationSource": "statements", "months": months, "asOf": last,
                 "investmentStatements": registered, "holdings": holdings, "problems": problems]
     }
 

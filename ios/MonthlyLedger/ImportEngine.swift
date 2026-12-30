@@ -110,8 +110,14 @@ extension ImportedStatement {
                 "\(row.accountLabel) · \(row.start) – \(row.end)\n\(row.transactions.count) transactions · Closing \(amount(row.closingCents, "AUD")) · Reconciled"
             }.joined(separator: "\n")
         case .brokerage(let snapshot):
-            let held = snapshot.holdings.map { "\($0.symbol) × \($0.quantity)" }.joined(separator: ", ")
-            return "\(snapshot.accountLabel) · \(snapshot.start) – \(snapshot.end)\nClosing \(amount(snapshot.closingCents, snapshot.currency)) · Holdings and cash reconciled\n" + held
+            let held = snapshot.holdings.map { holding in
+                let price = holding.unitPrice?.formatted(.number.precision(.fractionLength(0...10))) ?? "unavailable"
+                let listing = holding.exchange ?? "venue unspecified"
+                let kind = holding.price == nil ? "implied price" : "price"
+                return "\(holding.symbol) · \(listing) × \(holding.quantity) · \(kind) \(price) · \(amount(holding.marketValueCents, snapshot.currency))"
+            }.joined(separator: "\n")
+            return "\(snapshot.accountLabel) · \(snapshot.start) – \(snapshot.end)\nClosing \(amount(snapshot.closingCents, snapshot.currency)) · Cash \(amount(snapshot.cashCents, snapshot.currency))\n"
+                + snapshot.checks.joined(separator: " · ") + "\n" + held
         }
     }
 

@@ -1,51 +1,43 @@
 import XCTest
 
-final class ScanDraftUITests: XCTestCase {
-    @MainActor private func open(_ state: String) -> XCUIApplication {
+final class BrokerageUITests: XCTestCase {
+    @MainActor func testStatementPreview() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-CoverageFixture", "-ScanDraft" + state]
+        app.launchArguments = ["-ManualFixture", "-BrokerCSVFixture"]
+        app.launchEnvironment["ManualFixtureID"] = UUID().uuidString
         app.launch()
-        app.buttons["Data Input"].tap()
-        XCTAssertTrue(app.buttons["Scan holdings"].waitForExistence(timeout: 12))
-        app.buttons["Scan holdings"].tap()
-        XCTAssertTrue(app.buttons["AI help with this scan"].waitForExistence(timeout: 30))
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = state
-        shot.lifetime = .keepAlways
-        add(shot)
-        return app
-    }
-
-    @MainActor func testEmpty() {
-        let app = open("Empty")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'unresolved'")).firstMatch.exists)
-    }
-
-    @MainActor func testPartialAI() {
-        let app = open("Partial")
-        app.buttons["AI help with this scan"].tap()
-        let field = app.textViews.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText(#"Result {"version":1,"total":"100.00"}"#)
-        app.buttons["Fill missing fields"].tap()
-        XCTAssertTrue(app.textFields["Account total"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.textFields["Account total"].value as? String, "100.00")
-    }
-
-    @MainActor func testFullPreview() {
-        let app = open("Full")
-        let check = app.switches["I checked this account, currency and date"]
-        for _ in 0..<4 {
-            if check.waitForExistence(timeout: 3) && check.isHittable { break }
-            app.swipeUp()
+        let input = app.buttons["Data Input"]
+        let button = app.buttons["Import brokerage statement"]
+        func open() {
+            XCTAssertTrue(button.waitForExistence(timeout: 8))
+            button.tap()
         }
-        XCTAssertTrue(check.waitForExistence(timeout: 15))
-        XCTAssertTrue(check.isHittable)
-        check.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        XCTAssertEqual(check.value as? String, "1")
-        app.buttons["Preview"].tap()
-        XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'AUD 100.00'")).firstMatch.waitForExistence(timeout: 60))
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        XCTAssertTrue(app.buttons["Add holding"].exists)
+        XCTAssertFalse(app.buttons["Scan holdings"].exists)
+        XCTAssertFalse(app.buttons["USD Exchange Rates"].exists)
+        open()
+        let preview = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '90.50' AND label CONTAINS '40.25' AND label CONTAINS 'VOO'")).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        app.buttons["Cancel"].tap()
+        app.buttons["Done"].tap()
+        open()
+        let save = app.buttons["Save statement"]
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        save.tap()
+        XCTAssertTrue(app.staticTexts["Imported"].firstMatch.waitForExistence(timeout: 8))
+        app.buttons["Done"].tap()
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        open()
+        XCTAssertTrue(app.staticTexts["Identical statement already imported."].waitForExistence(timeout: 8))
+        XCTAssertFalse(save.exists)
+        app.buttons["Done"].tap()
+        app.buttons["Wealth"].tap()
+        XCTAssertTrue(app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS 'VOO'")).firstMatch.waitForExistence(timeout: 30))
     }
 
     @MainActor func testOverviewOrder() {

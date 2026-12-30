@@ -18,9 +18,9 @@ if (( $# == 0 )); then
   set -- CoverageUITests/testReleaseNavigationAndBalances CoverageUITests/testPartialMonthSelection \
     MonthlyReviewUITests/testOverviewMonthPreviewAndNavigation CoverageUITests/testAccountsGap \
     CoverageUITests/testWealthTimeline CoverageUITests/testInvestmentDashboard \
-    CoverageUITests/testBrokeragePreview CoverageUITests/testFirstRunScanHoldings \
-    ScanDraftUITests/testEmpty ScanDraftUITests/testPartialAI ScanDraftUITests/testFullPreview \
-    ScanDraftUITests/testOverviewOrder BankRecoveryUITests/testRecovery \
+    CoverageUITests/testManualHolding CoverageUITests/testFirstRunPortfolio \
+    CoverageUITests/testManualQuoteConsent CoverageUITests/testListingCoverage BrokerageUITests/testStatementPreview \
+    BrokerageUITests/testOverviewOrder BankRecoveryUITests/testRecovery \
     RecapUITests/testExplicitFinishAndUndo CurrencyUITests/testSwitch
 fi
 selectors=()

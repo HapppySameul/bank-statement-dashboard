@@ -16,7 +16,7 @@ final class CoverageUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Imported"].exists)
     }
 
-    @MainActor func testFirstRunScanHoldings() {
+    @MainActor func testFirstRunPortfolio() {
         let app = XCUIApplication()
         app.launchArguments = ["-CoverageFixture", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
         app.launch()
@@ -24,13 +24,14 @@ final class CoverageUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Explore sample"].exists)
         app.buttons["Open Data Input"].tap()
         XCTAssertTrue(app.buttons["Import PDFs"].waitForExistence(timeout: 10))
-        let scan = app.buttons["Scan holdings"]
-        XCTAssertTrue(scan.exists)
-        if !scan.isHittable { app.swipeUp() }
-        scan.tap()
-        XCTAssertTrue(app.buttons["Choose screenshots"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["Scan holdings"].exists)
+        XCTAssertFalse(app.buttons["Import Desktop Dashboard"].exists)
+        let add = app.buttons["Add holding"]
+        for _ in 0..<4 where !add.isHittable { app.swipeUp() }
+        add.tap()
+        XCTAssertTrue(app.textFields["Ticker or name"].waitForExistence(timeout: 10))
         app.buttons["Cancel"].tap()
-        XCTAssertTrue(app.buttons["Scan holdings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Import brokerage statement"].waitForExistence(timeout: 10))
         app.buttons["Overview"].tap()
         XCTAssertTrue(app.buttons["Open Data Input"].waitForExistence(timeout: 10))
     }
@@ -64,32 +65,43 @@ final class CoverageUITests: XCTestCase {
 }
 
 extension CoverageUITests {
-    @MainActor func testBrokeragePreview() {
+    @MainActor func testManualHolding() {
+        continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-CoverageFixture"]
+        app.launchArguments = ["-ManualFixture"]
+        app.launchEnvironment["ManualFixtureID"] = UUID().uuidString
         app.launch()
-        app.buttons["Explore sample"].tap()
-        XCTAssertTrue(app.buttons["Wealth"].waitForExistence(timeout: 30))
-        app.buttons["Wealth"].tap()
-        let web = app.webViews.firstMatch
-        func item(_ label: String) -> XCUIElement {
-            web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
-        }
-        XCTAssertTrue(item("allocation").waitForExistence(timeout: 30))
-        XCTAssertFalse(item("Import brokerage snapshot").exists)
         app.buttons["Data Input"].tap()
-        app.buttons["Snapshot JSON & allocation settings"].tap()
-        let button = item("Import brokerage snapshot")
-        XCTAssertTrue(button.waitForExistence(timeout: 10))
-        for _ in 0..<8 where !button.isHittable { web.swipeUp() }
-        button.tap()
-        let field = web.textViews.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText(#"{"version":1,"as_of":"2026-01-01","source":"Test","fx":{"source":"Test","as_of":"2026-01-01","aud_per_unit":{"AUD":1}},"accounts":[{"broker":"Sample","currency":"AUD","account_value":123}]}"#)
-        web.buttons["Preview snapshot"].tap()
-        XCTAssertTrue(item("AUD 123.00").waitForExistence(timeout: 5))
+        let add = app.buttons["Add holding"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        func enter(_ field: String, _ value: String) {
+            let input = app.textFields[field]
+            XCTAssertTrue(input.waitForExistence(timeout: 5))
+            input.tap()
+            input.typeText(value)
+        }
+        enter("Ticker or name", "Vanguard")
+        app.buttons.matching(NSPredicate(format:"label CONTAINS 'VOO'")).firstMatch.tap()
+        enter("Broker", "Synthetic")
+        enter("Units", "3")
+        enter("Purchase price", "25")
+        let review = app.buttons["Review holding"]
+        if !review.isHittable { app.swipeUp() }
+        review.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label CONTAINS 'USD 75'")).firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Save holding"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        app.buttons["Wealth"].tap()
+        let holding = app.webViews.buttons.matching(NSPredicate(format:"label CONTAINS 'VOO'")).firstMatch
+        XCTAssertTrue(holding.waitForExistence(timeout: 25))
+        XCTAssertTrue(holding.label.contains("Quote unavailable"))
+        holding.tap()
+        XCTAssertTrue(app.webViews.staticTexts["USD 75"].waitForExistence(timeout: 5))
     }
+
 }
 
 extension CoverageUITests {
@@ -117,27 +129,7 @@ extension CoverageUITests {
         XCTAssertTrue(text("Tracked balance change"))
     }
 
-    @MainActor func testPhotoReview() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "LedgerOCR-Synthetic",
-                          "Use only the isolated simulator seeded with the synthetic IBKR screenshot")
-        let app = XCUIApplication()
-        app.launchArguments = ["-CoverageFixture"]
-        app.launch()
-        XCTAssertTrue(app.buttons["Wealth"].waitForExistence(timeout: 30))
-        app.buttons["Wealth"].tap()
-        app.buttons["Data Input"].tap()
-        app.buttons["Scan holdings"].tap()
-        app.buttons["Choose screenshots"].tap()
-        let picker = app.buttons["Photos"]
-        _ = picker.waitForExistence(timeout: 12)
-        sleep(4)
-        // Isolated iPhone 18 Pro, synthetic screenshot first in the photo grid.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.43)).tap()
-        sleep(1)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.16)).tap()
-        XCTAssertTrue(app.textFields["Account total"].waitForExistence(timeout: 35))
-        XCTAssertEqual(app.textFields["Account total"].value as? String, "1234.56")
-    }
+
 }
 
 final class BankRecoveryUITests: XCTestCase {
@@ -234,7 +226,7 @@ extension CoverageUITests {
         for _ in 0..<4 where !missing.isHittable { web.swipeUp(velocity: .slow) }
         capture("Missing FX")
         tap("Open Data Input")
-        XCTAssertTrue(app.buttons["Snapshot JSON & allocation settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Income statement"].waitForExistence(timeout: 10))
     }
 }
 
@@ -319,11 +311,108 @@ extension CoverageUITests {
         XCTAssertTrue(source.waitForExistence(timeout: 10))
         capture("Known total")
         tab("Data Input")
-        XCTAssertTrue(app.buttons["Snapshot JSON & allocation settings"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Income statement"].waitForExistence(timeout: 8))
         tab("Settings")
         XCTAssertTrue(app.buttons["Exit sample"].waitForExistence(timeout: 8))
         capture("Settings")
         tab("Overview")
         bank("Closing balance")
+    }
+}
+
+extension CoverageUITests {
+    /// Keep broker lots but merge venue aliases. Change display settings before visiting Wealth.
+    @MainActor func testListingCoverage() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-CoverageFixture"]
+        let web = app.webViews.firstMatch
+        func launch(_ accounts: String) {
+            app.launchEnvironment["SamplePortfolio"] = #"{"version":1,"source":"Synthetic","as_of":"2026-09-30","fx":{"source":"Example","as_of":"2026-09-30","aud_per_unit":{"AUD":1,"USD":1.5}},"accounts":[\#(accounts)]}"#
+            app.launch()
+            app.buttons["Explore sample"].tap()
+            XCTAssertTrue(web.waitForExistence(timeout: 20))
+        }
+        func switchTo(_ code: String) {
+            app.buttons["Settings"].tap()
+            app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Display currency'")).firstMatch.tap()
+            app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@",code)).firstMatch.tap()
+            app.buttons["Overview"].tap()
+        }
+        func capture(_ label: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = label
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        func holding(_ text: String) -> XCUIElement {
+            let result = web.buttons.matching(NSPredicate(format:"label CONTAINS %@",text)).firstMatch
+            XCTAssertTrue(result.waitForExistence(timeout: 15), text)
+            for _ in 0..<9 where !result.isHittable { web.swipeUp() }
+            XCTAssertTrue(result.isHittable)
+            return result
+        }
+        let first = #"{"broker":"North","currency":"USD","account_value":50,"cash":0,"holdings":[{"symbol":"VOO","exchange":"ARCA","quote_currency":"USD","market_value":50,"quantity":1}]}"#
+        let second = #"{"broker":"West","currency":"USD","account_value":150,"cash":0,"holdings":[{"symbol":"VOO","exchange":"NYSE ARCA","quote_currency":"USD","market_value":100,"quantity":2},{"symbol":"VOO","exchange":"OTHER","quote_currency":"USD","market_value":50,"quantity":1}]}"#
+        launch(first + "," + second)
+        switchTo("USD")
+        let period = web.otherElements.matching(NSPredicate(format: "value == 'All dates'")).firstMatch
+        XCTAssertTrue(period.waitForExistence(timeout: 10))
+        period.tap()
+        app.descendants(matching: .any).matching(NSPredicate(format:"label == 'Year to date'")).firstMatch.tap()
+        app.buttons["Accounts"].tap()
+        app.buttons["Wealth"].tap()
+        let merged = holding("VOO · NYSE ARCA")
+        XCTAssertTrue(merged.label.contains("225.00") && merged.label.contains("3 units"), merged.label)
+        XCTAssertEqual(web.buttons.matching(NSPredicate(format:"label CONTAINS 'VOO · NYSE ARCA'")).count,1)
+        XCTAssertTrue(holding("VOO · OTHER").label.contains("75.00"))
+        capture("Same ticker separate venues")
+        merged.tap()
+        for broker in ["North","West"] {
+            XCTAssertTrue(web.staticTexts.matching(NSPredicate(format:"label CONTAINS %@",broker)).firstMatch.waitForExistence(timeout: 5))
+        }
+        capture("Broker lots")
+        web.buttons["Close"].tap()
+        switchTo("AUD")
+        app.buttons["Wealth"].tap()
+        XCTAssertTrue(holding("VOO · NYSE ARCA").label.contains("225.00"))
+        app.terminate()
+        launch(#"{"broker":"North","currency":"USD","account_value":50,"cash":0,"holdings":[{"symbol":"VOO","exchange":"ARCA","quote_currency":"USD","market_value":50,"quantity":1},{"symbol":"VOO","exchange":"NYSE ARCA","quote_currency":"USD","market_value":50,"quantity":1}]}"#)
+        app.buttons["Wealth"].tap()
+        XCTAssertTrue(holding("VOO · NYSE ARCA").label.contains("Check duplicate"))
+        capture("Ambiguous duplicate withheld")
+    }
+}
+
+extension CoverageUITests {
+    @MainActor func testManualQuoteConsent() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ManualFixture"]
+        app.launchEnvironment["ManualFixtureID"] = UUID().uuidString
+        app.launch()
+        app.buttons["Data Input"].tap()
+        app.buttons["Add holding"].tap()
+        let ticker = app.textFields["Ticker or name"]
+        ticker.tap()
+        ticker.typeText("QLTY")
+        let venue = app.textFields["Exchange"]
+        venue.tap()
+        venue.typeText("ASX")
+        let consent = app.switches.matching(NSPredicate(format:"label CONTAINS 'Betashares fund'")).firstMatch
+        XCTAssertTrue(consent.waitForExistence(timeout: 5))
+        if !consent.isHittable { app.swipeUp() }
+        XCTAssertEqual(consent.value as? String, "0")
+        consent.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertEqual(consent.value as? String, "1")
+        if !ticker.isHittable { app.swipeDown() }
+        ticker.tap()
+        ticker.typeText("A")
+        XCTAssertEqual(consent.value as? String, "0")
+        ticker.typeText(XCUIKeyboardKey.delete.rawValue)
+        let exact = app.buttons["Use exact ticker"]
+        if !exact.isHittable { app.swipeUp() }
+        exact.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label CONTAINS 'Public quote unavailable'")).firstMatch.waitForExistence(timeout: 5))
     }
 }

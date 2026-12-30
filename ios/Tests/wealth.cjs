@@ -45,3 +45,28 @@ assert.equal(get().indices[0].alpha,undefined);
 delete months[3].flow;
 assert.ok(get().error);
 console.log('Signed balances, source replacement, missing FX, flows, performance and risk passed');
+
+const {manualPositions,securityGroups,allocationRows}=eval(html.slice(html.indexOf('function convertedCents'),html.indexOf('function drawWealth'))+'({manualPositions,securityGroups,allocationRows})');
+const lot={symbol:'QLTY',broker:'One',currency:'AUD',exchange:'ASX',units:1.5,cost:30,price:35.25,
+  asOf:'2026-02-02',date:'2026-02-01',audRate:1,id:'1'};
+assert.throws(()=>manualPositions([lot,lot]),/Duplicate/);
+const positions=manualPositions([lot,{...lot,id:'2',broker:'Two',symbol:'QLTY.AX',exchange:'XASX'},
+  {...lot,id:'3',currency:'EUR',exchange:'XETRA',audRate:undefined},
+  {...lot,id:'4',price:undefined,asOf:undefined,symbol:'VOO',exchange:'ARCA',currency:'USD'}]);
+assert.deepEqual(positions.map(r=>r.cents),[5288,5288,null,null]);
+assert.equal(positions[3].native,null);
+const groups=securityGroups(positions);
+assert.equal(groups.length,3);
+assert.equal(groups[0].units,3);
+assert.equal(groups[0].cents,10576);
+assert.deepEqual(groups[0].lots.map(l=>l.broker),['One','Two']);
+const h={symbol:'VOO',exchange:'NYSE ARCA',quote_currency:'USD',market_value:10,quantity:1};
+const a={broker:'One',currency:'USD',holdings:[h]};
+const snapshot={accounts:[a,{...a,broker:'Two',holdings:[{...h,exchange:'ARCX'}]}],fx:{aud_per_unit:{USD:1.5}}};
+assert.equal(securityGroups(allocationRows(snapshot,[lot]))[0].cents,3000);
+assert.equal(securityGroups([{...positions[0]},{...positions[0],quote:'USD'}]).length,2);
+console.log('Listing aliases, broker lots, source replacement and missing valuations passed');
+const conflict=securityGroups(allocationRows({...snapshot,accounts:[{...a,holdings:[h,{...h,exchange:'ARCA'}]}]},[]))[0];
+assert.equal(conflict.ambiguous,true);
+assert.equal(conflict.cents,null);
+assert.equal(conflict.lots.length,2);

@@ -57,6 +57,8 @@ struct ImportReportScreen: View {
                             } else if row.needsAttention, row.job != nil {
                                 HStack(spacing: 18) {
                                     switch row.status {
+                                    case .preview:
+                                        Button("Save statement") { store.approveBrokerage(row) }
                                     case .locked:
                                         Button("Unlock") { unlocking = row }
                                     case .scan:
@@ -64,7 +66,11 @@ struct ImportReportScreen: View {
                                     default:
                                         Button("Retry") { Task { await store.retry(row) } }
                                     }
-                                    Button(row.status == .scan ? "Reject scan" : "Remove", role: .destructive) { removing = row }
+                                    if row.status == .preview && row.job?.queued == nil {
+                                        Button("Cancel") { store.discard(row) }
+                                    } else {
+                                        Button(row.status == .scan ? "Reject scan" : "Remove", role: .destructive) { removing = row }
+                                    }
                                 }
                                 .buttonStyle(.borderless)
                                 .font(.subheadline.weight(.medium))

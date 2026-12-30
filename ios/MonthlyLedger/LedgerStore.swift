@@ -50,7 +50,7 @@ final class LedgerStore: ObservableObject {
     }
 
     enum Status: String {
-        case imported = "Imported", duplicate = "Skipped", locked = "Locked", review = "Review", scan = "Check scan"
+        case preview = "Check brokerage", imported = "Imported", duplicate = "Skipped", locked = "Locked", review = "Review", scan = "Check scan"
         var needsAttention: Bool { self != .imported && self != .duplicate }
     }
 
@@ -188,7 +188,7 @@ final class LedgerStore: ObservableObject {
         let jobs = await Task.detached(priority: .userInitiated) {
             ImportEngine.discover(urls, folders: folders)
         }.value
-        let existing = importResults.filter { $0.needsAttention && $0.job?.queued != nil }
+        let existing = importResults.filter { $0.needsAttention && ($0.job?.queued != nil || $0.status == .preview) }
         importResults = existing
         if jobs.isEmpty {
             importResults.append(.init(file: "Files", message: "No PDFs found. Choose a PDF or folder containing statements."))
@@ -198,6 +198,11 @@ final class LedgerStore: ObservableObject {
     }
 
     #if targetEnvironment(simulator)
+    static let manualFixture: URL? = {
+        guard ProcessInfo.processInfo.arguments.contains("-ManualFixture") else { return nil }
+        let id = UUID(uuidString: ProcessInfo.processInfo.environment["ManualFixtureID"] ?? "") ?? UUID()
+        return FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
+    }()
     private static let cleanupFixture = ProcessInfo.processInfo.arguments.contains("-CleanupFixture")
         ? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true) : nil
     private var denyRemoval = true
@@ -205,6 +210,9 @@ final class LedgerStore: ObservableObject {
 
     private func inboxForImport() throws -> StatementInbox {
         #if targetEnvironment(simulator)
+        if let folder = Self.manualFixture {
+            return try StatementInbox(root: folder.appendingPathComponent("Inbox"))
+        }
         if let folder = Self.cleanupFixture {
             let inbox = try StatementInbox(root: folder.appendingPathComponent("Inbox"))
             let pdf = folder.appendingPathComponent("Synthetic.pdf")
@@ -274,10 +282,75 @@ final class LedgerStore: ObservableObject {
         do {
             try result.job?.queued?.remove()
             scanReviews[result.id] = nil
+            previews[result.id] = nil
             importResults.removeAll { $0.id == result.id }
         } catch {
             replace(.init(file: result.file, message: "Could not remove the pending PDF. Unlock the phone and retry.",
                           job: result.job), previous: result.id)
+        }
+    }
+
+    private var previews: [String: (ImportedStatement, String)] = [:]
+
+    func importBrokerage(_ url: URL) async {
+        guard !isImporting, storageError == nil, dashboardStorageError == nil, sample == nil else { return }
+        begin("Checking brokerage statement…")
+        defer { end() }
+        let job = ImportEngine.Job(url: url)
+        importResults.removeAll { !$0.needsAttention }
+        do {
+            let (statement, digest) = try await Task.detached(priority: .userInitiated) {
+                let data = try Self.readFile(at: url, limit: StatementImporter.maxBytes)
+                let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                if url.pathExtension.lowercased() == "csv" { return (try BrokerageCSV.read(data), digest) }
+                let reading = try StatementImporter.inspect(data, passwords: [], savedPasswords: { try StatementPasswords.candidates() })
+                guard case .brokerage(let statement) = reading.statement, reading.scannedPages.isEmpty else {
+                    throw ImportError.missing("a searchable IBKR or Betashares brokerage PDF")
+                }
+                return (statement, digest)
+            }.value
+            try preview(statement, digest: digest, job: job, previous: job.id)
+        } catch {
+            let message = (error as? ImportError)?.localizedDescription ?? "Download the statement locally and choose it again."
+            let hint = url.pathExtension.lowercased() == "csv" ? " Check the CSV example in Data Input." : " For locked PDFs use Import PDFs to enter the password."
+            importResults.append(.init(file: job.name, message: message + hint))
+        }
+    }
+
+    private func checkSources(_ statement: BrokerageStatement) throws {
+        guard dashboardStorageError == nil,
+              let overlay = try? JSONSerialization.jsonObject(with: Data((dashboard.brokerageOverlay ?? "{}").utf8)) as? [String: Any]
+        else { throw ImportError.missing("saved portfolio data to check overlap") }
+        let broker = ManualLot.brokerKey(statement.accountLabel.components(separatedBy: " ••")[0])
+        guard let rows = (overlay["lots"] ?? []) as? [Any],
+              let data = try? JSONSerialization.data(withJSONObject: rows),
+              let lots = try? JSONDecoder().decode([ManualLot].self, from: data) else {
+            throw ImportError.missing("saved manual lots to check overlap")
+        }
+        guard !lots.contains(where: { ManualLot.brokerKey($0.broker) == broker }) else {
+            throw ImportError.missing("a distinct broker. Check existing manual lots in Add holding before importing this broker")
+        }
+    }
+
+    private func preview(_ statement: BrokerageStatement, digest: String, job: ImportEngine.Job, previous: String) throws {
+        if ledger.hasImported(digest) || ledger.brokerageStatements.contains(statement) {
+            finishProcessed(job, previous: previous, message: "Identical statement already imported.", status: .duplicate)
+            return
+        }
+        try statement.validateImport(against: ledger)
+        try checkSources(statement)
+        let document = ImportedStatement.brokerage(statement)
+        previews[job.id] = (document, digest)
+        let warning = dashboard.brokerageOverlay == nil ? "" : "\nCheck saved holdings for overlap. A newer or same-day legacy estimate can replace statement balances in Wealth until archived."
+        replace(.init(file: job.name, message: document.summary + warning, status: .preview, job: job), previous: previous)
+    }
+
+    func approveBrokerage(_ result: ImportOutcome) {
+        guard !isImporting, let job = result.job, let (document, digest) = previews.removeValue(forKey: result.id) else { return }
+        do { try commit(document, digest: digest, job: job, previous: result.id) }
+        catch {
+            if job.queued != nil { report(error, job: job, previous: result.id) }
+            else { replace(.init(file: job.name, message: error.localizedDescription), previous: result.id) }
         }
     }
 
@@ -342,6 +415,8 @@ final class LedgerStore: ObservableObject {
                         scanReviews[job.id] = ScanReview(document: document, digest: digest, pages: reading.scannedPages, password: reading.passwordUsed == nil ? nil : password)
                         let message = "On-device text recognition on \(reading.scannedPages.count) page(s). Compare these values with the original before adding.\n" + document.summary + warning
                         replace(.init(file: job.name, message: message, status: .scan, job: job), previous: original.id)
+                    } else if case .brokerage(let statement) = document {
+                        try preview(statement, digest: digest, job: job, previous: original.id)
                     } else {
                         try commit(document, digest: digest, job: job, previous: original.id, warning: warning)
                     }
@@ -360,6 +435,7 @@ final class LedgerStore: ObservableObject {
     private func commit(_ document: ImportedStatement, digest: String, job: ImportEngine.Job,
                         previous: String, warning: String = "") throws {
         var updated = ledger
+        if case .brokerage(let statement) = document { try checkSources(statement) }
         let count = try updated.importVerified(document, fingerprint: digest)
         do { try saveLedger(updated) } catch { throw ImportError.saveFailed }
         if count > 0 { sample = nil }
@@ -489,7 +565,7 @@ final class LedgerStore: ObservableObject {
 
     private static func protectedFile(_ name: String) throws -> URL {
         #if targetEnvironment(simulator)
-        if let folder = cleanupFixture {
+        if let folder = manualFixture ?? cleanupFixture {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             return folder.appendingPathComponent(name)
         }

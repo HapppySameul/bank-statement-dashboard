@@ -19,9 +19,9 @@ struct DashboardScreen: View {
 
     @ObservedObject var store: LedgerStore
     @Environment(\.scenePhase) private var scenePhase
-    @State private var openHoldingsScan = false
-    @State private var pendingScan: String?
-    @State private var scanRevision = 0
+    @State private var addingHolding = false
+    @State private var pickingBrokerage = false
+    @State private var portfolioRevision = 0
     @State private var isPickingFiles = false
     @State private var isPickingFolder = false
     @State private var recovery = false
@@ -31,12 +31,10 @@ struct DashboardScreen: View {
     @State private var changedCategories = false
     @State private var source: Source
     @State private var report: Report?
-    @State private var isChoosingFile = false
     @State private var isPickingRules = false
     @State private var proposedRules: MerchantLibrary?
     @State private var confirmingRemoval = false
     @State private var categoryCopy: [String: String]?
-    @State private var isEditingRates = false
     @State private var isImporting = false
     @State private var problem: String?
     @AppStorage("ledger.displayCurrency") private var displayCode = "AUD"
@@ -49,7 +47,6 @@ struct DashboardScreen: View {
     private enum ReportPage: String {
         case overview, accounts
         case wealth = "net-worth"
-        case portfolioInput = "portfolio-input"
         case income = "income-statement"
         case transactions = "transactionSection"
     }
@@ -75,11 +72,6 @@ struct DashboardScreen: View {
     @StateObject private var advice = ReviewAdviceStore()
     @State private var sampleEdits = DashboardEdits()
 
-    private var usdDates: [String] {
-        guard source == .device, store.sample == nil else { return [] }
-        return Set(store.ledger.brokerageStatements.filter { $0.currency == "USD" }.map(\.end)).sorted(by: >)
-    }
-
     init(store: LedgerStore) {
         self.store = store
         _source = State(initialValue: store.dashboard.desktop != nil && !store.hasStatements ? .desktop : .device)
@@ -93,7 +85,7 @@ struct DashboardScreen: View {
         if source == .desktop { return .desktop }
         if store.sample != nil { return .sample }
         if store.isImporting { return .importing }
-        return store.hasStatements || page == .wealth || page == .portfolioInput ? .device(store.ledgerRevision) : .empty
+        return store.hasStatements || page == .wealth || store.dashboard.brokerageOverlay != nil ? .device(store.ledgerRevision) : .empty
     }
 
     @ViewBuilder
@@ -107,9 +99,6 @@ struct DashboardScreen: View {
             }
         }
         .disabled(store.isImporting || store.storageError != nil)
-        Button { isChoosingFile = true } label: {
-            Label("Import Desktop Dashboard", systemImage: "square.and.arrow.down")
-        }
         Button { store.presentingResults = true } label: {
             Label("Import results", systemImage: "checklist")
         }
@@ -163,22 +152,25 @@ struct DashboardScreen: View {
 
     private var statements: some View {
         List {
-            Section("Statements") { importActions }
+            Section("Bank statements") { importActions }
             Section("Portfolio") {
                 if store.sample == nil && source == .device {
-                    Button { openHoldingsScan = true } label: {
-                        Label("Scan holdings", systemImage: "viewfinder")
-                    }.disabled(store.isImporting || store.storageError != nil || store.dashboardStorageError != nil)
-                    Text("Choose screenshots or enter holdings manually. Review figures before saving.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Button { select(.portfolioInput) } label: {
-                    Label("Snapshot JSON & allocation settings", systemImage: "slider.horizontal.3")
-                }
-                if !usdDates.isEmpty {
-                    Button { isEditingRates = true } label: {
-                        Label("USD Exchange Rates", systemImage: "arrow.left.arrow.right")
+                    Group {
+                        Button { addingHolding = true } label: {
+                            Label("Add holding", systemImage: "plus.circle")
+                        }
+                        Button { chooseBrokerage() } label: {
+                            Label("Import brokerage statement", systemImage: "doc.badge.plus")
+                        }
                     }
+                    .disabled(store.isImporting || store.storageError != nil || store.dashboardStorageError != nil)
+                    DisclosureGroup("Supported PDF and CSV formats") {
+                        Text("IBKR USD MTM summary or Betashares Direct AUD statement PDF. For CSV use this exact header and one row per listing, repeating cash and total. Use IBKR or Betashares, no quotes or thousands separators.")
+                        Text(BrokerageCSV.header + "\n" + BrokerageCSV.example).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                    Text(StatementValuations.fxNote(rates)).font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text("Switch to the on-device ledger in Settings to add holdings or import brokerage statements.")
                 }
             }
             if store.sample == nil {
@@ -201,6 +193,20 @@ struct DashboardScreen: View {
         .disabled(isImporting)
     }
 
+    private func chooseBrokerage() {
+        #if targetEnvironment(simulator)
+        if let folder = LedgerStore.manualFixture, ProcessInfo.processInfo.arguments.contains("-BrokerCSVFixture") {
+            let file = folder.appendingPathComponent("Synthetic.csv")
+            do {
+                try (BrokerageCSV.header + "\n" + BrokerageCSV.example).write(to: file, atomically: true, encoding: .utf8)
+                Task { await store.importBrokerage(file) }
+            } catch { problem = error.localizedDescription }
+            return
+        }
+        #endif
+        pickingBrokerage = true
+    }
+
     private func select(_ destination: ReportPage) {
         page = destination
         panel = nil
@@ -218,7 +224,7 @@ struct DashboardScreen: View {
                 select(.accounts)
             }.disabled(report?.key != reportKey)
             destination("Data Input", "doc.on.doc.fill",
-                        panel == .statements || (panel == nil && [.income, .transactions, .portfolioInput].contains(page))) {
+                        panel == .statements || (panel == nil && [.income, .transactions].contains(page))) {
                 panel = .statements
             }
             destination("Review", "checklist", categorising) {
@@ -260,7 +266,7 @@ struct DashboardScreen: View {
                     Label("Monthly Ledger", systemImage: "chart.bar.xaxis")
                         .font(.title.bold())
                         .accessibilityAddTraits(.isHeader)
-                    Text("Import statements or scan brokerage screenshots to get started.")
+                    Text("Import statements or add a holding to get started.")
                     Button("Open Data Input") { panel = .statements }
                         .buttonStyle(.borderedProminent)
                     Button("Explore sample") { store.showSample() }
@@ -273,13 +279,13 @@ struct DashboardScreen: View {
             .defaultScrollAnchor(.center)
         } else if let report, report.key == reportKey {
             DashboardWebView(html: report.html, currencyScript: currencyScript,
-                             page: page.rawValue, pendingScan: $pendingScan, showCurrency: { showingCurrency = true },
+                             page: page.rawValue, showCurrency: { showingCurrency = true },
                              didNavigate: { id in
                                  if let destination = ReportPage(rawValue: id) { page = destination }
                              },
                              brokerage: report.isDesktop || store.sample != nil ? nil : { value in
-                                 guard store.sample == nil else { throw DashboardError.invalidExport }
-                                 return try store.updateBrokerageOverlay(value)
+                                 guard store.sample == nil, value == nil else { throw DashboardError.invalidExport }
+                                 return try store.updateBrokerageOverlay(nil)
                              },
                              openDataInput: { panel = .statements },
                              pickStatements: report.isDesktop || store.sample != nil ? nil : { panel = .statements }) { ids, category, merchant, future in
@@ -294,7 +300,7 @@ struct DashboardScreen: View {
                                                        desktop: report.isDesktop, merchant: merchant, future: future)
             }
             .id(source)
-            .id(scanRevision)
+            .id(portfolioRevision)
 
         } else if problem != nil {
             ContentUnavailableView("Dashboard unavailable", systemImage: "chart.bar.xaxis",
@@ -386,9 +392,14 @@ struct DashboardScreen: View {
                 }
                 // Avoid rebuilding the web report for each PDF in a batch.
                 if reportKey == .importing { return }
-                if page != .wealth && page != .portfolioInput { page = .overview }
+                if page != .wealth { page = .overview }
                 report = nil
                 if reportKey != .empty { await load(source) }
+            }
+            .onChange(of: rates) { _, _ in
+                if source == .device, store.sample == nil, !store.ledger.brokerageStatements.isEmpty {
+                    Task { await load(.device) }
+                }
             }
             .onChange(of: source) { _, _ in select(.overview) }
             .onChange(of: store.ledgerRevision) { _, _ in source = .device }
@@ -411,17 +422,14 @@ struct DashboardScreen: View {
                 case .failure(let error): store.reportPickerFailure(error)
                 }
             }
-            .sheet(isPresented: $openHoldingsScan, onDismiss: {
-                if pendingScan != nil {
-                    scanRevision += 1
-                    select(.portfolioInput)
+            .sheet(isPresented: $addingHolding, onDismiss: { portfolioRevision += 1 }) {
+                ManualPortfolio(store: store, rates: rates)
+            }
+            .fileImporter(isPresented: $pickingBrokerage, allowedContentTypes: [.pdf, .commaSeparatedText]) { result in
+                switch result {
+                case .success(let file): Task { await store.importBrokerage(file) }
+                case .failure(let error): store.reportPickerFailure(error)
                 }
-            }) {
-                BrokeragePhotos { json in
-                    pendingScan = json
-                    openHoldingsScan = false
-                }
-                .interactiveDismissDisabled()
             }
             .sheet(isPresented: $store.presentingResults) { ImportReportScreen(store: store) }
             .sheet(isPresented: $managingPasswords) { SavedPasswordsScreen() }
@@ -432,10 +440,6 @@ struct DashboardScreen: View {
             .onOpenURL { url in
                 guard url.isFileURL, url.pathExtension.lowercased() == "pdf" else { return }
                 Task { await store.importFiles([url]) }
-            }
-            .sheet(isPresented: $isEditingRates) {
-                StatementRatesScreen(dates: usdDates, rates: store.ledger.usdToAUDByDate ?? [:],
-                                     onSave: store.saveUSDRates)
             }
             .fileImporter(isPresented: $isPickingRules, allowedContentTypes: [.json]) { result in
                 Task {
@@ -474,19 +478,6 @@ struct DashboardScreen: View {
             .confirmationDialog("Remove imported rules from all device accounts?",
                                 isPresented: $confirmingRemoval, titleVisibility: .visible) {
                 Button("Remove imported rules", role: .destructive) { replaceRules(nil) }
-            }
-            .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.html]) { result in
-                Task {
-                    isImporting = true
-                    defer { isImporting = false }
-                    do {
-                        try await store.importDesktopDashboard(result.get())
-                        advice.reset(scope: "desktop")
-                        if source == .desktop { await load(.desktop) }
-                        else { source = .desktop }
-                        select(.overview)
-                    } catch { problem = error.localizedDescription }
-                }
             }
             .alert("Dashboard", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -528,11 +519,12 @@ struct DashboardScreen: View {
         let isSample = store.sample != nil
         let ledger = store.sample ?? store.ledger
         let snapshot = store.dashboard.desktop
+        let fx = rates
         let library = isSample ? nil : store.dashboard.merchantLibrary
         let edits = isDesktop ? store.dashboard.desktopEdits : isSample ? sampleEdits : store.dashboard.deviceEdits
         do {
             let result = try await Task.detached(priority: .userInitiated) {
-                let payload = try (isDesktop ? snapshot : nil) ?? DashboardPayload.local(ledger, sample: isSample, library: library)
+                let payload = try (isDesktop ? snapshot : nil) ?? DashboardPayload.local(ledger, sample: isSample, library: library, displayRates: fx)
                 guard let template = Bundle.main.url(forResource: "dashboard_template", withExtension: "html"),
                       let plotly = Bundle.main.url(forResource: "plotly.min", withExtension: "js") else {
                     throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "The dashboard resources are missing. Rebuild the iOS app."])
@@ -559,7 +551,6 @@ private struct DashboardWebView: UIViewRepresentable {
     let html: String
     let currencyScript: String
     let page: String
-    @Binding var pendingScan: String?
     let showCurrency: () -> Void
     let didNavigate: (String) -> Void
     let brokerage: ((String?) throws -> String)?
@@ -591,10 +582,6 @@ private struct DashboardWebView: UIViewRepresentable {
         context.coordinator.brokerage = brokerage
         context.coordinator.openDataInput = openDataInput
         context.coordinator.pickStatements = pickStatements
-        context.coordinator.takeScan = {
-            defer { pendingScan = nil }
-            return pendingScan
-        }
         context.coordinator.save = save
         let changed = context.coordinator.script != currencyScript
         context.coordinator.script = currencyScript
@@ -629,7 +616,7 @@ private struct DashboardWebView: UIViewRepresentable {
         }
         #endif
         if pickStatements != nil {
-            let flags = "window.canImportStatements=true;window.hasScanDraft=\(pendingScan != nil)"
+            let flags = "window.canImportStatements=true"
             controller.addUserScript(WKUserScript(source: flags,
                                                  injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
@@ -644,7 +631,6 @@ private struct DashboardWebView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
-        var takeScan: (() -> String?)?
         var openDataInput: (() -> Void)?
         var pickStatements: (() -> Void)?
         var brokerage: ((String?) throws -> String)?
@@ -679,18 +665,6 @@ private struct DashboardWebView: UIViewRepresentable {
             }
             do {
                 switch action {
-                case "takeScan":
-                    guard pickStatements != nil else { throw DashboardError.invalidExport }
-                    replyHandler(takeScan?() ?? "", nil)
-                case "brokeragePhotos":
-                    guard var presenter = web?.window?.rootViewController else { throw DashboardError.invalidExport }
-                    while let top = presenter.presentedViewController { presenter = top }
-                    let sheet = UIHostingController(rootView: BrokeragePhotos { [weak presenter] json in
-                        presenter?.dismiss(animated: true)
-                        replyHandler(json ?? "", nil)
-                    })
-                    sheet.isModalInPresentation = true
-                    presenter.present(sheet, animated: true)
                 case "brokerage":
                     guard let brokerage else { return replyHandler(nil, "Open the device ledger first.") }
                     replyHandler(try brokerage(message["value"] as? String), nil)

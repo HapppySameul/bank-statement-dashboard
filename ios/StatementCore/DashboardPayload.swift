@@ -80,7 +80,7 @@ struct DashboardPayload: Codable, Sendable {
         "Investments", "Subscriptions"
     ]
 
-    static func local(_ ledger: Ledger, sample: Bool = false, library: MerchantLibrary? = nil) throws -> Self {
+    static func local(_ ledger: Ledger, sample: Bool = false, library: MerchantLibrary? = nil, displayRates: DisplayRates? = nil) throws -> Self {
         let snapshots = Dictionary(grouping: ledger.cashSnapshots, by: \.id)
         let paired = TransactionClassifier.pairedTransfers(in: ledger)
         let rows = ledger.statements.flatMap { statement in
@@ -137,7 +137,7 @@ struct DashboardPayload: Codable, Sendable {
             transactions: JSONSerialization.data(withJSONObject: rows),
             statements: JSONSerialization.data(withJSONObject: statements),
             categories: JSONSerialization.data(withJSONObject: deviceCategories),
-            netWorth: JSONSerialization.data(withJSONObject: sample ? ExampleStatement.portfolio : StatementValuations.report(ledger)),
+            netWorth: JSONSerialization.data(withJSONObject: sample ? ExampleStatement.portfolio : StatementValuations.report(ledger, displayRates: displayRates)),
             generatedAt: Date()
         )
     }

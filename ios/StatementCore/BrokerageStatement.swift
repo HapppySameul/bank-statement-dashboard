@@ -4,6 +4,14 @@ struct BrokerageHolding: Codable, Equatable, Sendable {
     let symbol: String
     let quantity: Decimal
     let marketValueCents: Int64
+    var exchange: String? = nil
+    var price: Decimal? = nil
+
+    var unitPrice: Decimal? {
+        if let price { return price }
+        guard quantity != 0 else { return nil }
+        return Decimal(marketValueCents) / 100 / quantity
+    }
 }
 
 struct BrokerageStatement: Codable, Equatable, Sendable {
@@ -114,13 +122,17 @@ enum BrokerageStatementReader {
         let cover = layout.pages[0]
         let text = cover.map(\.text).joined(separator: "\n")
         let datesPattern = #"(?m)^(?:MTM Summary|Activity Statement)\s*\n([A-Za-z]+ \d{1,2}, \d{4} - [A-Za-z]+ \d{1,2}, \d{4})"#
-        guard let interval = Layout.matches(datesPattern, in: text).first?.groups[1] else {
+        func uniqueField(_ pattern: String) -> String? {
+            let matches = Set(Layout.matches(pattern, in: text).map { $0.groups[1] })
+            return matches.count == 1 ? matches.first : nil
+        }
+        guard let interval = uniqueField(datesPattern) else {
             throw ImportError.missing("the Interactive Brokers reporting period")
         }
-        guard let account = Layout.matches(#"(?m)^Account\s+(U\d+)\b"#, in: text).first?.groups[1] else {
+        guard let account = uniqueField(#"(?m)^Account\s+(U\d+)\b"#) else {
             throw ImportError.missingAccount
         }
-        guard let currency = Layout.matches(#"(?m)^Base Currency\s+([A-Z]{3})\b"#, in: text).first?.groups[1] else {
+        guard let currency = uniqueField(#"(?m)^Base Currency\s+([A-Z]{3})\b"#) else {
             throw ImportError.missing("the IBKR base currency")
         }
         guard currency == "USD" else { throw ImportError.unsupportedCurrency }
@@ -219,10 +231,13 @@ enum BrokerageStatementReader {
             let values = tail.filter { number($0.text) != nil }.map(\.text)
             if values.count == 11 {
                 guard positionCurrency == "USD" else { throw ImportError.unsupportedCurrency }
-                guard let quantity = number(values[1]), let marketValue = money(values[5]) else {
+                guard let quantity = number(values[1]), let price = number(values[3]), let marketValue = money(values[5]) else {
                     throw ImportError.missing("the IBKR holding quantity or market value")
                 }
-                holdings.append(.init(symbol: first.text, quantity: quantity, marketValueCents: marketValue))
+                guard price >= 0, abs(quantity * price * 100 - Decimal(marketValue)) <= 1 else {
+                    throw ImportError.missing("matching IBKR ending units, price and market value for " + first.text)
+                }
+                holdings.append(.init(symbol: first.text, quantity: quantity, marketValueCents: marketValue, price: price))
             }
         }
         guard let printedStock, !holdings.isEmpty else { throw ImportError.missing("consolidated IBKR positions and Total Stocks") }

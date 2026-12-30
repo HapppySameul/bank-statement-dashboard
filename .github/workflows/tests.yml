@@ -95,7 +95,7 @@ jobs:
           print(min(devices, key=lambda d: d["name"] != "iPhone 17")["udid"])')
           xcrun simctl bootstatus "$device" -b
           echo "SIMULATOR_ID=$device" >> "$GITHUB_ENV"
-      - name: Exercise eight simulator flows
+      - name: Exercise portfolio and statement flows
         timeout-minutes: 20
         run: |
           set -eo pipefail
@@ -103,9 +103,11 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/Build" \
             -disableAutomaticPackageResolution -collect-test-diagnostics never \
             -parallel-testing-enabled NO \
-            -only-testing:MonthlyLedgerUITests/CoverageUITests/testFirstRunScanHoldings \
+            -only-testing:MonthlyLedgerUITests/CoverageUITests/testFirstRunPortfolio \
             -only-testing:MonthlyLedgerUITests/CoverageUITests/testProcessedPDFRetry \
             -only-testing:MonthlyLedgerUITests/CoverageUITests/testAccountsGap \
-            -only-testing:MonthlyLedgerUITests/CoverageUITests/testBrokeragePreview \
-            -only-testing:MonthlyLedgerUITests/ScanDraftUITests test-without-building 2>&1 | tee "$RUNNER_TEMP/ui.log"
+            -only-testing:MonthlyLedgerUITests/CoverageUITests/testManualHolding \
+            -only-testing:MonthlyLedgerUITests/CoverageUITests/testListingCoverage \
+            -only-testing:MonthlyLedgerUITests/CoverageUITests/testInvestmentDashboard \
+            -only-testing:MonthlyLedgerUITests/BrokerageUITests test-without-building 2>&1 | tee "$RUNNER_TEMP/ui.log"
           grep -E 'Executed 8 tests, with 0 failures' "$RUNNER_TEMP/ui.log"

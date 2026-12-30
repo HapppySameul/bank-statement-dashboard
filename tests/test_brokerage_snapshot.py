@@ -80,11 +80,6 @@ def test_local_snapshot(tmp_path):
       check(!incompleteAccount({...partial,holdings:[...partial.holdings,{market_value:320}]}),'balanced allocation');
       const result=brokeragePreview(doc,snapshotBanks([bank]).banks);
       check(result.includes('AUD 30.02') && result.includes('Residual 1.01'),'FX and cash');
-      const review=async value=>{
-        el('Text').value=JSON.stringify(value);
-        el('Text').dispatchEvent(new Event('input'));
-        await el('Review').onclick();
-      };
       const one={broker:'IBKR',currency:'AUD',account_value:100};
       const two={...one,broker:'My IBKR'};
       const component={...two,coverage:'individual',account_id:'U2'};
@@ -95,55 +90,29 @@ def test_local_snapshot(tmp_path):
           {...doc,accounts:[component,{...component,account_id:'u-2'}]},{...doc,accounts:[{...account,broker:'IBKR'},{...account,broker:'Interactive Brokers'}]},
           {...doc,accounts:[account,account]},{...doc,fx:null},
           {...doc,as_of:'2026-02-31'},{...doc,accounts:[{...account,account_value:null}]}]) {
-        await review(bad);
-        check(el('Apply').hidden,'invalid input');
+        let rejected=false;
+        try { brokeragePreview(bad,[]); } catch { rejected=true; }
+        check(rejected,'invalid legacy coverage');
       }
-      const confirm=()=>{
-        el('Preview').querySelector('input').checked=true;
-        el('Apply').click();
-        const select=el('Preview').querySelector('select');
-        check(select && el('Status').textContent.includes('Review every'),'explicit mapping');
-        select.selectedIndex=1;
-        el('Apply').click();
-      };
-      const transfer=new DataTransfer();
-      transfer.items.add(new File([JSON.stringify(doc)],'sample.json',{type:'application/json'}));
-      el('File').files=transfer.files;
-      el('File').dispatchEvent(new Event('change'));
-      await el('Review').onclick();
-      confirm();
-      const current=()=>el('Current').textContent;
-      check(current().includes('Brokerage only') && current().includes('AUD 15.02') &&
-        current().includes('Existing → Demo') && !current().includes('999'),'file and replacement');
-      const saved=current();
-      for(const section of ['net-worth','accounts','overview','income-statement','net-worth']) {
-        window.selectLedgerPage(section);
-        check(current()===saved,'snapshot changed on navigation');
-      }
-      check(!document.querySelector('#net-worth input,#net-worth textarea,#net-worth #brokerageCard'),'Wealth input leak');
-      check(document.querySelector('#income-statement #brokerageCard'),'missing Data Input');
+      check(!el('File')&&!el('Text')&&!el('Photos'),'removed legacy editors');
+      drawAllocation(drawWealth(doc));
+      check(!document.querySelector('#net-worth input,#net-worth textarea'),'Wealth input leak');
       const missing={...account,holdings:null,reported_market_value:8.01};
       check(brokeragePreview({...doc,accounts:[missing]},[]).includes('Captured positions unknown · Residual 0.00'),'unknown positions');
       const fields=document.querySelectorAll('#allocationPlan input');
       fields[0].value='100';fields[1].value='-50';
       fields[1].dispatchEvent(new Event('input'));
       check(document.getElementById('allocationResult').textContent.includes('Result AUD 5.25'),'shock');
-      await review({...doc,accounts:[{...account,broker:'Other'}]});
-      el('Preview').querySelector('select').selectedIndex=1;
-      el('Preview').querySelectorAll('input')[1].checked=true;
-      el('Apply').click();
-      check(current().includes('Demo') && !current().includes('Other'),'partial guard');
-      account.account_value=20;
-      await review(doc); confirm();
-      check(current().includes('AUD 30.00'),'paste');
-      await review(Object.fromEntries(Object.entries(doc).reverse())); confirm();
-      el('Undo').click();
-      check(current().includes('AUD 15.02'),'idempotent undo');
-      el('Undo').click();
-      check(!current() && netWorth.holdings[0].valueAUD===999,'history');
-      await review({...doc,accounts:separate}); confirm();
-      await review({...doc,accounts:[separate[0]]});
-      check(el('Preview').querySelectorAll('input').length===2 && el('Preview').textContent.includes('U2'),'omitted account');
+      const position={symbol:"QLTY",exchange:"ASX",quote_currency:"AUD",market_value:7,quantity:1};
+      const first={broker:'North',currency:'AUD',account_value:7,holdings:[position]};
+      const combined={...doc,accounts:[first,{...first,broker:'West',holdings:[{...position,symbol:"QLTY.AX"}]}]};
+      drawAllocation(drawWealth(combined));
+      const buttons=document.querySelectorAll('#positionList button');
+      check(buttons.length===1&&buttons[0].textContent.includes('2 units')&&buttons[0].textContent.includes('14.00'),'canonical listing');
+      check(!document.querySelector('#allocationChart button'),'duplicate legend');
+      buttons[0].click();
+      check(document.body.textContent.includes('North')&&document.body.textContent.includes('West'),'broker detail');
+      closeSheet();
       document.body.textContent='PASS';
     })().catch(e=>document.body.textContent='FAIL '+e.message);
     </script>"""
@@ -156,6 +125,6 @@ def test_local_snapshot(tmp_path):
     except subprocess.TimeoutExpired as exc:
         stderr = (exc.stderr or b"").decode(errors="replace")
         pytest.fail(f"{chrome} timed out after 45s\nstderr:\n{stderr[-4000:]}", pytrace=False)
-    if run.returncode or ">PASS</body>" not in run.stdout:
+    if run.returncode or ">PASS" not in run.stdout:
         pytest.fail(f"{chrome} exited {run.returncode}\nstderr:\n{run.stderr[-4000:]}\n"
                     f"DOM tail:\n{run.stdout[-240:]}", pytrace=False)

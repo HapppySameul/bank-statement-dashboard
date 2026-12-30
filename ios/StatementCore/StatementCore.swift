@@ -40,7 +40,7 @@ enum ImportError: LocalizedError {
         case .missing(let field): "Could not read \(field). Check that you selected the complete statement."
         case .invalidPages(let page): "Printed page numbers disagree at PDF page \(page). Select the complete statement."
         case .mismatch(let check, let actual, let expected):
-            "\(check) failed. Calculated \(Decimal(actual) / 100), printed \(Decimal(expected) / 100). Check the source PDF."
+            "\(check) failed. Calculated \(Decimal(actual) / 100), printed \(Decimal(expected) / 100). Check the source statement."
         case .unsupportedCurrency: "This currency layout needs review. Choose an AUD bank statement or a supported brokerage export."
         case .locked: "This PDF needs its statement password."
         case .tooLarge: "Choose a statement up to 20 MB and 240 pages."
@@ -126,6 +126,9 @@ struct Ledger: Codable, Sendable {
 
     mutating func importVerified(_ document: ImportedStatement, fingerprint: String) throws -> Int {
         if hasImported(fingerprint) { return 0 }
+        if case .brokerage(let broker) = document, !brokerageStatements.contains(broker) {
+            try broker.validateImport(against: self)
+        }
         let count = try add(document)
         if importedPDFs == nil { importedPDFs = [] }
         importedPDFs?.insert(fingerprint)

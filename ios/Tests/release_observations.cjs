@@ -19,7 +19,7 @@ function projection(template,transactions,statements,netWorth,accounts) {
     JSON.stringify([activity.length,activity.reduce((n,r)=>addSource(n,r.signed_amount),0),
       activity.reduce((n,r)=>addSource(n,incomeValue(r)),0),activity.reduce((n,r)=>addSource(n,spendValue(r)),0),
       accounts.map(a=>verifiedPeriods.get(a).map(s=>[s.statement_end,s.closing_balance])),
-      allocationRows(null,netWorth.holdings)])`);
+      allocationRows(null,netWorth.holdings).map(({exchange,quote,name,price,...financial})=>financial)])`);
 }
 function run(local) {
   let statements=[],transactions=[],netWorth={holdings:[],investmentStatements:[]};
@@ -40,7 +40,7 @@ function run(local) {
   const before=JSON.stringify([transactions,statements,netWorth]);
   const accounts=[...new Set(statements.map(s=>s.account))],nodes={};
   if(local) {
-    const prior=require('node:child_process').execFileSync('git',['show','bbe22b699b0afd0cc96357d6c733ec9b21949a56:src/dashboard_template.html'],{cwd:root,encoding:'utf8'});
+    const prior=require('node:child_process').execFileSync('git',['show','0c1209a47c9931f9be9b96249ad94a62020dba03:src/dashboard_template.html'],{cwd:root,encoding:'utf8'});
     const project=template=>projection(template,transactions,statements,netWorth,accounts);
     check(project(prior)===project(html),'Private activity or holdings totals changed');
   }
