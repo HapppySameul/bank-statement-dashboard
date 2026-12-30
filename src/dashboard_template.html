@@ -1371,6 +1371,10 @@
         layout=Object.assign({}, layout);
         ['xaxis','yaxis'].forEach(axis=>{ if (layout[axis]?.tickprefix===CURRENCY_SYMBOL.AUD) layout[axis]=Object.assign({}, layout[axis], {tickprefix:symbol}); });
       }
+      // SI formatting would label a one-cent balance as $10m.
+      if (id==='cashflowChart' && traces.every(t=>t.y.every(v=>v==null || Math.abs(v)<1))) {
+        layout={...layout,yaxis:{...layout.yaxis,tickformat:'.4~f',automargin:true}};
+      }
       return Plotly.react(id, traces, layout, config);
     }
     const plotConfig = {responsive:true,displaylogo:false,displayModeBar:false,scrollZoom:false,doubleClick:false,showTips:false};
@@ -2858,6 +2862,11 @@
         .sort((a,b)=>b.cents-a.cents);
     }
 
+    function wealthMoney(n) {
+      return n==null?'—':displayCurrency==='AUD'?'AUD '+(n/100).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}):
+        currency.format(n/100);
+    }
+
     function drawWealth(saved,lots=[]) {
       wealthState={saved,lots,display:displayCurrency};
       const series=datedObservations(statements,netWorth.investmentStatements||[]);
@@ -2880,8 +2889,7 @@
       wealthState.filter=filter;
       if(scoped && !tail) scope.textContent+=' · No verified balances for this selection.';
       const hero=byId('knownWealth'), insights=byId('wealthInsights');
-      const aud=n=>n==null?'—':displayCurrency==='AUD'?'AUD '+(n/100).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2}):
-        displayCurrency+' '+currency.format(n/100);
+      const aud=wealthMoney;
       const pct=n=>Number.isFinite(n)?(n*100).toFixed(2)+'%':'—';
       const palette=['#189e78','#5788e4','#e88f49','#a867bf','#da5677','#579eaf'];
       const line=(k,v)=>`<div class="wealthRow"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`;

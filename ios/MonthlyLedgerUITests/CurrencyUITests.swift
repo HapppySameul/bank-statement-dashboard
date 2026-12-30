@@ -26,6 +26,11 @@ final class CurrencyUITests: XCTestCase {
         open()
         select("USD")
         verify("981.96")
+        app.buttons["Wealth"].tap()
+        let heading = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Same-day balances'")).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 10))
+        verify("981.96")
+        XCTAssertFalse(app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'USD USD'")).firstMatch.exists)
         app.terminate()
         open()
         XCTAssertTrue(picker.label.contains("USD"))

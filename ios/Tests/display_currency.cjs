@@ -11,13 +11,20 @@ const api = eval(block('    const CURRENCY_SYMBOL', '    const integer')+
     block('    function addSource','    const parseDate')+
     block('    const inputReport=', '    let switchingTab')+
     block('    let ledgerRatio','    const plotConfig')+
-    '({sum,setLedgerCurrency,plot,format:value=>currency.format(value)})');
+    block('    function wealthMoney','    function drawWealth')+
+    '({wealthMoney,sum,setLedgerCurrency,plot,format:value=>currency.format(value)})');
 const original = [{x:['May'],y:[0.07+81.99],hovertemplate:'%{y:$,.2f}'}];
 const source = JSON.stringify(original);
 for (const code of ['USD','JPY','KRW','AUD','USD']) {
     const zero = code==='JPY'||code==='KRW';
     const [quote,aud]=zero?[102n,1n]:code==='USD'?[10695n,16412n]:[1n,1n];
     api.setLedgerCurrency(code,quote,aud);
+    if (code==='AUD') {
+        const tiny=api.plot('cashflowChart',[{y:[null,0.01,-0.01]}],{yaxis:{tickformat:'~s'}});
+        assert.equal(tiny.layout.yaxis.tickformat,'.4~f');
+    }
+    if (code!=='AUD') assert.equal(api.wealthMoney(99),api.format(0.99));
+    else assert.equal(api.wealthMoney(99),'AUD 0.99');
     const result=api.plot('chart',original,{yaxis:{tickprefix:'$'}});
     assert.equal(JSON.stringify(original),source);
     if (code!=='AUD') assert.equal(result.traces[0].hovertext[0],api.format(original[0].y[0]));

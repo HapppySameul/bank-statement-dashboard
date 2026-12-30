@@ -126,7 +126,7 @@ struct CategoryReviewScreen: View {
                         .font(.title2.bold())
                     ProgressView(value: Double(total - pending), total: Double(max(1, total)))
                         .tint(.green)
-                    Text("\(pending) to review · \(groups.count) groups")
+                    Text("\(pending) to review · \(groups.count) \(groups.count == 1 ? "group" : "groups")")
                         .font(.subheadline)
                 }.padding(.vertical, 6)
                 grouping
@@ -283,7 +283,7 @@ struct CategoryReviewScreen: View {
                 if single { transaction(item) }
             }
         } header: {
-            Text("\(tier?.rawValue ?? "Review") · \(count) groups left")
+            Text("\(tier?.rawValue ?? "Review") · \(count) \(count == 1 ? "group" : "groups") left")
         }
     }
 
