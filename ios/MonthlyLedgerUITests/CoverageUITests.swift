@@ -277,3 +277,53 @@ extension CoverageUITests {
         check("$20.00")
     }
 }
+
+extension CoverageUITests {
+    @MainActor func testReleaseNavigationAndBalances() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-CoverageFixture", "-ledger.displayCurrency", "AUD"]
+        app.launch()
+        let web = app.webViews.firstMatch
+        func tab(_ name: String) {
+            XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 15))
+            app.buttons[name].tap()
+        }
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func bank(_ context: String) {
+            let card = web.buttons.matching(NSPredicate(format:
+                "label CONTAINS 'Sample bank' AND label CONTAINS '0.99' AND label CONTAINS '29 Sep' AND label CONTAINS '2026' AND label CONTAINS %@", context)).firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 15), context)
+        }
+        tab("Explore sample")
+        bank("Closing balance")
+        let period = web.otherElements.matching(NSPredicate(format: "value == 'All dates'")).firstMatch
+        XCTAssertTrue(period.waitForExistence(timeout: 8))
+        period.tap()
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Year to date'")).firstMatch.tap()
+        let changed = web.otherElements.matching(NSPredicate(format: "value == 'Year to date'")).firstMatch
+        XCTAssertTrue(changed.waitForExistence(timeout: 5))
+        changed.tap()
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'All dates'")).firstMatch.tap()
+        bank("Closing balance")
+        tab("Accounts")
+        bank("Transactions")
+        capture("Account after date changes")
+        tab("Wealth")
+        let source = web.buttons.matching(NSPredicate(format: "label CONTAINS 'Sample bank' AND label CONTAINS '0.99' AND label CONTAINS '2026-09-29'")).firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        capture("Known total")
+        tab("Data Input")
+        XCTAssertTrue(app.buttons["Snapshot JSON & allocation settings"].waitForExistence(timeout: 8))
+        tab("Settings")
+        XCTAssertTrue(app.buttons["Exit sample"].waitForExistence(timeout: 8))
+        capture("Settings")
+        tab("Overview")
+        bank("Closing balance")
+    }
+}
