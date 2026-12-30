@@ -140,10 +140,56 @@ console.log('Statement coverage and August aggregation passed');
   let chart;
   const plot=(id,traces)=>{ chart=traces; };
   eval(block('function addSource','const fmtMonth')+block('function statementCoverage','function renderAccounts')+
-    block('const spendValue','const spendRows')+block('const selectedBanks','function deltaText')+
+    block('const spendValue','const incomeLabel')+block('const selectedBanks','function deltaText')+
+    block('const sumBy','const amountFor')+block('function monthlyFlows','function renderCharts')+
     block('// Money in vs money out (hero chart)','// Category share'));
-  assert.deepEqual(chart.map(trace=>trace.y),[[10,10,null],[null,null,null],[null,null,null]]);
+  assert.deepEqual(chart.map(trace=>trace.y),[[10,10,null],[null,null,null],[10,10,null],[null,null,null]]);
   assert.equal(api.balanceAt('A','2026-09-15'),null);
   for(const change of [{currency:'USD'},{currency:null},{bank:null},{account_currency:'GBP'}])
     assert.equal(api.bankAUD({...statements[0],...change}),false);
+}
+
+// A missing side is not a verified zero. Net includes only recorded, classified activity.
+const flowCode=block('function addSource','const fmtMonth')+block('const spendValue','const incomeLabel')+
+  block('const sumBy','const amountFor')+block('function monthlyFlows','function renderCharts');
+{
+  const months=['07','08','09','10','11','12'].map(m=>'2026-'+m);
+  const monthCoverage=m=>m===months[0]?'Verified complete':'Partial';
+  const entry=(i,flow,credit,debit)=>({month:months[i],flow,credit,debit});
+  const rows=[entry(0,'income',100,0),entry(0,'expense',0,70),entry(1,'income',100,0),
+    entry(1,'expense',0,80),entry(2,'expense',0,90),entry(3,'expense',0,100),
+    entry(3,'refund',100,0),entry(4,'transfer',500,0),entry(5,'income',0.29,0),
+    entry(5,'expense',0,0.31),entry(5,'pending',999,0)];
+  const recordedRows=new Set(rows);
+  rows.push(entry(5,'income',999,0));
+  const result=eval(flowCode+'monthlyFlows(months,rows)');
+  assert.deepEqual(result.map(p=>[p.complete,p.moneyIn,p.moneyOut,p.net]),[
+    [true,100,70,30],[false,100,80,20],[false,null,90,-90],[false,null,0,0],
+    [false,null,null,null],[false,.29,.31,-.02]]);
+  assert.equal(result.at(-1).entries.length,2);
+  const pending=entry(0,'pending',0,90);
+  recordedRows.add(pending);
+  const july=eval(flowCode+'monthlyFlows(months,[...rows,pending])[0]');
+  assert.equal(july.complete,false);
+  assert.equal(july.pending,true);
+  assert.equal(july.net,30);
+  console.log('Partial cash flow, missing sides, exclusions and zero checks passed');
+}
+
+if(process.argv.includes('--local')) {
+  const source=require('node:fs').readFileSync(__dirname+'/../../data/index.html','utf8');
+  const read=k=>JSON.parse(source.split('const '+k+' = ')[1].split(';\n')[0]);
+  const statements=read('statements'), transactions=read('transactions');
+  const accounts=[...new Set(statements.map(s=>s.account))];
+  const dates=statements.flatMap(s=>[s.statement_start,s.statement_end]).sort();
+  const currentRange=()=>({start:dates[0],end:dates.at(-1)});
+  const months=['07','08','09','10','11','12'].map(m=>'2026-'+m);
+  for(const r of transactions) {r.flow=flowOf(r);r.month=r.date.slice(0,7)}
+  const points=eval(flowCode+block('function statementCoverage','function renderAccounts')+
+    block('const selectedBanks','function deltaText')+'monthlyFlows(months,transactions)');
+  for(const p of points) {
+    const cents=p.entries.reduce((s,r)=>s+Math.round(r.signed_amount*100),0);
+    if(p.net==null?p.entries.length!==0:Math.round(p.net*100)!==cents) throw Error('Local monthly net mismatch');
+  }
+  console.log('Local read-only through',dates.at(-1),points.map(p=>p.month+':'+(p.complete?'complete':p.entries.length?'recorded':'missing')).join(' '));
 }

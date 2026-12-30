@@ -28,6 +28,40 @@ const {chromium}=require('playwright');
   assert.equal(await staticPage.locator('.manualRound').count(),0);
   assert.equal(await staticPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(requests,['https://snapshot.invalid/']);
+  // This disposable page exercises the real chart and touch handlers. The final five
+  // months have recorded entries from one bank after another bank stops reporting.
+  await staticPage.evaluate(()=>{
+    const range={start:'2025-07-29',end:'2026-12-29'};
+    byId('startDate').value=range.start;
+    byId('endDate').value=range.end;
+    for(const [i,name] of accounts.entries()) verifiedPeriods.set(name,[{
+      statement_start:range.start,statement_end:i?'2026-07-31':range.end
+    }]);
+    const rows=[];
+    for(let m=7;m<=12;m++) {
+      const month='2026-'+String(m).padStart(2,'0');
+      rows.push({month,date:month+'-10',flow:'income',credit:100,debit:0},
+        {month,date:month+'-10',flow:'expense',credit:0,debit:m*10,category:'Test',merchant:'Demo'});
+    }
+    rows.forEach(r=>recordedRows.add(r));
+    renderCharts(rows,range);
+  });
+  const surface=staticPage.locator('#cashflowSurface');
+  await surface.scrollIntoViewIfNeeded();
+  const targets=await staticPage.evaluate(()=>{
+    const axis=cashflow._fullLayout.xaxis;
+    return cashflow.data[0].x.slice(-6).map(m=>({
+      x:axis.d2p(m)+axis._offset+cashflow.getBoundingClientRect().left-surface.getBoundingClientRect().left,
+      title:fmtMonth(m)
+    }));
+  });
+  assert.equal(targets.length,6);
+  for(const [i,{x,title}] of targets.entries()) {
+    await surface.tap({position:{x,y:60}});
+    const lines=(await staticPage.locator('#flowPreview').textContent()).split('\n');
+    assert.equal(lines[0],title+(i?' · Partial':''));
+    assert.equal(lines[3],(i?'Recorded net  ':'Net savings  ')+await staticPage.evaluate(n=>currency.format(n),30-i*10));
+  }
   await staticPage.close();
   const tab=name=>click('.nav a[aria-label="'+name+'"]');
   await p.goto(url);

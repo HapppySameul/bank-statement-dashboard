@@ -120,6 +120,27 @@ final class LedgerStore: ObservableObject {
                                               end: "2026-03-31", openingCents: 200_000,
                                               closingCents: balance, transactions: rows))
             }
+            if ProcessInfo.processInfo.arguments.contains("-PartialFlowFixture") {
+                example = Ledger()
+                for name in ["Second", "Third"] {
+                    _ = try example.add(Statement(accountID: name, accountLabel: name, start: "2025-07-29",
+                                                  end: "2026-07-31", openingCents: 100, closingCents: 100, transactions: []))
+                }
+                var balance: Int64 = 100_000
+                var rows = [Transaction]()
+                for month in 7...12 {
+                    let day = String(format: "2026-%02d-10", month)
+                    if month != 9 {
+                        balance += 10_000
+                        rows.append(Transaction(date: day, description: "Salary deposit", cents: 10_000, balanceCents: balance))
+                    }
+                    let cost = Int64(month * 1000)
+                    balance -= cost
+                    rows.append(Transaction(date: day, description: "Woolworths", cents: -cost, balanceCents: balance))
+                }
+                _ = try example.add(Statement(accountID: "First", accountLabel: "First", start: "2025-07-29",
+                                              end: "2026-12-29", openingCents: 100_000, closingCents: balance, transactions: rows))
+            }
             if ProcessInfo.processInfo.arguments.contains("-CoverageFixture") {
                 example = Ledger()
                 for (start,end) in [("2026-06-29","2026-07-29"),("2026-08-28","2026-09-29")] {

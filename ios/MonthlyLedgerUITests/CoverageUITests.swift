@@ -237,3 +237,43 @@ extension CoverageUITests {
         XCTAssertTrue(app.buttons["Snapshot JSON & allocation settings"].waitForExistence(timeout: 10))
     }
 }
+
+extension CoverageUITests {
+    @MainActor func testPartialMonthSelection() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-PartialFlowFixture"]
+        app.launch()
+        app.buttons["Explore sample"].tap()
+        let web = app.webViews.firstMatch
+        let chart = web.descendants(matching: .any)["Monthly cash flow preview"]
+        XCTAssertTrue(chart.waitForExistence(timeout: 30))
+        for _ in 0..<4 where !chart.isHittable { web.swipeUp(velocity: .slow) }
+        func at(_ x: CGFloat) -> XCUICoordinate {
+            chart.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
+        }
+        func check(_ text: String) {
+            XCTAssertTrue(web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 5), text)
+        }
+        at(0.69).tap()
+        check("Jul 2026")
+        check("Net savings $30.00")
+        at(0.69).press(forDuration: 0.15, thenDragTo: at(0.98))
+        check("Dec 2026 · Partial")
+        check("Recorded net -$20.00")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "December recorded net"
+        shot.lifetime = .keepAlways
+        add(shot)
+        at(0.98).doubleTap()
+        check("Savings unavailable")
+        check("Recorded net")
+        web.buttons["Close"].tap()
+        let picker = web.otherElements.matching(NSPredicate(format: "value == %@", "Choose month")).firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 8))
+        picker.tap()
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Aug 2026")).firstMatch.tap()
+        check("Savings unavailable")
+        check("$20.00")
+    }
+}

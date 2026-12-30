@@ -137,6 +137,9 @@
     .stripes { background-image:repeating-linear-gradient(135deg, var(--stripe) 0 3px, transparent 3px 8px); }
     .cashflow-plot { position:relative; }
     #cashflowSurface { position:absolute; inset:0; cursor:crosshair; touch-action:pan-y pinch-zoom; user-select:none; -webkit-user-select:none; }
+    #flowCursor,#flowPreview {position:absolute;pointer-events:none;z-index:2}
+    #flowCursor {top:10px;bottom:30px;border-left:1px dashed var(--ink)}
+    #flowPreview {top:8px;max-width:85%;padding:9px 11px;font-size:.78rem;line-height:1.45;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 10px #0002;white-space:pre-line;font-variant-numeric:tabular-nums}
     #cashflowChart { height:300px; margin:8px -8px 0; }
     .hero-stats { display:flex; flex-direction:column; border-left:1px solid var(--line); background:var(--panel); }
     .stat { flex:1; display:block; width:100%; text-align:left; padding:22px 24px; border-radius:0; background:transparent; color:var(--ink); font-weight:400; border-bottom:1px solid var(--line); }
@@ -649,7 +652,8 @@
                 <p class="chart-hint no-print">Tap or drag to preview. Double-tap a month for transactions.</p>
                 <div class="cashflow-plot">
                   <div id="cashflowChart" aria-label="Monthly money in and money out"></div>
-                  <div id="cashflowSurface" aria-hidden="true"></div>
+                  <div id="cashflowSurface" role="img" aria-label="Monthly cash flow preview"></div>
+                  <div id="flowCursor" hidden></div><div id="flowPreview" role="status" hidden></div>
                 </div>
                 <div class="month-action no-print">
                   <label for="monthDetail">Monthly transactions</label>
@@ -1325,6 +1329,26 @@
     }
     const plotConfig = {responsive:true,displaylogo:false,displayModeBar:false,scrollZoom:false,doubleClick:false,showTips:false};
 
+    // Missing sides are unknown. A recorded net sums only the classified entries we have.
+    function monthlyFlows(months,rows) {
+      const buckets=new Map(months.map(m=>[m,[]]));
+      const pending=new Set();
+      for(const r of rows) {
+        if(r.flow==='pending') pending.add(r.month);
+        if(recordedRows.has(r) && ['income','expense','refund'].includes(r.flow)) buckets.get(r.month)?.push(r);
+      }
+      return months.map(month=>{
+        const entries=buckets.get(month), complete=!pending.has(month) && monthCoverage(month)==='Verified complete';
+        const incoming=entries.filter(r=>r.flow==='income'), outgoing=spendRows(entries);
+        const moneyIn=complete||incoming.length?sumBy(incoming,incomeValue):null;
+        const moneyOut=complete||outgoing.length?sumBy(outgoing,spendValue):null;
+        const net=complete||entries.length?addSource(moneyIn??0,-(moneyOut??0)):null;
+        return {month,complete,moneyIn,moneyOut,net,entries,pending:pending.has(month)};
+      });
+    }
+    let flowPoints=[];
+    const flowAmount=v=>v==null?'—':currency.format(v);
+
     function renderCharts(rows, range) {
       const t=theme(), months=monthsIn(range), lime=cssVar('--lime'), orange=cssVar('--orange');
       // Balance history
@@ -1343,18 +1367,20 @@
 
       // Money in vs money out (hero chart)
       const recorded=rows.filter(r=>recordedRows.has(r));
-      const income=groupSum(recorded,row=>row.month,incomeValue), spend=groupSum(recorded,row=>row.month,spendValue);
-      const complete=months.map(m=>monthCoverage(m)==='Verified complete');
+      flowPoints=monthlyFlows(months,recorded);
+      const complete=flowPoints.map(p=>p.complete);
       const excluded=rows.length-recorded.length;
       byId('flowCoverage').textContent=complete.every(Boolean) && !excluded?'':
-        'Partial coverage · Recorded activity only. Overlaps can double-count activity. Savings require complete months.'+
+        'Partial coverage · Dotted line and diamonds show recorded net only. Overlaps can double-count activity. Savings require complete months.'+
         (excluded?' '+excluded+' unverified or possibly duplicated rows excluded from bars.':'');
       resetCashflowPreview();
       plot('cashflowChart',[
-        {name:'Money in',x:months,y:months.map((m,i)=>observedFlow(income,m,complete[i])),customdata:months,type:'bar',marker:{color:lime,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money in</extra>'},
-        {name:'Money out',x:months,y:months.map((m,i)=>observedFlow(spend,m,complete[i])),customdata:months,type:'bar',marker:{color:orange,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money out</extra>'},
-        {name:'Net savings',x:months,y:months.map((m,i)=>complete[i]?(income[m]||0)-(spend[m]||0):null),customdata:months,type:'scatter',mode:'lines+markers',line:{color:t.line,width:1.5},marker:{size:7,color:t.panel,line:{color:t.line,width:2}},hovertemplate:'%{y:$,.2f}<extra>Net</extra>'}
-      ], baseLayout('',{margin:{l:44,r:8,t:10,b:30},barmode:'group',bargap:.28,bargroupgap:.08,hoverdistance:-1,hovermode:'x unified',xaxis:{gridcolor:t.panel,type:'date',tickformat:'%b',dtick:'M1',hoverformat:'%B %Y'},yaxis:{gridcolor:t.grid,griddash:'dot',tickprefix:'$',tickformat:'~s',zeroline:true,zerolinecolor:t.line2}}), plotConfig);
+        {name:'Money in',x:months,y:flowPoints.map(p=>p.moneyIn),customdata:months,type:'bar',marker:{color:lime,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money in</extra>'},
+        {name:'Money out',x:months,y:flowPoints.map(p=>p.moneyOut),customdata:months,type:'bar',marker:{color:orange,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money out</extra>'},
+        {name:'Recorded net · partial',x:months,y:flowPoints.map((p,i)=>!p.complete || complete[i-1]===false || complete[i+1]===false?p.net:null),
+          type:'scatter',mode:'lines+markers',line:{color:t.line,width:1.5,dash:'dot'},marker:{symbol:'diamond',size:flowPoints.map(p=>p.complete?0:7),color:t.line}},
+        {name:'Net savings',x:months,y:flowPoints.map(p=>p.complete?p.net:null),customdata:months,type:'scatter',mode:'lines+markers',line:{color:t.line,width:1.5},marker:{size:7,color:t.panel,line:{color:t.line,width:2}},hovertemplate:'%{y:$,.2f}<extra>Net</extra>'}
+      ], baseLayout('',{margin:{l:44,r:8,t:10,b:30},barmode:'group',bargap:.28,bargroupgap:.08,hovermode:false,xaxis:{gridcolor:t.panel,type:'date',tickformat:'%b',dtick:'M1',hoverformat:'%B %Y'},yaxis:{gridcolor:t.grid,griddash:'dot',tickprefix:'$',tickformat:'~s',zeroline:true,zerolinecolor:t.line2}}), plotConfig);
 
       // Category share
       const categories=Object.entries(groupSum(spendRows(rows),row=>row.category,spendValue)).filter(x=>x[1]>0.005).sort((a,b)=>a[1]-b[1]);
@@ -2157,7 +2183,7 @@
       },{passive:false});
     }
     // Detail sheets can contain a cash flow summary, a group of rows or one record.
-    function renderSheet({title, incomplete=false, subtitle='', rows=[], mode='all', extraStat=null, transaction=null, summary=false, facts=null, grouped=false}) {
+    function renderSheet({title, recordedFlow=null, incomplete=false, subtitle='', rows=[], mode='all', extraStat=null, transaction=null, summary=false, facts=null, grouped=false}) {
       const value=amountFor(mode), total=sumBy(rows,value);
       byId('sheetTitle').textContent=title;
       byId('sheetSubtitle').textContent=subtitle;
@@ -2176,7 +2202,11 @@
         if (action) tile.onclick=action;
         statsBox.append(tile);
       }
-      if (incomplete) {
+      if (recordedFlow) {
+        addStat('Money in',flowAmount(recordedFlow.moneyIn));
+        addStat('Money out',flowAmount(recordedFlow.moneyOut));
+        addStat('Recorded net',flowAmount(recordedFlow.net));
+      } else if (incomplete) {
         addStat('Savings','Unavailable');
         addStat('Imported transactions',integer.format(rows.length));
       } else if (summary) {
@@ -2217,7 +2247,7 @@
         const list=[...rows].sort((a,b)=>b.date.localeCompare(a.date)||Math.abs(value(b))-Math.abs(value(a)));
         body.insertAdjacentHTML('beforeend',`<div class="sheet-section-title">Transactions · ${integer.format(list.length)}</div><ul class="tx-list">${list.slice(0,150).map(row=>{
           const v=Number(row.signed_amount||0);
-          return `<li><button type="button"><span class="m">${esc(row.merchant||row.raw_description)}</span><span class="a ${v>0?'in':''}">${v>0?'+':'−'}${currency.format(Math.abs(v))} ›</span><span class="d">${esc(fmtDay(row.date))} · ${esc(row.account)} · ${esc(row.category)}</span></button></li>`;
+          return `<li><button type="button"><span class="m">${esc(row.merchant||row.raw_description)}</span><span class="a ${v>0?'in':''}">${v>0?'+':'−'}${currency.format(Math.abs(v))} ›</span><span class="d">${esc(fmtDay(row.date))} · ${esc(row.account)} · ${esc(row.category)}${recordedFlow && !recordedFlow.entries.includes(row)?' · Excluded from net':''}</span></button></li>`;
         }).join('')}</ul>${list.length>150?'<p class="tx-more">Showing the latest 150. Open in Transactions to see them all.</p>':''}${list.length?'':'<p class="tx-more">No transactions.</p>'}`);
         body.querySelectorAll('.tx-list button').forEach((button,i)=>button.onclick=()=>showTransaction(list[i]));
       }
@@ -2253,6 +2283,16 @@
       });
     }
     function drillFromTable(drill, month) {
+      if(month && drill==='month|') {
+        const point=flowPoints.find(p=>p.month===month);
+        if(point) {
+          const rows=point.complete?point.entries:currentRows.filter(r=>r.month===month);
+          openSheet({title:fmtMonth(month),rows,summary:point.complete,
+            recordedFlow:point.complete?null:point,
+            subtitle:point.complete?'Money in and money out':point.pending?'Partial · Unclassified entries excluded · Savings unavailable':point.net==null?'No recorded income or spending · Savings unavailable':'Partial · Recorded activity only · Savings unavailable'});
+          return;
+        }
+      }
       const status=month?monthCoverage(month):coverageFor(currentRange());
       if(status!=='Verified complete' && /^(month|net)\|/.test(drill)) {
         openSheet({title:status,subtitle:'Imported transactions only',rows:currentRows.filter(r=>!month||r.month===month),incomplete:true});
@@ -2273,7 +2313,7 @@
     let press=null, lastTap=null, previewMonth=null;
     function resetCashflowPreview() {
       press=lastTap=previewMonth=null;
-      if (cashflow.data) Plotly.Fx.unhover(cashflow);
+      byId('flowCursor').hidden=byId('flowPreview').hidden=true;
     }
     function previewCashflow(clientX) {
       const months=cashflow.data?.[0]?.x, axis=cashflow._fullLayout?.xaxis;
@@ -2284,7 +2324,17 @@
       const month=months.reduce((best,m)=>distance(m)<distance(best)?m:best);
       if (previewMonth!==month) {
         previewMonth=month;
-        Plotly.Fx.hover(cashflow,{xval:axis.d2c(month)});
+        // Unified hover can pick a neighbouring non-null trace. Anchor to the axis instead.
+        const point=flowPoints[months.indexOf(month)], box=byId('flowPreview'), cursor=byId('flowCursor');
+        const frame=surface.getBoundingClientRect();
+        const left=axis.d2p(month)+axis._offset+cashflow.getBoundingClientRect().left-frame.left;
+        cursor.style.left=left+'px';
+        box.textContent=[fmtMonth(month)+(point.complete?'':' · Partial')+(point.pending?' · Unclassified entries excluded':''),
+          'Money in  '+flowAmount(point.moneyIn),'Money out  '+flowAmount(point.moneyOut),
+          point.net==null?'No recorded income or spending':(point.complete?'Net savings  ':'Recorded net  ')+flowAmount(point.net)].join('\n');
+        cursor.hidden=box.hidden=false;
+        box.style.left='0px';
+        box.style.left=Math.max(0,Math.min(frame.width-box.offsetWidth,left>frame.width/2?left-box.offsetWidth-8:left+8))+'px';
       }
       return month;
     }
