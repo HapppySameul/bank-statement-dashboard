@@ -65,6 +65,8 @@ jobs:
 
   ios:
     runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     # Isolate the two long WebKit journeys from import and recovery tests.
     timeout-minutes: 40
     strategy:
@@ -97,7 +99,16 @@ jobs:
         timeout-minutes: 12
         run: |
           set -eo pipefail
-          xcodebuild -version
+          if [[ ! -x "$DEVELOPER_DIR/usr/bin/xcodebuild" ]]; then
+            echo "::error::Required Xcode 27.3 missing at $DEVELOPER_DIR"
+            exit 1
+          fi
+          version=$(xcodebuild -version)
+          echo "$version"
+          if [[ "$version" != $'Xcode 27.3\nBuild version 27C47' ]]; then
+            echo "::error::Expected Xcode 27.3 build 27C47"
+            exit 1
+          fi
           xcodebuild -quiet -jobs 2 -project ios/MonthlyLedger.xcodeproj -scheme MonthlyLedger \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/Build" \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build-for-testing
@@ -108,9 +119,12 @@ jobs:
           set -eo pipefail
           device=$(xcrun simctl list devices available -j | python -c '
           import json, sys
-          devices = [d for runtime, rows in json.load(sys.stdin)["devices"].items()
-                     if ".iOS-" in runtime for d in rows if d["name"].startswith("iPhone")]
-          print(min(devices, key=lambda d: d["name"] != "iPhone 17")["udid"])')
+          runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+          devices = json.load(sys.stdin)["devices"].get(runtime, [])
+          phone = next((d for d in devices if d["name"] == "iPhone 17" and d["isAvailable"]), None)
+          if not phone:
+              sys.exit("::error::Required iPhone 17 simulator on iOS 27.2 unavailable")
+          print(phone["udid"])')
           xcrun simctl bootstatus "$device" -b
           echo "SIMULATOR_ID=$device" >> "$GITHUB_ENV"
       - name: Exercise ${{ matrix.group }}
