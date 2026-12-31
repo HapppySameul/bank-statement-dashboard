@@ -547,7 +547,7 @@
     .ledger-web .canvas {overflow-x:clip}
     .ledger-web .topbar,.ledger-web .topbar-actions {flex-wrap:wrap;gap:8px}
     .ledger-web #timeframePreset {min-width:118px;flex:1 1 118px}
-    .ledger-web #pageBack,.ledger-web #fxCode {min-height:44px;color:var(--ink);background:var(--panel);border-radius:14px;padding:0 12px;border:1px solid var(--line)}
+    .ledger-web #pageBack,.ledger-web #fxCode,.ledger-web #settingsCurrency {min-height:44px;color:var(--ink);background:var(--panel);border-radius:14px;padding:0 12px;border:1px solid var(--line)}
     .ledger-web #currencySwitch {background:none;border:none;height:auto;padding:0}
     .ledger-web .nav a {min-height:48px;min-width:0;overflow-wrap:anywhere}
     .ledger-web .brand img {width:36px;border-radius:10px}
@@ -898,7 +898,7 @@
       settings.id='settings';
       settings.innerHTML=`<h1>Settings</h1>
         <article class="card"><h2>Display currency</h2><p id="rateDate"></p>
-          <a href="#overview">Choose currency in Overview</a></article>
+          <select aria-label="Display currency" id="settingsCurrency" aria-describedby="rateDate"></select></article>
         <article class="card"><h2>Report tools</h2><div class="round-actions">
           <button id="settingsExport">Export transactions CSV</button><button id="settingsPrint" class="secondary">Print report</button>
         </div><p id="editMode">Read-only snapshot</p></article>`;

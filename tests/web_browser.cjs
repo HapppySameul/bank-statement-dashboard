@@ -251,6 +251,17 @@ const {chromium}=require('playwright');
   await tab('Overview');
   const snapshot=()=>p.evaluate(()=>JSON.stringify([transactions.map(r=>[r.transaction_id,r.debit,r.credit,r.signed_amount]).sort(),statements]));
   const original=await snapshot();
+  await tab('Settings');
+  await p.selectOption('#settingsCurrency','USD');
+  assert.equal(await p.evaluate(()=>displayCurrency),'USD');
+  assert.equal(await snapshot(),original);
+  await p.reload();
+  await tab('Overview');
+  assert.equal(await p.inputValue('#fxCode'),'USD');
+  await p.selectOption('#fxCode','AUD');
+  await tab('Settings');
+  assert.equal(await p.inputValue('#settingsCurrency'),'AUD');
+  await tab('Overview');
   const options=await p.locator('#fxCode option').allTextContents();
   assert.equal(options.length,16);
   for(const code of [...options,'AUD']) {
@@ -294,6 +305,7 @@ const {chromium}=require('playwright');
     await wait('#undoRound:disabled');
     if(muted) await click('#soundRound');
   }
+  assert.match(await p.innerText('#scope option:first-child'),/^View transaction$/);
   await p.selectOption('#scope','0');
   await click('[data-choice]');
   await wait('#undoRound:enabled');

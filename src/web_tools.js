@@ -2,19 +2,24 @@
 const picker=byId('currencySwitch'), rates=displayTable.rates;
 picker.hidden=false;
 picker.innerHTML='<select aria-label="Display currency" id="fxCode"></select>';
-const fx=byId('fxCode');
-for (const code of Object.keys(rates)) fx.add(new Option(code,code));
+const fx=byId('fxCode'), settingsCurrency=byId('settingsCurrency');
+for (const select of [fx,settingsCurrency]) {
+  for (const code of Object.keys(rates)) select.add(new Option(code,code));
+  select.value=displayCurrency;
+  select.onchange=()=>chooseCurrency(select.value);
+}
 const stale=Date.now()-Date.parse(displayTable.date)>=5*86400000;
 byId('rateDate').textContent=displayTable.date ?
   'Frankfurter · '+displayTable.date+(stale?' · Stale rate':'')+' · one rate for all dates · CSV in AUD' :
   'Display rates unavailable · original AUD only';
-fx.onchange=()=>{
-  setLedgerCurrency(fx.value,BigInt(rates[fx.value]),BigInt(rates.AUD));
-  try { localStorage.setItem('displayCurrency',fx.value); } catch {}
-};
+function chooseCurrency(code) {
+  setLedgerCurrency(code,BigInt(rates[code]),BigInt(rates.AUD));
+  fx.value=settingsCurrency.value=code;
+  try { localStorage.setItem('displayCurrency',code); } catch {}
+}
 try {
   const saved=localStorage.getItem('displayCurrency');
-  if (Object.hasOwn(rates,saved)) { fx.value=saved; fx.onchange(); }
+  if (Object.hasOwn(rates,saved)) chooseCurrency(saved);
 } catch {}
 const rules=['applyMerchantRule','applyFutureRule'].map(byId);
 rules.forEach(input=>input.parentElement.style.display='none');
@@ -323,9 +328,9 @@ async function enableReview() {
       <progress max="${queue.length+state.done}" value="${state.done}"></progress>
       <label>Group by <select id="groupMode"><option value="merchant">Merchant</option><option value="abn">ABN</option></select></label>
       <article><h2>${esc([...new Set(rows.map(row=>row.merchant))].join(' / '))}</h2>
-      <p>${esc(rows[0].abn?'ABN '+rows[0].abn+' · ':'')}${rows.length} payments · ${esc(values(rows))}</p>
-      <p>${fmtDay(dates[0])} – ${fmtDay(dates.at(-1))}</p>
-      <select id="scope" aria-label="Payments to change"><option value="">All payments</option>
+      <p>${esc(rows[0].abn?'ABN '+rows[0].abn+' · ':'')}${rows.length} ${rows.length===1?"payment":"payments"} · ${esc(values(rows))}</p>
+      <p>${fmtDay(dates[0])}${dates.at(-1)===dates[0]?'':' – '+fmtDay(dates.at(-1))}</p>
+      <select id="scope" aria-label="Payments to change"><option value="">${rows.length===1?'View transaction':'All payments · preview &amp; split'}</option>
       ${rows.map((row,i)=>`<option value="${i}">${esc(row.date+' · '+row.account+' · '+row.raw_description+' · '+values([row])+' · '+(row.suggested_category||row.category))}</option>`).join('')}</select></article>
       <button class="secondary" id="manualAI">AI help</button><div id="manualAdvice" role="status"></div>
       <label id="rememberScope"><input id="rememberChoice" type="checkbox" checked> Remember future expenses for this ${state.mode==='abn'&&rows[0].abn?'ABN':'merchant'} on ${esc([...new Set(rows.map(row=>row.account))].join(', '))}</label>
@@ -667,7 +672,7 @@ async function enableReview() {
       <p id="coverage"></p>
       <button class="secondary" id="backManual">Manual review</button>
       ${local.length?`<details><summary>${local.length} groups kept local · see why</summary>
-        ${local.map(({rows,reason},i)=>`<p>${esc(rows[0].merchant)} · ${rows.length} payments · ${esc(reason)}
+        ${local.map(({rows,reason},i)=>`<p>${esc(rows[0].merchant)} · ${rows.length} ${rows.length===1?"payment":"payments"} · ${esc(reason)}
         <button class="secondary" data-local="${i}">Review manually</button></p>`).join('')}</details>`:''}
       ${ready.length?`<section id="exchange"><h3>Check public names and ABNs</h3>
         <p>Copy to a separate Codex task and paste the full reply. For long replies use complete subsets. Suggestions stay in this tab. Paste outstanding replies before reloading.</p>
