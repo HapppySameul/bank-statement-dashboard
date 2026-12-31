@@ -364,14 +364,16 @@ extension CoverageUITests {
         check("Savings unavailable")
         check("$20.00")
         web.buttons["Close"].tap()
-        net.tap()
-        check("-$70.00")
-        check("Savings unavailable")
-        web.buttons["Close"].tap()
+        for _ in 0..<4 where !net.isHittable { web.swipeUp(velocity: .slow) }
+        XCTAssertTrue(net.isHittable)
         let summary = XCTAttachment(screenshot: app.screenshot())
         summary.name = "Partial recorded net"
         summary.lifetime = .keepAlways
         add(summary)
+        net.tap()
+        check("-$70.00")
+        check("Savings unavailable")
+        web.buttons["Close"].tap()
     }
 }
 

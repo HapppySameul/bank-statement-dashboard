@@ -2119,7 +2119,9 @@
         hideSheet();
         if (previous!==index) sections[index].focus({preventScroll:true});
       }
-      if (restore && visit.focus?.isConnected) visit.focus.focus({preventScroll:true});
+      // Refocusing the native month picker reopens it over the Overview cards.
+      if (restore && visit.focus?.isConnected && !(nativeDashboard && visit.focus.id==='monthDetail'))
+        visit.focus.focus({preventScroll:true});
     }
 
     function pushVisit(visit) {
