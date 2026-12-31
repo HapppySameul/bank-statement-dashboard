@@ -126,16 +126,39 @@ jobs:
           for test in "${tests[@]}"; do
             selectors+=("-only-testing:MonthlyLedgerUITests/$test")
           done
+          # Keep a timeline even if XCTest never starts or the result bundle is incomplete.
+          evidence="$RUNNER_TEMP/synthetic-ui"
+          mkdir -p "$evidence"
+          {
+            xcodebuild -version
+            xcrun simctl list devices | awk '/^-- / { runtime=$0 } /Booted/ { print runtime, $0 }'
+            echo "Tests: $SELECTORS"
+            echo "PID elapsed CPU% RSS(KiB) process"
+          } | tee "$evidence/runner.log"
+          (
+            while true; do
+              {
+                date -u
+                ps -axo pid=,etime=,%cpu=,rss=,ucomm= |
+                  awk '$5 ~ /^(xcodebuild|MonthlyLedger|testmanagerd|CoreSimulator|SimulatorTrampol)/'
+              } | tee -a "$evidence/runner.log"
+              sleep 30
+            done
+          ) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
           xcodebuild -project ios/MonthlyLedger.xcodeproj -scheme MonthlyLedger \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/Build" \
+            -resultBundlePath "$evidence/Tests.xcresult" \
             -disableAutomaticPackageResolution -collect-test-diagnostics never \
-            -parallel-testing-enabled NO "${selectors[@]}" test-without-building 2>&1 | tee "$RUNNER_TEMP/ui.log"
-          grep -E "Executed ${EXPECTED} tests, with 0 failures" "$RUNNER_TEMP/ui.log"
-      - name: Preserve synthetic UI log on failure
+            -parallel-testing-enabled NO "${selectors[@]}" test-without-building 2>&1 | tee "$evidence/ui.log"
+          grep -E "Executed ${EXPECTED} tests, with 0 failures" "$evidence/ui.log"
+      - name: Preserve synthetic UI evidence on failure
         if: failure() && steps.ui.outcome == 'failure'
         timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           name: simulator-log-${{ matrix.group }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ui.log
+          path: ${{ runner.temp }}/synthetic-ui/
+          compression-level: 0
           retention-days: 3

@@ -155,13 +155,50 @@ final class BankRecoveryUITests: XCTestCase {
 }
 
 extension CoverageUITests {
+    // Only the two synthetic portfolio journeys call this. Take the image first
+    // because a stalled accessibility service can block even a single snapshot.
+    @MainActor private func recordPortfolioState(_ stage: String) {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        print("Portfolio diagnostic: \(stage), app state \(app.state.rawValue)")
+        guard app.state == .runningForeground else { return }
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = stage
+        image.lifetime = .keepAlways
+        add(image)
+        do {
+            let root = try app.snapshot()
+            var lines: [String] = []
+            func visit(_ node: XCUIElementSnapshot) {
+                let value = String(describing: node.value ?? "")
+                let fields = "id=\(node.identifier) label=\(node.label) value=\(value)"
+                if node.elementType == .webView || fields.contains("Timeframe") ||
+                    fields.contains("All dates") || fields.contains("Year to date") ||
+                    fields.contains("Display currency") || fields.contains("Sample bank") {
+                    lines.append("\(node.elementType) \(node.frame) \(fields.prefix(220))")
+                }
+                node.children.forEach(visit)
+            }
+            visit(root)
+            let text = lines.isEmpty ? "No matching WebView or controls" : lines.joined(separator: "\n")
+            print(text)
+            let report = XCTAttachment(string: text)
+            report.name = stage + " accessibility"
+            report.lifetime = .keepAlways
+            add(report)
+        } catch { print("Portfolio snapshot unavailable: \(error)") }
+        #endif
+    }
+
     // The tab bar and WKWebView exist while Plotly and the sample portfolio are
     // still loading. Synchronize on report content, including after Settings.
     @MainActor private func waitForPortfolioOverview(_ web: XCUIElement, currency: String? = nil,
                                                      line: UInt = #line) {
         let card = web.buttons.matching(NSPredicate(format:
             "label CONTAINS 'Sample bank' AND label CONTAINS 'Closing balance'")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 60), "Sample Overview did not render", line: line)
+        let rendered = card.waitForExistence(timeout: 60)
+        if !rendered { recordPortfolioState("Missing sample Overview") }
+        XCTAssertTrue(rendered, "Sample Overview did not render", line: line)
         if let currency {
             XCTAssertTrue(web.buttons["Display currency \(currency)"].firstMatch.waitForExistence(timeout: 30),
                           "Overview did not apply \(currency)", line: line)
@@ -482,7 +519,9 @@ extension CoverageUITests {
         launch(first + "," + second)
         switchTo("USD")
         let period = web.otherElements.matching(NSPredicate(format: "value == 'All dates'")).firstMatch
-        XCTAssertTrue(period.waitForExistence(timeout: 10))
+        let foundPeriod = period.waitForExistence(timeout: 10)
+        recordPortfolioState("USD Overview before date selection")
+        XCTAssertTrue(foundPeriod)
         period.tap()
         app.descendants(matching: .any).matching(NSPredicate(format:"label == 'Year to date'")).firstMatch.tap()
         XCTAssertTrue(web.otherElements.matching(NSPredicate(format: "value == 'Year to date'"))
