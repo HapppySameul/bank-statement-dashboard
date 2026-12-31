@@ -162,6 +162,14 @@ const flowCode=block('function addSource','const fmtMonth')+block('const spendVa
     entry(5,'expense',0,0.31),entry(5,'pending',999,0)];
   const recordedRows=new Set(rows);
   rows.push(entry(5,'income',999,0));
+  const summary=eval(flowCode+'cashFlow');
+  assert.equal(summary([],false).net,null);
+  assert.equal(summary([],true).net,0);
+  assert.equal(summary(rows,false).net,-40.02);
+  assert.equal(summary(rows.slice(0,2),true).complete,true);
+  const overlap=summary([rows[0],rows.at(-1)],true);
+  assert.equal(overlap.complete,false);
+  assert.equal(overlap.net,100);
   const result=eval(flowCode+'monthlyFlows(months,rows)');
   assert.deepEqual(result.map(p=>[p.complete,p.moneyIn,p.moneyOut,p.net]),[
     [true,100,70,30],[false,100,80,20],[false,null,90,-90],[false,null,0,0],
@@ -187,6 +195,10 @@ if(process.argv.includes('--local')) {
   for(const r of transactions) {r.flow=flowOf(r);r.month=r.date.slice(0,7)}
   const points=eval(flowCode+block('function statementCoverage','function renderAccounts')+
     block('const selectedBanks','function deltaText')+'monthlyFlows(months,transactions)');
+  const aggregate=eval(flowCode+block('function statementCoverage','function renderAccounts')+
+    block('const selectedBanks','function deltaText')+'cashFlow(transactions,false)');
+  assert.equal(Math.round(aggregate.net*100),aggregate.entries.reduce((n,r)=>n+Math.round(r.signed_amount*100),0));
+  assert.ok(aggregate.entries.every(r=>!['transfer','pending'].includes(r.flow)));
   for(const p of points) {
     const cents=p.entries.reduce((s,r)=>s+Math.round(r.signed_amount*100),0);
     if(p.net==null?p.entries.length!==0:Math.round(p.net*100)!==cents) throw Error('Local monthly net mismatch');

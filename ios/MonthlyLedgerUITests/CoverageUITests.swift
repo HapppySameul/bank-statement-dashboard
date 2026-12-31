@@ -340,6 +340,9 @@ extension CoverageUITests {
         func check(_ text: String) {
             XCTAssertTrue(web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 5), text)
         }
+        let net = web.buttons.matching(NSPredicate(format:
+            "label CONTAINS[c] 'Recorded net' AND label CONTAINS '-$70.00' AND label CONTAINS[c] 'Partial'")).firstMatch
+        XCTAssertTrue(net.waitForExistence(timeout: 5))
         at(0.69).tap()
         check("Jul 2026")
         check("Net savings $30.00")
@@ -360,6 +363,15 @@ extension CoverageUITests {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Aug 2026")).firstMatch.tap()
         check("Savings unavailable")
         check("$20.00")
+        web.buttons["Close"].tap()
+        net.tap()
+        check("-$70.00")
+        check("Savings unavailable")
+        web.buttons["Close"].tap()
+        let summary = XCTAttachment(screenshot: app.screenshot())
+        summary.name = "Partial recorded net"
+        summary.lifetime = .keepAlways
+        add(summary)
     }
 }
 

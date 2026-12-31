@@ -1095,7 +1095,8 @@
     // Daily running balance per account, rebuilt from each statement's opening
     // balance plus its own transactions, so it is independent of the filters.
     const selectedBanks=()=>byId('accountFilter').value ? JSON.parse(byId('accountFilter').value) : accounts;
-    const netLabel=()=>byId('categoryFilter').value?'Filtered net':'Net savings';
+    const activityFiltered=()=>byId('categoryFilter').value || byId('kindFilter').value || byId('searchFilter').value.trim() || selection;
+    const netLabel=()=>activityFiltered()?'Filtered net':'Net savings';
     // Older desktop account_details exports omit both currency keys only for AUD.
     function bankAUD(s) {
       if([s.currency,s.account_currency].some(c=>c!==undefined && c!=='AUD')) return false;
@@ -1219,26 +1220,25 @@
     }
 
     function renderKpis(rows, priorRows, range, prior) {
-      const status=coverageFor(range), complete=status==='Verified complete';
-      if(!complete || (prior && coverageFor(prior)!=='Verified complete')) prior=null;
+      const status=coverageFor(range), flow=cashFlow(rows,status==='Verified complete');
+      const complete=flow.complete;
+      byId('netKpiButton').querySelector('span').textContent=complete || activityFiltered()?netLabel():'Recorded net';
+      if(!complete || (prior && !cashFlow(priorRows,coverageFor(prior)==='Verified complete').complete)) prior=null;
       const now=totals(rows), before=prior && priorRows ? totals(priorRows) : null;
       byId('incomeKpi').textContent=currency.format(now.income); byId('incomeDelta').innerHTML=deltaText(now.income, before?.income, true);
       byId('spendKpi').textContent=currency.format(now.spend); byId('spendDelta').innerHTML=deltaText(now.spend, before?.spend, false);
       byId('netKpi').textContent=currency.format(now.net); byId('netDelta').innerHTML=deltaText(now.net, before?.net, true);
       byId('rateKpi').textContent=now.rate===null ? '–' : `${(now.rate*100).toFixed(1)}%`; byId('rateDelta').innerHTML=now.rate===null ? 'No income in this period' : deltaText(now.rate, before?.rate ?? null, true, true);
       byId('healthNet').textContent=currency.format(now.net); byId('healthNet').style.color=now.net<-0.005 ? 'var(--bad)' : '';
-      byId('rateGauge').closest('.card').hidden=!!byId('categoryFilter').value;
+      byId('rateGauge').closest('.card').hidden=!!activityFiltered();
       renderGauge(complete?now.rate:null);
       if(!complete) {
-        for(const id of ['netKpi','healthNet','rateKpi','incomeKpi','spendKpi']) byId(id).textContent='–';
-        for(const id of ['incomeDelta','spendDelta','netDelta','rateDelta']) byId(id).textContent=status;
-        const observed=rows.filter(r=>recordedRows.has(r));
-        const partial=totals(observed);
-        for(const [id,value] of [['income',partial.income],['spend',partial.spend]]) {
-          if(value!==0) {
-            byId(id+'Kpi').textContent=currency.format(value);
-            byId(id+'Delta').textContent='Partial · recorded only';
-          }
+        for(const id of ['healthNet','rateKpi']) byId(id).textContent='–';
+        byId('rateDelta').textContent='Savings unavailable';
+        for(const [id,value] of [['income',flow.moneyIn],['spend',flow.moneyOut],['net',flow.net]]) {
+          byId(id+'Kpi').textContent=flowAmount(value);
+          byId(id+'Delta').textContent=value==null?'No recorded '+(id==='net'?'activity':id==='income'?'income':'spending'):
+            id==='net'?(activityFiltered()?'Partial · recorded net':'Partial · savings unavailable'):'Partial · recorded only';
         }
       }
       const balanceAccounts=selectedBanks();
@@ -1256,7 +1256,7 @@
       // Money out as a share of money in, like a spending limit bar.
       if(!complete) {
         for(const id of ['spendMeter','spendMeterSpent','spendMeterIncome']) byId(id).textContent='';
-        byId('spendMeterNote').textContent=status+' · Savings require complete statements';
+        byId('spendMeterNote').textContent=flow.pending?'Savings unavailable · Review pending entries':'Savings unavailable · Check statement coverage for the selected accounts and dates';
         return;
       }
       const share=now.income>0.005 ? now.spend/now.income : null, over=share!==null && share>1;
@@ -1382,19 +1382,18 @@
     // Missing sides are unknown. A recorded net sums only the classified entries we have.
     function monthlyFlows(months,rows) {
       const buckets=new Map(months.map(m=>[m,[]]));
-      const pending=new Set();
-      for(const r of rows) {
-        if(r.flow==='pending') pending.add(r.month);
-        if(recordedRows.has(r) && ['income','expense','refund'].includes(r.flow)) buckets.get(r.month)?.push(r);
-      }
-      return months.map(month=>{
-        const entries=buckets.get(month), complete=!pending.has(month) && monthCoverage(month)==='Verified complete';
-        const incoming=entries.filter(r=>r.flow==='income'), outgoing=spendRows(entries);
-        const moneyIn=complete||incoming.length?sumBy(incoming,incomeValue):null;
-        const moneyOut=complete||outgoing.length?sumBy(outgoing,spendValue):null;
-        const net=complete||entries.length?addSource(moneyIn??0,-(moneyOut??0)):null;
-        return {month,complete,moneyIn,moneyOut,net,entries,pending:pending.has(month)};
-      });
+      for(const r of rows) buckets.get(r.month)?.push(r);
+      return months.map(month=>({month,...cashFlow(buckets.get(month),monthCoverage(month)==='Verified complete')}));
+    }
+    function cashFlow(rows,verified) {
+      const pending=rows.some(r=>r.flow==='pending');
+      const complete=verified && !pending && rows.every(r=>recordedRows.has(r));
+      const entries=rows.filter(r=>recordedRows.has(r) && ['income','expense','refund'].includes(r.flow));
+      const incoming=entries.filter(r=>r.flow==='income'), outgoing=spendRows(entries);
+      const moneyIn=complete||incoming.length?sumBy(incoming,incomeValue):null;
+      const moneyOut=complete||outgoing.length?sumBy(outgoing,spendValue):null;
+      const net=complete||entries.length?addSource(moneyIn??0,-(moneyOut??0)):null;
+      return {complete,moneyIn,moneyOut,net,entries,pending};
     }
     let flowPoints=[];
     const flowAmount=v=>v==null?'—':currency.format(v);
@@ -1417,14 +1416,14 @@
 
       // Money in vs money out (hero chart)
       const recorded=rows.filter(r=>recordedRows.has(r));
-      flowPoints=monthlyFlows(months,recorded);
+      flowPoints=monthlyFlows(months,rows);
       const complete=flowPoints.map(p=>p.complete);
       const excluded=rows.length-recorded.length;
       byId('flowCoverage').textContent=(!selectedBanks().length?'No accounts selected.':
         byId('categoryFilter').value?'Categories filter activity only. Bank balances include all categories. ':'')+
         (!selectedBanks().length || complete.every(Boolean) && !excluded?'':
-        'Partial coverage · Dotted line and diamonds show recorded net only. Overlaps can double-count activity. Savings require complete months.'+
-        (excluded?' '+excluded+' unverified or possibly duplicated rows excluded from bars.':''));
+        'Partial coverage · Diamonds show recorded net. For savings, select complete months for all selected accounts or review missing and overlapping statements.'+
+        (excluded?' '+excluded+' unverified or possibly duplicated rows excluded from cash flow.':''));
       resetCashflowPreview();
       plot('cashflowChart',[
         {name:'Money in',x:months,y:flowPoints.map(p=>p.moneyIn),customdata:months,type:'bar',marker:{color:lime,pattern:stripes(t)},hovertemplate:'%{y:$,.2f}<extra>Money in</extra>'},
@@ -1482,7 +1481,7 @@
         ...(Object.keys(spendLines).length ? sortLines(spendLines).map(entry=>lineRow(entry,true)) : [`<tr><td class="indent" colspan="${width}">No spending in this period</td></tr>`]),
         `<tr class="subtotal"><td>Total spending</td>${cells(spendTotal,'spend|')}</tr>`,
         `<tr class="grand"><td>${netLabel()}</td>${cells(net,'net|')}</tr>`,
-        byId('categoryFilter').value?'':`<tr class="ratio"><td>Savings rate</td>${months.map(m=>`<td class="num drill" data-drill="net|" data-month="${m}">${monthCoverage(m)!=='Verified complete'||rate[m]===null?'–':`${(rate[m]*100).toFixed(1)}%`}</td>`).join('')}<td class="num total drill" data-drill="net|" data-month="">${totalRate===null?'–':`${(totalRate*100).toFixed(1)}%`}</td><td class="num"></td></tr>`
+        activityFiltered()?'':`<tr class="ratio"><td>Savings rate</td>${months.map(m=>`<td class="num drill" data-drill="net|" data-month="${m}">${monthCoverage(m)!=='Verified complete'||rate[m]===null?'–':`${(rate[m]*100).toFixed(1)}%`}</td>`).join('')}<td class="num total drill" data-drill="net|" data-month="">${totalRate===null?'–':`${(totalRate*100).toFixed(1)}%`}</td><td class="num"></td></tr>`
       ];
       byId('statementBody').innerHTML=body.join('');
       lastStatement={months, sections:[['Income',sortLines(incomeLines)],['Total income',[['',incomeTotal]]],['Spending',sortLines(spendLines)],['Total spending',[['',spendTotal]]],[netLabel(),[['',net]]]], rowTotal, count};
@@ -2352,7 +2351,7 @@
         page=1;
       });
     }
-    function drillFromTable(drill, month) {
+    function drillFromTable(drill, month, activity=currentRows) {
       if(month && drill==='month|') {
         const point=flowPoints.find(p=>p.month===month);
         if(point) {
@@ -2364,6 +2363,14 @@
         }
       }
       const status=month?monthCoverage(month):coverageFor(currentRange());
+      if(drill==='net|' && !month) {
+        const flow=cashFlow(currentRows,status==='Verified complete');
+        if(!flow.complete) {
+          openSheet({title:'Recorded net · Partial',subtitle:'Savings unavailable · Transfers, pending and unverified entries excluded',
+            recordedFlow:flow,rows:currentRows});
+          return;
+        }
+      }
       if(status!=='Verified complete' && /^(month|net)\|/.test(drill)) {
         openSheet({title:status,subtitle:'Imported transactions only',rows:currentRows.filter(r=>!month||r.month===month),incomplete:true});
         return;
@@ -2371,8 +2378,8 @@
       const [kind, ...rest]=drill.split('|'), label=rest.join('|');
       const inMonth=row=>!month || row.month===month;
       const when=month ? fmtMonth(month) : 'Selected period';
-      if (kind==='spend') openSheet({title:label||'All spending', subtitle:when, rows:spendRows(currentRows).filter(row=>inMonth(row) && (!label || row.category===label)), mode:'spend', grouped:!!label});
-      else if (kind==='income') openSheet({title:label||'All income', subtitle:when, rows:currentRows.filter(row=>row.flow==='income' && inMonth(row) && (!label || incomeLabel(row)===label)), mode:'income', grouped:!!label});
+      if (kind==='spend') openSheet({title:label||'All spending', subtitle:when, rows:spendRows(activity).filter(row=>inMonth(row) && (!label || row.category===label)), mode:'spend', grouped:!!label});
+      else if (kind==='income') openSheet({title:label||'All income', subtitle:when, rows:activity.filter(row=>row.flow==='income' && inMonth(row) && (!label || incomeLabel(row)===label)), mode:'income', grouped:!!label});
       else if (kind==='net' || kind==='month') {
         const rows=currentRows.filter(row=>inMonth(row) && row.flow!=='transfer');
         openSheet({title:kind==='month'?when:netLabel(),subtitle:kind==='month'?'Money in and money out':when,rows,summary:true});
@@ -2492,7 +2499,6 @@
     }
     function renderChips() {
       const chips=choiceSummaries.map(update=>update()).filter(Boolean);
-      byId('netKpiButton').querySelector('span').textContent=netLabel();
       if (byId('kindFilter').value) chips.push(['kindFilter', byId('kindFilter').value.replaceAll('_',' ')]);
       if (byId('searchFilter').value.trim()) chips.push(['searchFilter', `“${byId('searchFilter').value.trim()}”`]);
       if (selection) chips.push(['selection',selection.label]);
@@ -3380,8 +3386,8 @@
       event.target.value='';
       if (month) drillFromTable('month|',month);
     };
-    byId('incomeKpiButton').addEventListener('click',()=>drillFromTable('income|',''));
-    byId('spendKpiButton').addEventListener('click',()=>drillFromTable('spend|',''));
+    byId('incomeKpiButton').addEventListener('click',()=>drillFromTable('income|','',currentRows.filter(r=>recordedRows.has(r))));
+    byId('spendKpiButton').addEventListener('click',()=>drillFromTable('spend|','',currentRows.filter(r=>recordedRows.has(r))));
     byId('sheetClose').addEventListener('click',()=>closeSheet()); // A tap on a chart is followed by a synthetic click on whatever is now under the finger; ignore it.
     byId('sheetBackdrop').addEventListener('click',()=>{ if (Date.now()-sheetOpenedAt>450) closeSheet(); });
     document.addEventListener('keydown',event=>{ if (event.key==='Escape' && sheetOpen) goBack(); });

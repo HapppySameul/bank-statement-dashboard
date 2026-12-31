@@ -70,8 +70,17 @@ const {chromium}=require('playwright');
         {month,date:month+'-10',flow:'expense',credit:0,debit:m*10,category:'Test',merchant:'Demo'});
     }
     rows.forEach(r=>recordedRows.add(r));
+    currentRows=rows;
+    renderKpis(rows,null,range,null);
     renderCharts(rows,range);
   });
+  assert.equal(await staticPage.innerText('#netKpiButton span'),'Recorded net');
+  assert.match(await staticPage.innerText('#netDelta'),/Partial.*savings unavailable/);
+  assert.equal(await staticPage.innerText('#netKpi'),await staticPage.evaluate(()=>currency.format(flowPoints.reduce((n,p)=>n+p.net,0))));
+  await staticPage.locator('#netKpiButton').tap();
+  assert.match(await staticPage.innerText('#sheetSubtitle'),/Savings unavailable/);
+  assert.ok((await staticPage.innerText('#sheetStats')).includes(await staticPage.innerText('#netKpi')));
+  await staticPage.locator('#sheetClose').tap();
   const surface=staticPage.locator('#cashflowSurface');
   await surface.scrollIntoViewIfNeeded();
   const targets=await staticPage.evaluate(()=>{
