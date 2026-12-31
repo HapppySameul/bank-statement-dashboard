@@ -155,17 +155,37 @@ final class BankRecoveryUITests: XCTestCase {
 }
 
 extension CoverageUITests {
+    // The tab bar and WKWebView exist while Plotly and the sample portfolio are
+    // still loading. Synchronize on report content, including after Settings.
+    @MainActor private func waitForPortfolioOverview(_ web: XCUIElement, currency: String? = nil,
+                                                     line: UInt = #line) {
+        let card = web.buttons.matching(NSPredicate(format:
+            "label CONTAINS 'Sample bank' AND label CONTAINS 'Closing balance'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 60), "Sample Overview did not render", line: line)
+        if let currency {
+            XCTAssertTrue(web.buttons["Display currency \(currency)"].firstMatch.waitForExistence(timeout: 30),
+                          "Overview did not apply \(currency)", line: line)
+        }
+    }
+
+    @MainActor private func waitForWealth(_ web: XCUIElement, line: UInt = #line) {
+        let heading = web.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Same-day balances'")).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 60), "Wealth did not render", line: line)
+    }
+
     @MainActor func testInvestmentDashboard() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-CoverageFixture"]
+        app.launchArguments = ["-CoverageFixture", "-ledger.displayCurrency", "AUD"]
         let web = app.webViews.firstMatch
         func start(_ json: String) {
             app.launchEnvironment["SamplePortfolio"] = json
             app.launch()
             app.buttons["Explore sample"].tap()
+            waitForPortfolioOverview(web, currency: "AUD")
             XCTAssertTrue(app.buttons["Wealth"].waitForExistence(timeout: 20))
             app.buttons["Wealth"].tap()
+            waitForWealth(web)
         }
         func capture(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
@@ -421,13 +441,14 @@ extension CoverageUITests {
             app.launchEnvironment["SamplePortfolio"] = #"{"version":1,"source":"Synthetic","as_of":"2026-09-30","fx":{"source":"Example","as_of":"2026-09-30","aud_per_unit":{"AUD":1,"USD":1.5}},"accounts":[\#(accounts)]}"#
             app.launch()
             app.buttons["Explore sample"].tap()
-            XCTAssertTrue(web.waitForExistence(timeout: 20))
+            waitForPortfolioOverview(web)
         }
         func switchTo(_ code: String) {
             app.buttons["Settings"].tap()
             app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Display currency'")).firstMatch.tap()
             app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@",code)).firstMatch.tap()
             app.buttons["Overview"].tap()
+            waitForPortfolioOverview(web, currency: code)
         }
         func capture(_ label: String) {
             let image = XCTAttachment(screenshot: app.screenshot())
@@ -450,8 +471,11 @@ extension CoverageUITests {
         XCTAssertTrue(period.waitForExistence(timeout: 10))
         period.tap()
         app.descendants(matching: .any).matching(NSPredicate(format:"label == 'Year to date'")).firstMatch.tap()
+        XCTAssertTrue(web.otherElements.matching(NSPredicate(format: "value == 'Year to date'"))
+            .firstMatch.waitForExistence(timeout: 10))
         app.buttons["Accounts"].tap()
         app.buttons["Wealth"].tap()
+        waitForWealth(web)
         let merged = holding("VOO · NYSE ARCA")
         XCTAssertTrue(merged.label.contains("225.00") && merged.label.contains("3 units"), merged.label)
         XCTAssertEqual(web.buttons.matching(NSPredicate(format:"label CONTAINS 'VOO · NYSE ARCA'")).count,1)
@@ -465,10 +489,12 @@ extension CoverageUITests {
         web.buttons["Close"].tap()
         switchTo("AUD")
         app.buttons["Wealth"].tap()
+        waitForWealth(web)
         XCTAssertTrue(holding("VOO · NYSE ARCA").label.contains("225.00"))
         app.terminate()
         launch(#"{"broker":"North","currency":"USD","account_value":50,"cash":0,"holdings":[{"symbol":"VOO","exchange":"ARCA","quote_currency":"USD","market_value":50,"quantity":1},{"symbol":"VOO","exchange":"NYSE ARCA","quote_currency":"USD","market_value":50,"quantity":1}]}"#)
         app.buttons["Wealth"].tap()
+        waitForWealth(web)
         XCTAssertTrue(holding("VOO · NYSE ARCA").label.contains("Check duplicate"))
         capture("Ambiguous duplicate withheld")
     }
