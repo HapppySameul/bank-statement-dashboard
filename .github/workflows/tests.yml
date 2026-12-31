@@ -65,7 +65,8 @@ jobs:
 
   ios:
     runs-on: xcode-27
-    timeout-minutes: 35
+    # Build, boot and UI limits total 40 minutes. Reserve time for setup and diagnostics.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -96,6 +97,7 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           echo "SIMULATOR_ID=$device" >> "$GITHUB_ENV"
       - name: Exercise portfolio and statement flows
+        id: ui
         timeout-minutes: 20
         run: |
           set -eo pipefail
@@ -111,3 +113,11 @@ jobs:
             -only-testing:MonthlyLedgerUITests/CoverageUITests/testInvestmentDashboard \
             -only-testing:MonthlyLedgerUITests/BrokerageUITests test-without-building 2>&1 | tee "$RUNNER_TEMP/ui.log"
           grep -E 'Executed 8 tests, with 0 failures' "$RUNNER_TEMP/ui.log"
+      - name: Preserve synthetic UI log on failure
+        if: failure() && steps.ui.outcome == 'failure'
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-log-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ui.log
+          retention-days: 3
