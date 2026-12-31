@@ -7,6 +7,10 @@
 - Reuse navigation, filters, formatting, and financial calculation components across sections. Verify complete user journeys with empty, populated, partial and stale data. Turn each confirmed recurring defect into a behavior regression test or enforceable invariant; verify the original failure and rerun affected checks rather than repeating broad reviews.
 - Definition of done: acceptance criteria verified on the running app, required tests/review passed, exact commit recorded, data preserved, and deployment status accurate. A launch is not visual acceptance. Only escalate blockers or decisions to Sam; give concise outcome, evidence and next step.
 
+## Product acceptance before implementation
+
+For a changed user journey, read [the product acceptance loop](docs/product-acceptance.md) before writing code. Pin the outcome, inputs, expected visible result and explicit exclusions; ask only about unresolved decisions that materially change the experience. Reproduce the reported failure with representative data, then write a failing end-to-end acceptance case. A green test that encodes the old unwanted behavior is a failed acceptance contract. Do not claim done until the actual user journey passes and its scope/counts reconcile. AI Review changes must also satisfy the [bulk review acceptance contract](docs/ai-review-acceptance.md).
+
 ## Development and review workflow
 
 For work on the iOS app (`ios/`) and its shared statement-processing logic:
