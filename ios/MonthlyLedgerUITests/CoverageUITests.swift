@@ -245,6 +245,7 @@ extension CoverageUITests {
             #"{"date":"\#(date)","nav":100,"flow":0,"QQQ":0,"S&P 500":0,"assets":{"A":0,"B":0}}"#
         }.joined(separator: ",")
         start(#"{"version":1,"source":"Synthetic","as_of":"2026-09-30","fx":{"source":"Example","as_of":"2026-09-30","aud_per_unit":{"AUD":1,"USD":1.5}},"accounts":[{"broker":"North","currency":"AUD","account_value":60,"cash":0,"holdings":[{"symbol":"AAA","series_id":"A","market_value":60,"quantity":2,"sector":"Energy"}]},{"broker":"West","currency":"USD","account_value":40,"cash":0,"holdings":[{"symbol":"BBB","series_id":"B","quantity":1,"market_value":40}]}],"analytics":{"basis":"AUD total return · month-end flows","source":"Example","coverage":"all snapshot accounts","risk_free":0,"realised":3,"unrealised_change":5,"dividends":2,"other":0,"months":[{"date":"2025-09-30","nav":100},\#(flat),{"date":"2026-09-30","nav":120,"flow":10,"QQQ":0.1,"S&P 500":0.05,"assets":{"A":0.1,"B":0.2}}]}}"#)
+        check("Latest known estimate")
         check("AUD 120.99")
         capture("Estimate")
         tap("30 days")

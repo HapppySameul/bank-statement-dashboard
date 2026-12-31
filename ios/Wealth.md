@@ -2,7 +2,7 @@
 
 Use **As of** for the cutoff and **Filters** for portfolio or broker. Choosing a broker narrows the view to investments. **Reset Wealth** restores all sources and the full timeline. The single range control changes chart history. Spending filters stay with the activity report.
 
-The same-day subtotal includes verified observations for the date shown. A dash means no usable amount. The separately labeled historical estimate can include earlier closes. A disputed or unverified later statement prevents carrying the older close through that date. Missing conversions leave native values visible. The display currency changes estimates while allocation uses AUD as its common basis.
+The same-day subtotal includes verified observations for the date shown. A dash means no usable amount. The partial headline sums the latest known balances once per account and shows their date range. It can include earlier closes. For USD statements the validated Frankfurter display table supplies one dated estimate across periods, not historical quotes. Unverified legacy rates remain stored but excluded. A disputed or unverified later statement prevents carrying the older close through that date. Missing conversions leave native values visible. The display currency changes estimates while allocation uses AUD as its common basis.
 
 Use **Data Input → Add holding** to search the local directory by ticker or name. Select the exchange and currency, or enter the exact ticker and exchange for an unlisted security. Review the broker, purchase date, units and unit price or total cost before saving.
 

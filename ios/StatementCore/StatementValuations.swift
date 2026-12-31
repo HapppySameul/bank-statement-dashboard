@@ -4,13 +4,15 @@ enum StatementValuations {
     static func fxNote(_ table: DisplayRates?) -> String {
         guard let table, table.ratio("USD") != nil else { return "Frankfurter unavailable · missing USD conversions excluded" }
         return "Frankfurter · " + table.date + ((table.age(Date()) ?? 5) > 4 ? " · stale" : "")
-            + " · one estimated rate across periods unless a dated rate was saved"
+            + " · one estimated rate across periods"
     }
 
     static func report(_ ledger: Ledger, displayRates: DisplayRates? = nil) -> [String: Any] {
         let bankAccounts = Dictionary(grouping: ledger.cashSnapshots, by: \.id)
         let brokerAccounts = Dictionary(grouping: ledger.brokerageStatements, by: \.accountID)
-        var rates = ledger.usdToAUDByDate ?? [:]
+        // Legacy entries have no verifiable quote direction or provider. Leave them on disk.
+        let note = fxNote(displayRates) + ((ledger.usdToAUDByDate ?? [:]).isEmpty ? "" : " · unverified saved FX excluded")
+        var rates: [String: Decimal] = [:]
         if let (usd, aud) = displayRates?.ratio("USD") {
             for period in ledger.brokerageStatements where period.currency == "USD" && rates[period.end] == nil {
                 rates[period.end] = Decimal(aud) / Decimal(usd)
@@ -25,8 +27,7 @@ enum StatementValuations {
              "holding_count": item.holdings.count, "checks": item.checks]
             row["audValue"] = audValue(item.closingCents, for: item, rates: rates)
             if item.currency == "USD" {
-                row["source"] = ledger.usdToAUDByDate?[item.end] != nil
-                    ? "Statement · saved FX " + item.end : "Statement · " + fxNote(displayRates)
+                row["source"] = "Statement · " + note
             }
             return row
         }
@@ -131,7 +132,7 @@ enum StatementValuations {
                   !failed.contains(last), !rows.contains(where: { $0.date == last.date && $0.cents != last.cents }) else { return nil }
             return ["name": last.name, "value": dollars(last.cents), "date": last.date]
         }
-        return ["available": true, "fxNote": brokerPeriods.contains { $0.currency == "USD" } ? fxNote(displayRates) : "", "latestCashAccounts": latestCash, "bankCandidates": bankCandidates, "valuationSource": "statements", "months": months, "asOf": last,
+        return ["available": true, "fxNote": brokerPeriods.contains { $0.currency == "USD" } ? note : "", "latestCashAccounts": latestCash, "bankCandidates": bankCandidates, "valuationSource": "statements", "months": months, "asOf": last,
                 "investmentStatements": registered, "holdings": holdings, "problems": problems]
     }
 

@@ -119,6 +119,8 @@ const {chromium}=require('playwright');
       await p.waitForFunction(name=>document.querySelector('.nav a.active')?.ariaLabel===name,name);
       assert.equal(await p.locator('#pageBack').isVisible(),false,name+' root has no Back');
       if(name==='Wealth') {
+        assert.equal(await p.innerText('#knownWealth > .big'),'AUD 180.00');
+        assert.equal(await p.locator('#knownWealth > .wealthRow').filter({hasText:'Same-day balances · 2026-09-30'}).locator('strong').innerText(),'AUD 100.00');
         assert.equal(await p.locator('#wealthRange').count(),1);
         assert.equal(await p.locator('#timeframePreset').isVisible(),false);
         await click('#filtersToggle');

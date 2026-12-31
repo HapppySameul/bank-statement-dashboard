@@ -45,15 +45,25 @@ final class DisplayRatesTests: XCTestCase {
             XCTAssertEqual(try ledger.add(.brokerage(statement)), 1)
             XCTAssertEqual(try ledger.add(.brokerage(statement)), 0)
         }
-        ledger.setUSDRates(["2025-02-28": 1.5])
+        ledger.setUSDRates(["2025-02-28": 0.70])
         let report = StatementValuations.report(ledger)
         let problems = try XCTUnwrap(report["problems"] as? [String])
         XCTAssertTrue(problems.joined().contains("2025-01-31"))
-        XCTAssertFalse(problems.joined().contains("2025-02-28"))
+        XCTAssertTrue(problems.joined().contains("2025-02-28"))
         let holding = try XCTUnwrap((report["holdings"] as? [[String: Any]])?.first)
         XCTAssertEqual(holding["statementValue"] as? Double, 100)
         XCTAssertEqual(holding["currency"] as? String, "USD")
-        XCTAssertEqual(holding["audValue"] as? Double, 150)
+        XCTAssertNil(holding["audValue"])
+        let provider = DisplayRates(amount: 1, base: "EUR", date: "2025-02-28", rates: ["USD": 2, "AUD": 3])
+        let priced = StatementValuations.report(ledger, displayRates: provider)
+        for key in ["investmentStatements", "holdings"] {
+            let row = try XCTUnwrap((priced[key] as? [[String: Any]])?.first)
+            XCTAssertEqual(row["audValue"] as? Double, 150)
+        }
+        let note = try XCTUnwrap(priced["fxNote"] as? String)
+        XCTAssertTrue(note.contains("Frankfurter · 2025-02-28 · stale"))
+        XCTAssertTrue(note.contains("unverified saved FX excluded"))
+        XCTAssertEqual(ledger.usdToAUDByDate?["2025-02-28"], 0.70)
     }
 
     func testRunningBalanceUsesOriginalPeriodAndSignedCents() throws {

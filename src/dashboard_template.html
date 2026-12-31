@@ -2913,9 +2913,10 @@
         const dated=datedSubtotal(tail,day,staleFX);
         const mixed=dated!==tail.total || dates[0]!==day || staleFX;
         hero.innerHTML=`<h2>${portfolio.value?'Selected balances':'Estimated net worth'} · partial</h2>
-          <p>${day} · Same-day balances only</p><div class="big">${aud(dated)}</div>
-          ${mixed?line('Historical estimate · '+dates[0]+' – '+tail.day,aud(tail.total)):''}
-          <p>${mixed?'Historical estimates carry earlier closes or stale prices.':''} ${lots.some(l=>l.native==null)?'Unpriced lots excluded.':''} ${esc(netWorth.fxNote||'')} Excludes missing FX and unverified balances.</p>
+          <p>Latest known estimate · ${dates[0]===dates.at(-1)?dates[0]:dates[0]+' – '+dates.at(-1)}</p>
+          <div class="big">${aud(tail.total)}</div>
+          ${line('Same-day balances · '+day,aud(dated))}
+          <p>${mixed?'The estimate can include earlier closes or stale prices.':''} ${lots.some(l=>l.native==null)?'Unpriced lots excluded.':''} ${esc(netWorth.fxNote||'')} Excludes missing FX and unverified balances.</p>
           ${tail.total==null?'':line('Positive balances',aud(tail.assets))+line('Liabilities',aud(tail.debt))}
           ${portfolio.value==='bank'?'':line('Brokerage subtotal',aud(tail.broker))}
           <p>${source} · Changes include cash flows.</p>

@@ -18,7 +18,7 @@ def main(root):
         ("B", "2026-01-01", "2026-03-31"), ("B", "2026-04-01", "2026-06-30"),
         ("B", "2026-07-01", "2026-09-30")
     ]
-    reports = [dict(account_id=a, account_label=a, statement_start=start, statement_end=end,
+    reports = [dict(account_currency="AUD", account_id=a, account_label=a, statement_start=start, statement_end=end,
                     reconciled=True, opening_balance=80 if i == 1 else 100, closing_balance=80 if a == "A" else 100,
                     transaction_count=4 if i == 0 else 0, computed_debits=20 if i == 0 else 0,
                     computed_credits=0, balance_difference=0) for i, (a, start, end) in enumerate(periods)]

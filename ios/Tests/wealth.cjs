@@ -120,3 +120,17 @@ for(const bad of [[feb,{...feb,closing_balance:300}],[{...feb,reconciled:false}]
 }
 assert.equal(accountAt([jan,feb,feb],asOf).total,20000);
 console.log('Ambiguous or unverified closes stop carry-forward until a verified observation');
+
+// A more recent bank close must not displace the latest broker close or add its predecessor.
+const staggered=[
+  {name:'Bank',code:'AUD',points:[{day:asOf,value:9}]},
+  {name:'Local',broker:true,code:'AUD',points:[{day:'2026-01-31',value:88},{day:'2026-02-28',value:35}]},
+  {name:'Foreign',broker:true,code:'USD',points:[{day:'2026-03-31',value:100,audValue:150}]}
+];
+const selectedTail=scope=>wealthSelection(staggered,null,wealthFilter(scope,'','',asOf)).tail;
+assert.equal(selectedTail('').total,19400);
+assert.equal(selectedTail('invest').total,18500);
+assert.equal(datedSubtotal(selectedTail(''),asOf,false),selectedTail('bank').total);
+delete staggered[2].points[0].audValue;
+assert.equal(selectedTail('').total,4400);
+assert.equal(selectedTail('').rows[2].cents,null);
