@@ -9,7 +9,7 @@
 
 ## Product acceptance before implementation
 
-For a changed user journey, read [the product acceptance loop](docs/product-acceptance.md) before writing code. Pin the outcome, inputs, expected visible result and explicit exclusions; ask only about unresolved decisions that materially change the experience. Reproduce the reported failure with representative data, then write a failing end-to-end acceptance case. A green test that encodes the old unwanted behavior is a failed acceptance contract. Do not claim done until the actual user journey passes and its scope/counts reconcile. AI Review changes must also satisfy the [bulk review acceptance contract](docs/ai-review-acceptance.md).
+For a changed user journey, read [the product acceptance loop](docs/product-acceptance.md) before writing code. Restate the outcome, user journey, expected visible result and explicit exclusions to Sam; obtain his confirmation before coding a new scope. Ask only about unresolved decisions that materially change the experience. Read-only diagnosis and planning may precede confirmation. Once approved, implement and test autonomously; re-confirm only material changes to scope. Reproduce the reported failure with representative data, then write a failing end-to-end acceptance case. A green test that encodes the old unwanted behavior is a failed acceptance contract. Do not claim done until the actual user journey passes and its scope/counts reconcile. AI Review changes must also satisfy the [bulk review acceptance contract](docs/ai-review-acceptance.md).
 
 ## Development and review workflow
 
