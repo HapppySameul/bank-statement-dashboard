@@ -65,8 +65,25 @@ jobs:
 
   ios:
     runs-on: xcode-27
-    # Build, boot and UI limits total 40 minutes. Reserve time for setup and diagnostics.
-    timeout-minutes: 50
+    # Isolate the two long WebKit journeys from import and recovery tests.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: statements
+            count: 6
+            selectors: >-
+              CoverageUITests/testFirstRunPortfolio
+              CoverageUITests/testProcessedPDFRetry
+              CoverageUITests/testAccountsGap
+              CoverageUITests/testManualHolding
+              BrokerageUITests
+          - group: investments
+            count: 2
+            selectors: >-
+              CoverageUITests/testListingCoverage
+              CoverageUITests/testInvestmentDashboard
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -96,28 +113,29 @@ jobs:
           print(min(devices, key=lambda d: d["name"] != "iPhone 17")["udid"])')
           xcrun simctl bootstatus "$device" -b
           echo "SIMULATOR_ID=$device" >> "$GITHUB_ENV"
-      - name: Exercise portfolio and statement flows
+      - name: Exercise ${{ matrix.group }}
         id: ui
-        timeout-minutes: 20
+        timeout-minutes: 14
+        env:
+          SELECTORS: ${{ matrix.selectors }}
+          EXPECTED: ${{ matrix.count }}
         run: |
-          set -eo pipefail
+          set -euo pipefail
+          read -ra tests <<< "$SELECTORS"
+          selectors=()
+          for test in "${tests[@]}"; do
+            selectors+=("-only-testing:MonthlyLedgerUITests/$test")
+          done
           xcodebuild -project ios/MonthlyLedger.xcodeproj -scheme MonthlyLedger \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/Build" \
             -disableAutomaticPackageResolution -collect-test-diagnostics never \
-            -parallel-testing-enabled NO \
-            -only-testing:MonthlyLedgerUITests/CoverageUITests/testFirstRunPortfolio \
-            -only-testing:MonthlyLedgerUITests/CoverageUITests/testProcessedPDFRetry \
-            -only-testing:MonthlyLedgerUITests/CoverageUITests/testAccountsGap \
-            -only-testing:MonthlyLedgerUITests/CoverageUITests/testManualHolding \
-            -only-testing:MonthlyLedgerUITests/CoverageUITests/testListingCoverage \
-            -only-testing:MonthlyLedgerUITests/CoverageUITests/testInvestmentDashboard \
-            -only-testing:MonthlyLedgerUITests/BrokerageUITests test-without-building 2>&1 | tee "$RUNNER_TEMP/ui.log"
-          grep -E 'Executed 8 tests, with 0 failures' "$RUNNER_TEMP/ui.log"
+            -parallel-testing-enabled NO "${selectors[@]}" test-without-building 2>&1 | tee "$RUNNER_TEMP/ui.log"
+          grep -E "Executed ${EXPECTED} tests, with 0 failures" "$RUNNER_TEMP/ui.log"
       - name: Preserve synthetic UI log on failure
         if: failure() && steps.ui.outcome == 'failure'
         timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
-          name: simulator-log-${{ github.run_attempt }}
+          name: simulator-log-${{ matrix.group }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ui.log
           retention-days: 3
