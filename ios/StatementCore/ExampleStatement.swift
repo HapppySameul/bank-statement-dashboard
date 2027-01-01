@@ -59,7 +59,7 @@ enum ExampleStatement {
                         balance: String = "105.00", extra: String? = nil, pages: Int = 2,
                         duplicate: Bool = false, total: Int = 2, currency: String = "AUD", standard: Bool = false,
                         credit: String = "+10.00") -> Data {
-        document(fontSize: 12) { context, text in
+        document(fontSize: 16) { context, text in
             for page in 1...pages {
                 context.beginPDFPage(nil)
                 let fields = ["Bank: " + bank, "Account number: 123456789", "Currency: " + currency,
@@ -67,7 +67,7 @@ enum ExampleStatement {
                               "Total credits: 10.00", "Total debits: 5.00", "Closing balance: 105.00",
                               "Transactions: " + String(total)] + (extra.map { [$0] } ?? [])
                 if page == 1 {
-                    for (i, value) in fields.enumerated() { text(value, 40, 50 + CGFloat(i * 24)) }
+                    for (i, value) in fields.enumerated() { text(value, 40, 50 + CGFloat(i * 29)) }
                 }
                 let x: [CGFloat] = page == 1 ? [35, 153, 327, 472] : [60, 185, 380, 490]
                 func row(_ items: [String], _ y: CGFloat) {
