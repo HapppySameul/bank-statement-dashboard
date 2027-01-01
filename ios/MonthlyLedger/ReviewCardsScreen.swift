@@ -18,7 +18,7 @@ struct ReviewCardsScreen: View {
     @State private var previous: (DashboardEdits, CategoryReview, ReviewRound, Bool)?
     @State private var selectedID: String?
     @State private var remember = true
-    @State private var assisted: String?
+    @EnvironmentObject private var advice: ReviewAdviceStore
     @State private var panel: Panel?
     @State private var message: String?
     @State private var saving = false
@@ -32,21 +32,27 @@ struct ReviewCardsScreen: View {
     private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.34) }
 
     private enum Panel: String, Identifiable {
-        case inspect, more, research
+        case inspect, more
         var id: Self { self }
     }
 
-    init(payload: DashboardPayload, edits: DashboardEdits, review: CategoryReview, order: CategoryReview.Order,
+    init(payload: DashboardPayload, edits: DashboardEdits, review: CategoryReview, order: CategoryReview.Order, filter: Set<String>? = nil,
          dashboard: @escaping () -> Void, save: @escaping (DashboardEdits, DashboardEdits, CategoryReview) throws -> Void) {
         self.dashboard = dashboard
         self.payload = payload
         self.save = save
         _edits = State(initialValue: edits)
         _review = State(initialValue: review)
-        _groups = State(initialValue: review.cards(in: order))
-        let saved = edits.cardRound
-        let resume = saved?.order == order && saved?.matches(review) == true
-        _round = State(initialValue: resume ? saved ?? ReviewRound(order: order) : ReviewRound(order: order))
+        var fresh = ReviewRound(order: order)
+        fresh.exceptions = filter
+        if let saved = edits.cardRound, saved.finished != nil, saved.order == order,
+           saved.exceptions == filter, saved.matches(review),
+           saved.active || fresh.cards(in: review).isEmpty {
+            fresh = saved
+        }
+        _groups = State(initialValue: fresh.cards(in: review))
+        _round = State(initialValue: fresh)
+        _finished = State(initialValue: fresh.finished == true)
     }
 
     private var night: Color { Color(red: 0.045, green: 0.19, blue: 0.16) }
@@ -74,13 +80,21 @@ struct ReviewCardsScreen: View {
                     if !finished && (progress.card != nil || uncelebrated) {
                         Button("Finish Review") {
                             guard !saving, !finished else { return }
-                            let earned = uncelebrated && round.resolved > 0
-                            feedback.advance(earned ? .finish : .skip) {
-                                if earned { celebration += 1 }
-                                previous?.3 = false
-                                uncelebrated = false
-                                finished = true
-                            }
+                            var closed = round
+                            closed.finished = true
+                            var updated = edits
+                            updated.cardRound = closed
+                            do {
+                                try save(edits, updated, review)
+                                edits = updated
+                                round = closed
+                                feedback.advance(.finish) {
+                                    celebration += 1
+                                    previous?.3 = false
+                                    uncelebrated = false
+                                    finished = true
+                                }
+                            } catch { message = error.localizedDescription }
                         }.disabled(saving)
                     }
                 }
@@ -100,8 +114,8 @@ struct ReviewCardsScreen: View {
     private func deck(_ group: CategoryReview.Group, _ progress: ReviewRound.Progress) -> some View {
         let selected = group.items.first { $0.id == selectedID }
         let rows = selected.map { [$0] } ?? group.items
-        let choices = review.choices(for: rows, assisted: assisted)
-        let suggestion = assisted ?? (selected == nil ? group.suggestion : selected?.suggestion)
+        let suggestion = advice.cache.highlight(rows, categories: review.categories)
+        let choices = review.choices(for: rows, assisted: suggestion)
         let columns = size.isAccessibilitySize || size >= .xxLarge ? 1 : 2
         return VStack(spacing: 0) {
             progressBar(progress)
@@ -118,9 +132,10 @@ struct ReviewCardsScreen: View {
                             Text(selected != nil ? "Choose for 1 payment" : "Choose for \(rows.count) payment\(rows.count == 1 ? "" : "s")")
                                 .font(.subheadline.weight(.semibold))
                             Spacer()
-                            Button { panel = .research } label: {
-                                Label("AI help", systemImage: "sparkles").font(.subheadline.weight(.medium))
-                            }.buttonStyle(.bordered).accessibilityLabel("Merchant research and AI help")
+                            if let suggestion {
+                                Label(suggestion, systemImage: "sparkles").font(.subheadline.bold())
+                                    .foregroundStyle(.tint).accessibilityIdentifier("card.suggestion")
+                            }
                         }
                         if group.items.count > 1 && group.suggestion == nil && selected == nil {
                             Text("Mixed or missing suggestions. Check the payments or split the group.")
@@ -129,7 +144,7 @@ struct ReviewCardsScreen: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
                             ForEach(choices.prefix(6), id: \.self) { category in
                                 CategoryTile(name: category, proposed: category == suggestion,
-                                             assisted: assisted != nil) {
+                                             assisted: false) {
                                     choose(category, group, itemID: selected?.id)
                                 }
                             }
@@ -167,19 +182,12 @@ struct ReviewCardsScreen: View {
             switch sheet {
             case .inspect:
                 PaymentPreview(group: group, selection: Binding(get: { selectedID }, set: {
-                    if selectedID != $0 { assisted = nil }
                     selectedID = $0
                 }))
             case .more:
                 CategoryPickerSheet(choices: choices) { name in
                     panel = nil
                     choose(name, group, itemID: selected?.id)
-                }
-            case .research:
-                MerchantResearchScreen(review: review, item: selected ?? group.first, categories: choices) { category in
-                    if group.items.count > 1 { selectedID = (selected ?? group.first).id }
-                    remember = false
-                    assisted = category
                 }
             }
         }
@@ -291,6 +299,11 @@ private extension ReviewCardsScreen {
     func results(_ progress: ReviewRound.Progress) -> some View {
         let recap = round.expenseRecap(in: review)
         let merchants = round.reviewedMerchants(in: review)
+        let reviewed = review.items.filter { $0.isExpense && $0.tier == .confirmed &&
+            !["Transfers", "Investments", "Income"].contains($0.category) }
+        let cumulative = ReviewRound.ReviewTotals(reviewed, spending: true)
+        let unique = Set(reviewed.map { CategoryReview.groupingKey(id: $0.id, merchant: $0.key,
+            abn: $0.abn, order: .merchant, expense: true) }).count
         let allPending = review.items.filter { $0.tier == .manual || $0.tier == .check }.count
         return ScrollView {
             VStack(spacing: 10) {
@@ -299,7 +312,7 @@ private extension ReviewCardsScreen {
                         .font(.title2).foregroundStyle(.tint)
                         .symbolEffect(.bounce, value: reduceMotion ? 0 : celebration)
                         .accessibilityHidden(true)
-                    Text(progress.remaining == 0 ? "All cards reviewed" : "Session paused")
+                    Text(progress.remaining == 0 ? "All cards reviewed" : finished ? "Session finished" : "Session paused")
                         .font(.system(.title, design: .serif, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($focused)
@@ -316,6 +329,7 @@ private extension ReviewCardsScreen {
                 .foregroundStyle(.white).padding(12).frame(maxWidth: .infinity)
                 .background(night, in: RoundedRectangle(cornerRadius: 22))
                 .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("session.total")
                 Button(action: dashboard) {
                     Label("Back to Dashboard", systemImage: "house.fill")
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -327,16 +341,26 @@ private extension ReviewCardsScreen {
                     statistic("Merchants reviewed", merchants)
                     statistic("Transactions reviewed", round.resolved)
                     Divider()
+                    Text("All reviewed expenses · \(unique) merchants · \(cumulative.count) transactions")
+                        .font(.subheadline.weight(.medium))
+                    Text(cumulative.lines(using: displayMoney).joined(separator: " · "))
+                        .font(.headline.monospacedDigit()).accessibilityIdentifier("cumulative.total")
+                    Divider()
                     statistic("Uncertain transactions left", allPending)
                 }
                 .padding(12).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-                if allPending > progress.pendingRows {
+                if allPending > progress.pendingRows && round.exceptions == nil {
                     Text("\(allPending - progress.pendingRows) transactions need individual review in the list.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                if progress.card != nil {
-                    Button { withAnimation(motion) { finished = false } } label: {
-                        Label("Continue Review", systemImage: "play.fill")
+                if progress.remaining > 0 && finished {
+                    Button {
+                        var fresh = ReviewRound(order: round.order)
+                        fresh.exceptions = round.exceptions
+                        bookmark(fresh)
+                        if round.finished == false { previous = nil; uncelebrated = false }
+                    } label: {
+                        Label("Start next session", systemImage: "play.fill")
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }.buttonStyle(.bordered).tint(.primary)
                 } else if progress.deferred > 0 {
@@ -387,7 +411,6 @@ private extension ReviewCardsScreen {
     func clearCard() {
         remember = true
         selectedID = nil
-        assisted = nil
         finished = false
         reward = nil
         focused = true
@@ -402,7 +425,7 @@ private extension ReviewCardsScreen {
             review = oldReview
             withAnimation(motion) {
                 round = session
-                groups = oldReview.cards(in: session.order)
+                groups = session.cards(in: oldReview)
                 uncelebrated = pendingReward
                 previous = nil
                 clearCard()
@@ -429,7 +452,7 @@ private extension ReviewCardsScreen {
                 edits = next
                 reversing = false
                 review = latest
-                let nextCards = latest.cards(in: session.order)
+                let nextCards = session.cards(in: latest)
                 let complete = nextCards.isEmpty
                 feedback.advance(earned.milestone != nil ? .milestone : .confirm) {
                     round = updated

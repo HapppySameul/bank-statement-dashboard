@@ -46,19 +46,19 @@ final class MonthlyReviewUITests: XCTestCase {
         home.tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 12))
         entry.tap()
-        app.buttons["Resume Manual Review"].tap()
+        app.buttons["Manual Review"].tap()
         XCTAssertTrue(app.staticTexts["Yarra Studio"].waitForExistence(timeout: 6))
         app.buttons["card.category.Health"].tap()
         XCTAssertTrue(app.staticTexts["Zephyr Books"].waitForExistence(timeout: 6))
         app.buttons["card.category.Shopping"].tap()
-        check("Merchants reviewed", 3)
-        check("Transactions reviewed", 22)
+        check("Merchants reviewed", 2)
+        check("Transactions reviewed", 4)
         check("Uncertain transactions left", 0)
         home.tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 12))
         entry.tap()
         app.buttons["Review session summary"].tap()
-        check("Transactions reviewed", 22)
+        check("Transactions reviewed", 4)
     }
 
     @MainActor
@@ -327,15 +327,14 @@ final class MonthlyReviewUITests: XCTestCase {
 
 extension MonthlyReviewUITests {
     @MainActor
-    func testManualRequest() {
+    func testInlineRecommendation() {
         let app = launchDeck()
-        let help = app.buttons["Merchant research and AI help"]
-        XCTAssertTrue(help.waitForExistence(timeout: 8))
-        help.tap()
-        let copy = app.buttons["help.copy"]
-        XCTAssertTrue(copy.waitForExistence(timeout: 8))
-        copy.tap()
-        XCTAssertTrue(app.staticTexts["Copied. Paste the entire reply below."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["card.category.Groceries"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Merchant research and AI help"].exists)
+        XCTAssertTrue(app.staticTexts["card.suggestion"].exists)
+        app.buttons["review.skip"].tap()
+        XCTAssertTrue(app.staticTexts["Yarra Studio"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["card.suggestion"].exists)
     }
 
     @MainActor
@@ -503,15 +502,12 @@ extension MonthlyReviewUITests {
         XCTAssertFalse(copy.exists)
         app.navigationBars["AI-assisted Review"].buttons["Done"].tap()
         app.buttons["Manual Review"].tap()
-        let help = app.buttons["Merchant research and AI help"]
-        XCTAssertTrue(help.waitForExistence(timeout: 8))
-        help.tap()
-        XCTAssertTrue(app.staticTexts["help.recommendation"].waitForExistence(timeout: 6))
-        app.buttons["help.select"].tap()
-        XCTAssertTrue(app.buttons["card.category.Groceries"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["card.category.Groceries"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Merchant research and AI help"].exists)
+        XCTAssertTrue(app.staticTexts["card.suggestion"].exists)
         app.buttons["review.skip"].tap()
-        help.tap()
-        XCTAssertTrue(app.staticTexts["help.local"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Yarra Studio"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["card.suggestion"].exists)
     }
 }
 
@@ -564,5 +560,101 @@ extension MonthlyReviewUITests {
         app.buttons["Undo entire review"].tap()
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["all.count"].label.contains("3 clear matches"))
+    }
+}
+
+extension MonthlyReviewUITests {
+    @MainActor func testWorldwideOperation() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-WorldwideFixture", "-ResetWorld"]
+        func openReview() {
+            app.launch()
+            app.buttons["Explore sample"].tap()
+            XCTAssertTrue(app.buttons["Review"].waitForExistence(timeout: 60))
+            app.buttons["Review"].tap()
+            XCTAssertTrue(app.buttons["Start AI Review"].waitForExistence(timeout: 30))
+            app.buttons["Start AI Review"].tap()
+        }
+        openReview()
+        XCTAssertTrue(app.buttons["all.labels"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["all.start"].isEnabled)
+        app.buttons["all.labels"].tap()
+        XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 8))
+        app.switches.firstMatch.tap()
+        app.switches.firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        app.buttons["all.start"].tap()
+        XCTAssertTrue(app.buttons["all.copy"].waitForExistence(timeout: 12))
+        app.buttons["all.copy"].tap()
+        let inspect = app.buttons["Inspect request"]
+        inspect.tap()
+        let prompt = app.staticTexts["all.prompt"].label
+        inspect.tap()
+        XCTAssertFalse(prompt.contains("Jane"))
+        XCTAssertFalse(prompt.contains("Private"))
+        let json = try XCTUnwrap(prompt.split(separator: "\n").last)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let businesses = try XCTUnwrap(object["businesses"] as? [[String]])
+        XCTAssertEqual(businesses.count, 1002)
+        let batch = try XCTUnwrap(object["batch"] as? String)
+        let categories = ["Cinema":"Entertainment","Bakery":"Cafes & Drinks","Restaurant":"Dining & Takeaway",
+                          "Hotel":"Travel","Cafe":"Cafes & Drinks","Pharmacy":"Health"]
+        let results = businesses.map { entry -> [Any] in
+            let parts = entry[1].components(separatedBy: " ")
+            let label = categories[parts.last!]!
+            return [entry[0],label,parts.first == "Auroraaab" ? 89 : 90,parts.first == "Auroraaac",
+                    entry[1],"https://" + parts.first!.lowercased() + ".com"]
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["version":2,"batch":batch,"results":results])
+        let full = "Here is the analysis.\n```json\n" + String(decoding: data, as: UTF8.self) + "\n```\nDone."
+        UIPasteboard.general.setItems([["public.utf8-plain-text":full]], options:[.localOnly:true])
+        app.buttons["Paste"].firstMatch.tap()
+        let apply = app.buttons["all.apply"]
+        if !apply.isHittable { app.swipeUp() }
+        apply.tap()
+        let undo = app.buttons["Undo entire review"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 20))
+        func check() {
+            let count = app.staticTexts["all.count"].label.replacingOccurrences(of: ",", with: "")
+            XCTAssertTrue(count.contains("1000 applied") && count.contains("1001 payments"),count)
+            XCTAssertTrue(app.staticTexts["all.coverage"].label.contains("2 need review"))
+            XCTAssertFalse(app.buttons["all.copy"].exists)
+        }
+        check()
+        XCTAssertTrue(app.staticTexts["all.coverage"].label.contains("4 kept local"))
+        let exceptions = app.buttons["all.exceptions"]
+        if !exceptions.isHittable { app.swipeUp() }
+        exceptions.tap()
+        XCTAssertTrue(app.staticTexts["0 of 4 groups"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["card.suggestion"].exists)
+        app.terminate()
+        app.launchArguments = ["-WorldwideFixture"]
+        openReview()
+        XCTAssertTrue(undo.waitForExistence(timeout: 10))
+        check()
+        undo.tap()
+        XCTAssertTrue(app.buttons["all.start"].waitForExistence(timeout: 12))
+    }
+
+    @MainActor func testFreshSessions() {
+        continueAfterFailure = false
+        let app = launchDeck()
+        app.buttons["card.category.Groceries"].tap()
+        XCTAssertTrue(app.staticTexts["Yarra Studio"].waitForExistence(timeout: 6))
+        app.buttons["Finish Review"].tap()
+        let start = app.buttons["Start next session"]
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        start.tap()
+        app.buttons["Finish Review"].tap()
+        XCTAssertTrue(app.staticTexts["session.total"].label.contains("0.00"))
+        XCTAssertTrue(app.staticTexts["cumulative.total"].label.contains("359.91"))
+        XCTAssertFalse(app.buttons["review.undo"].isEnabled)
+        start.tap()
+        app.buttons["card.category.Health"].tap()
+        XCTAssertTrue(app.staticTexts["Zephyr Books"].waitForExistence(timeout: 6))
+        app.buttons["Finish Review"].tap()
+        XCTAssertTrue(app.staticTexts["session.total"].label.contains("98.10"))
+        XCTAssertTrue(app.staticTexts["cumulative.total"].label.contains("458.01"))
     }
 }

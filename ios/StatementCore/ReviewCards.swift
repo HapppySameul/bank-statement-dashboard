@@ -35,6 +35,12 @@ struct ReviewRound: Codable, Equatable, Sendable {
     }
 
     let order: CategoryReview.Order
+    // Legacy bookmarks lack a session boundary. Keep the labels, never revive their receipts.
+    var finished: Bool? = false
+    var exceptions: Set<String>?
+    func cards(in review: CategoryReview) -> [CategoryReview.Group] {
+        review.cards(in: order).filter { exceptions?.contains($0.id) ?? true }
+    }
     private var receipts = [String: Receipt]()
     private var skipped = Set<String>()
     private(set) var run = 0
@@ -88,7 +94,7 @@ struct ReviewRound: Codable, Equatable, Sendable {
 
     var resolved: Int { receipts.count }
     var filled: Int { receipts.values.filter(\.wasMissing).count }
-    var active: Bool { !receipts.isEmpty || !skipped.isEmpty }
+    var active: Bool { finished == false && (!receipts.isEmpty || !skipped.isEmpty) }
 
     /// Rebuild from current transactions on resume. Replaced or independently
     /// changed receipts end a round without modifying any reviewed choice.

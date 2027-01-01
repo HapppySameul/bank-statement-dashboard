@@ -13,6 +13,7 @@ struct CategoryReviewScreen: View {
     @State private var error: String?
     @State private var order = CategoryReview.Order.merchant
     @State private var showingQueue = false
+    @State private var exceptions: Set<String>?
     @State private var openLocal = false
     @State private var showingBatch = false
     @State private var returningHome = false
@@ -60,9 +61,10 @@ struct CategoryReviewScreen: View {
         }
         .fullScreenCover(isPresented: $showingBatch, onDismiss: {
             if openLocal { openLocal = false; open(nil) }
+            else if exceptions != nil { showingCards = true }
         }) {
             if let review {
-                BatchReviewScreen(payload: payload, initial: edits, review: review, manual: { openLocal = true }) { previous, updated, refreshed in
+                BatchReviewScreen(payload: payload, initial: edits, review: review, manual: { exceptions = $0; openLocal = $0 == nil }) { previous, updated, refreshed in
                     guard edits == previous else { throw DashboardError.missingTransaction }
                     try save(edits, updated)
                     undo = nil
@@ -72,12 +74,13 @@ struct CategoryReviewScreen: View {
             }
         }
         .fullScreenCover(isPresented: $showingCards, onDismiss: {
+            exceptions = nil
             if returningHome {
                 onDashboard()
             }
         }) {
             if let review {
-                ReviewCardsScreen(payload: payload, edits: edits, review: review, order: order, dashboard: {
+                ReviewCardsScreen(payload: payload, edits: edits, review: review, order: exceptions == nil ? order : .merchant, filter: exceptions, dashboard: {
                     returningHome = true
                     showingCards = false
                 }) { previous, updated, refreshed in
@@ -130,7 +133,7 @@ struct CategoryReviewScreen: View {
                         .font(.subheadline)
                 }.padding(.vertical, 6)
                 grouping
-                if cardRows.isEmpty && resume {
+                if cardRows.isEmpty && edits.cardRound != nil {
                     Button("Review session summary") { showingCards = true }
                 }
                 if !cardRows.isEmpty {
@@ -140,6 +143,8 @@ struct CategoryReviewScreen: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(red: 0.07, green: 0.38, blue: 0.29))
+                }
+                if !cardRows.isEmpty || edits.reviewTicket != nil {
                     Button { showingBatch = true } label: {
                         Label("Start AI Review", systemImage: "sparkles")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 38)

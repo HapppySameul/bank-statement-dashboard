@@ -37,7 +37,7 @@ final class RecapUITests: XCTestCase {
             XCTAssertTrue(label.waitForExistence(timeout: 5))
         }
         func resume() {
-            let button = app.buttons["Continue Review"]
+            let button = app.buttons["Start next session"]
             if !button.isHittable { app.swipeUp() }
             button.tap()
         }
@@ -46,9 +46,6 @@ final class RecapUITests: XCTestCase {
         resume()
         app.buttons["card.category.Groceries"].tap()
         XCTAssertTrue(app.staticTexts["Yarra Studio"].waitForExistence(timeout: 5))
-        finish.tap()
-        expect("359.91")
-        resume()
         finish.tap()
         expect("359.91")
         let undo = app.buttons["review.undo"]
@@ -69,13 +66,15 @@ final class RecapUITests: XCTestCase {
         app.buttons["card.category.Health"].tap()
         XCTAssertTrue(app.staticTexts["Zephyr Books"].waitForExistence(timeout: 5))
         app.buttons["card.category.Shopping"].tap()
-        expect("493.13")
+        expect("133.22")
+        XCTAssertTrue(app.staticTexts["cumulative.total"].label.contains("493.13"))
         finish.tap()
         XCTAssertTrue(finish.waitForNonExistence(timeout: 4))
         app.buttons["Back to Dashboard"].tap()
         review.tap()
         app.buttons["Review session summary"].tap()
-        expect("493.13")
+        expect("133.22")
+        XCTAssertTrue(app.staticTexts["cumulative.total"].label.contains("493.13"))
         XCTAssertFalse(finish.exists)
         if wasOff { sound.tap() }
     }

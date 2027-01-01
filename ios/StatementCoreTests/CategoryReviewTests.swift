@@ -208,13 +208,13 @@ extension CategoryReviewTests {
 
 
 extension CategoryReviewTests {
-    private func sampleSession(_ merchants: [String]) throws -> MerchantSession {
+    private func sampleSession(_ merchants: [String], automatic: Bool = false) throws -> MerchantSession {
         let rows: [[String: Any]] = merchants.enumerated().map { index, name in
             ["merchant": name, "transaction_id": "secret-\(index)", "merchant_key": name,
              "raw_description": name + " ABN 51824753556", "kind": "expense", "signed_amount": -3.21,
              "review_status": "review", "category": "Uncategorised"]
         }
-        return try MerchantSession(CategoryReview(rawRows: rows, names: DashboardPayload.deviceCategories, edits: DashboardEdits()))
+        return try MerchantSession(CategoryReview(rawRows: rows, names: DashboardPayload.deviceCategories, edits: DashboardEdits()), automatic: automatic)
     }
 
     func testAdviceResumeAndMembership() throws {
@@ -471,5 +471,80 @@ extension CategoryReviewTests {
         XCTAssertEqual(final.items.map(\.id),original.items.map(\.id))
         current = undo
         XCTAssertEqual(try CategoryReview(report, edits: current).items, original.items)
+    }
+}
+
+extension CategoryReviewTests {
+    func testWorldwidePublicTradingNames() throws {
+        let names = ["Silverfern Cinema", "Lumière Café", "青空商店", "Jane Citizen", "Private Person",
+                     "Example Shop 0422333444", "Main Cafe 5 King Street", "Card 4111111111111111",
+                     "Payment transfer", "Jane@example.org", "12/02/26 Cinema", "Unrelated Markets"]
+        let session = try sampleSession(names, automatic: true)
+        var run = AutomaticReview(session, cache: MerchantAdvice())
+        XCTAssertEqual(Set(run.request.businesses.map(\.name)), ["Silverfern Cinema","Lumière Café","青空商店","Unrelated Markets"])
+        let first = try XCTUnwrap(run.request.businesses.first { $0.name == "Silverfern Cinema" })
+        let result = """
+        {"version":2,"batch":"\(run.request.batch)","results":[["\(MerchantBatch.short(first.id))","Entertainment",90,false,"Cinema tickets","https://silverfern.com/movies"]]}
+        """
+        _ = try run.receive(result)
+        XCTAssertEqual(run.payments, 1)
+    }
+}
+
+extension CategoryReviewTests {
+    func testPublicIdentityVetoesAndLabelConsent() throws {
+        for name in ["Jane Park", "David Bakers", "Anna Bar", "Sam Service", "Jane Cafe Transfer", "振込カフェ"] {
+            XCTAssertNil(MerchantSession.tradingName(name), name)
+        }
+        let cases = ["Netflix Ltd":"netflix.com","Netflix":"netflix.com","Bunnings Hardware":"bunnings.com.au","Amazon Store":"amazon.com",
+                     "Orion Cafe":"orion.com","Orion Pharmacy":"orion.com","Vega Cinema":"vega.com"]
+        let session = try sampleSession(Array(cases.keys) + ["Withheld Cafe","Jane Park"], automatic: true)
+        var run = AutomaticReview(session, cache: MerchantAdvice())
+        let off = try XCTUnwrap(run.labels.first { $0.name == "Withheld Cafe" })
+        run.exclude([off.id])
+        let prompt = try run.request.compactPrompt()
+        XCTAssertFalse(prompt.contains("Withheld"))
+        XCTAssertFalse(prompt.contains(MerchantBatch.short(off.id)))
+        XCTAssertFalse(prompt.contains("Jane"))
+        XCTAssertEqual(run.request.businesses.count, cases.count)
+        let rows: [[Any]] = run.request.businesses.map { business in
+            [MerchantBatch.short(business.id), business.name == "Vega Cinema" ? "Entertainment" : "Health",
+             99,false,"Public site","https://" + cases[business.name]!]
+        }
+        let json = try JSONSerialization.data(withJSONObject: ["version":2,"batch":run.request.batch.uuidString,"results":rows])
+        _ = try run.receive(String(decoding: json, as: UTF8.self))
+        XCTAssertEqual(run.payments, 1)
+        XCTAssertEqual(run.choices.values.first, "Entertainment")
+        XCTAssertEqual(run.held.count, 6)
+        XCTAssertEqual(run.payments + run.held.count + run.unansweredPayments + run.localPayments, run.pendingPayments)
+        XCTAssertEqual(run.localPayments, 2)
+    }
+
+    func testPartialTicketRoundTripAndUndo() throws {
+        let source = try payload([("Vega Cinema",-199),("Vega Cinema",-250),("Bunnings",-110),("Jane Park",-150)])
+        let clean = DashboardEdits()
+        let initial = try CategoryReview(source, edits: clean)
+        var run = AutomaticReview(MerchantSession(initial, automatic: true), cache: MerchantAdvice())
+        let first = try XCTUnwrap(run.request.businesses.first { $0.name == "Vega Cinema" })
+        let reply = """
+        {"version":2,"batch":"\(run.request.batch)","results":[["\(MerchantBatch.short(first.id))","Entertainment",90,false,"Tickets","https://vega.com"]]}
+        """
+        _ = try run.receive(reply)
+        XCTAssertEqual(run.payments, 2)
+        var edits = try run.session.applying(run.choices, assisted: true, to: clean, in: source)
+        edits.reviewTicket = try ReviewTicket(run)
+        let snapshot = try JSONDecoder().decode(DashboardEdits.self, from: JSONEncoder().encode(edits))
+        let restored = try CategoryReview(source, edits: snapshot.undoReview(in: source))
+        XCTAssertEqual(restored.items, initial.items)
+        let ticket = try XCTUnwrap(snapshot.reviewTicket)
+        var resumed = try ticket.resume(in: restored)
+        XCTAssertEqual(resumed.request, run.request)
+        XCTAssertEqual(resumed.request.businesses.map(\.name), ["Bunnings"])
+        XCTAssertThrowsError(try resumed.receive(reply))
+        XCTAssertThrowsError(try ticket.resume(in: CategoryReview(source, edits: snapshot)))
+        let corrected = try XCTUnwrap(ticket.applied.keys.first)
+        _ = try edits.save("Entertainment", for: corrected, in: source, allFromMerchant: false, forFuture: false)
+        let after = try CategoryReview(source, edits: edits.undoReview(in: source))
+        XCTAssertEqual(after.items.filter { $0.tier == .confirmed }.map(\.id), [corrected])
     }
 }

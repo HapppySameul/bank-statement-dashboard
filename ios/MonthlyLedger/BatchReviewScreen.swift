@@ -31,7 +31,11 @@ final class ReviewAdviceStore: ObservableObject {
 
 struct BatchReviewScreen: View {
     @EnvironmentObject private var advice: ReviewAdviceStore
-    let manual: () -> Void
+    let manual: (Set<String>?) -> Void
+    @State private var deselected = Set<UUID>()
+    @State private var showingLabels = false
+    @State private var checkedLabels = false
+    @State private var changed = false
     @State private var plan: AutomaticReview?
     @State private var activated = false
     @State private var originalAdvice: MerchantAdvice?
@@ -58,7 +62,7 @@ struct BatchReviewScreen: View {
     @State private var copied = false
     private let provider: any MerchantReviewProvider = CodexExchange()
 
-    init(payload: DashboardPayload, initial: DashboardEdits, review: CategoryReview, manual: @escaping () -> Void,
+    init(payload: DashboardPayload, initial: DashboardEdits, review: CategoryReview, manual: @escaping (Set<String>?) -> Void,
          save: @escaping (DashboardEdits, DashboardEdits, CategoryReview) throws -> Void) {
         self.manual = manual
         self.payload = payload
@@ -71,7 +75,11 @@ struct BatchReviewScreen: View {
     var body: some View {
         NavigationStack {
             List {
-                if let plan {
+                if changed {
+                    Text("The payments have changed. Old replies can no longer be applied.")
+                    Button("Undo unchanged automatic labels") { closeOperation(undo: true) }
+                    Button("Keep labels and close operation") { closeOperation(undo: false) }
+                } else if let plan {
                     automatic(plan)
                 } else if let saved {
                     Section {
@@ -103,6 +111,21 @@ struct BatchReviewScreen: View {
             .scrollDismissesKeyboard(.interactively)
             .onAppear {
                 guard batch == nil, plan == nil else { return }
+                if let ticket = initial.reviewTicket {
+                    do {
+                        let before = try initial.undoReview(in: payload)
+                        let original = try CategoryReview(payload, edits: before)
+                        let restored = try ticket.resume(in: original)
+                        prompt = try restored.request.compactPrompt()
+                        saved = initial
+                        initial = before
+                        review = original
+                        session = restored.session
+                        plan = restored
+                        activated = true
+                    } catch { changed = true }
+                    return
+                }
                 let current = advice.resume(MerchantSession(review, automatic: true))
                 session = current
                 plan = AutomaticReview(current, cache: advice.cache)
@@ -111,6 +134,22 @@ struct BatchReviewScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .sheet(isPresented: $showingLabels) {
+                NavigationStack {
+                    let labels = plan?.labels ?? []
+                    List {
+                        Text("Keep only public trading names. Switch off personal or ambiguous labels. Nothing leaves this device until you copy and share.")
+                        ForEach(labels, id: \.id) { entry in
+                            Toggle(isOn: Binding(get: { !deselected.contains(entry.id) }, set: {
+                                if $0 { deselected.remove(entry.id) } else { deselected.insert(entry.id) }
+                            })) { Text(verbatim: entry.name + (entry.abn.map { " · ABN " + $0 } ?? "")) }
+                        }
+                    }
+                    .navigationTitle("Check public labels")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Done") { checkedLabels = true; showingLabels = false } }
+                }
             }
             .disabled(busy)
             .overlay { if busy { ProgressView("Saving…").padding().background(.regularMaterial) } }
@@ -156,7 +195,7 @@ struct BatchReviewScreen: View {
                     }
                 }
             }
-            Button("Open list review") { manual(); dismiss() }
+            Button("Open list review") { manual(nil); dismiss() }
         }
     }
 
@@ -338,26 +377,41 @@ struct BatchReviewScreen: View {
 extension BatchReviewScreen {
     @ViewBuilder private func automatic(_ run: AutomaticReview) -> some View {
         Section("All pending groups") {
-            Text("\(run.session.pendingCount) groups · \(run.choices.count) \(activated ? "applied" : "clear matches") · \(run.payments) payments")
-                .font(.headline).accessibilityIdentifier("all.count")
-            Text("\(run.held.count) need review · \(run.unanswered) unanswered · \(run.session.excluded.count) kept local")
-                .accessibilityIdentifier("all.coverage")
+            Text("\(run.session.pendingCount) groups · \(run.pendingPayments) payments").font(.headline)
+            Text("\(run.choices.count) \(activated ? "applied" : "clear matches") · \(run.payments) payments")
+                .foregroundStyle(.tint).font(.headline).accessibilityIdentifier("all.count")
+            Text("\(run.held.count) need review · \(run.paymentCount(Set(run.held.keys))) payments\n\(run.unanswered) unanswered · \(run.unansweredPayments) payments\n\(run.session.excluded.count + run.withheld.count) kept local · \(run.localPayments) payments")
+                .font(.subheadline.monospacedDigit()).accessibilityIdentifier("all.coverage")
             if !activated {
-                Text("Apply clear local matches now. When you paste and apply a reply, only unmixed estimates of 90% or more with supporting evidence and a matching business rule can be saved. Scores are estimates. No future rules. Undo all before leaving.")
-                Button("Apply clear matches and prepare all") { advance(run, results: []) }
-                    .buttonStyle(.borderedProminent).accessibilityIdentifier("all.start")
+                let unfamiliar = run.labels.count
+                if unfamiliar > 0 {
+                    Button("Check unfamiliar names (\(unfamiliar - deselected.count) selected)") { showingLabels = true }
+                        .accessibilityIdentifier("all.labels")
+                }
+                if run.request.businesses.isEmpty && run.choices.isEmpty {
+                    Text("No new public names to research. Review pending expenses manually or check protected payments in the list.")
+                } else {
+                    Text("Confirm selected names are public. Apply clear matches now. After paste, apply only supported, unmixed estimates of at least 90%. No future rules.")
+                    Button("Confirm names and prepare all") {
+                        var next = run
+                        next.exclude(deselected)
+                        advance(next, results: [])
+                    }.buttonStyle(.borderedProminent).accessibilityIdentifier("all.start")
+                        .disabled(unfamiliar > 0 && !checkedLabels)
+                }
                 Button("Preview only") {
                     plan = nil
                     prepare(MerchantSession(review))
                 }
             } else {
-                Text("\(run.session.pendingCount - run.choices.count) groups still pending. Undo covers every step until you leave.")
                 Button("Undo entire review", role: .destructive) {
                     do {
                         if let saved { try save(saved, initial, review) }
                         if let originalAdvice { advice.cache = originalAdvice }
                         self.saved = nil
                         activated = false
+                        deselected = []
+                        checkedLabels = false
                         plan = AutomaticReview(session, cache: advice.cache)
                         prompt = ""
                         reply = ""
@@ -368,7 +422,7 @@ extension BatchReviewScreen {
         if activated && !run.request.businesses.isEmpty {
             Section("Research worldwide") {
                 Text("\(run.request.businesses.count) public businesses · \(prompt.utf8.count) bytes. Copy into a separate Codex task. If its output limit is reached, paste a complete subset and copy only what remains.")
-                Text("Only public names, optional ABNs, random IDs and categories are included.")
+
                 Button("Inspect request") { inspecting.toggle() }
                 if inspecting {
                     Text(verbatim: prompt).font(.caption).accessibilityIdentifier("all.prompt")
@@ -397,23 +451,30 @@ extension BatchReviewScreen {
                 }
             }
         }
-        if !run.held.isEmpty {
-            Section("Check individually") {
-                ForEach(run.session.groups) { group in
-                    if let id = run.session.ids[group.id], let answer = run.held[id] {
-                        Text(verbatim: group.first.merchant + " · " + answer.category)
-                        Text(answer.holdReason(payments: 1) ?? "Check business and category").font(.caption)
-                        if let rating = answer.rating { Text("Model estimate · \(rating)%").font(.caption) }
-                        Text(verbatim: answer.explanation).font(.caption)
-                    }
-                }
-                Text("Open Manual Review and tap AI help for the recommendation.")
+        if !run.exceptionGroups.isEmpty && (activated || run.request.businesses.isEmpty) {
+            if !run.held.isEmpty {
+                Text("Mixed, low confidence or insufficient evidence. No categories applied to these groups.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
+            Button("Review exceptions in Manual Review") {
+                manual(run.exceptionGroups)
+                dismiss()
+            }.accessibilityIdentifier("all.exceptions")
         }
         localGroups
-        if !run.held.isEmpty && session.excluded.isEmpty {
-            Button("Open list review") { manual(); dismiss() }
+        if activated && run.request.businesses.isEmpty {
+            Button("Finish and keep labels") { closeOperation(undo: false) }
         }
+    }
+
+    private func closeOperation(undo: Bool) {
+        do {
+            let expected = saved ?? initial
+            var updated = undo ? try expected.undoReview(in: payload) : expected
+            updated.reviewTicket = nil
+            try save(expected, updated, CategoryReview(payload, edits: updated))
+            dismiss()
+        } catch { message = error.localizedDescription }
     }
 
     private func advance(_ next: AutomaticReview, results: [MerchantAnswer]) {
@@ -424,14 +485,14 @@ extension BatchReviewScreen {
             defer { busy = false }
             do {
                 let request = try next.request.compactPrompt()
-                if !next.choices.isEmpty && (!activated || plan?.choices != next.choices) {
-                    let (updated, fresh) = try await Task.detached(priority: .userInitiated) {
-                        let edits = try next.session.applying(next.choices, assisted: true, to: baseline, in: source)
-                        return (edits, try CategoryReview(source, edits: edits))
-                    }.value
-                    try save(expected, updated, fresh)
-                    saved = updated
-                }
+                let (updated, fresh) = try await Task.detached(priority: .userInitiated) {
+                    var edits = next.choices.isEmpty ? baseline :
+                        try next.session.applying(next.choices, assisted: true, to: baseline, in: source)
+                    edits.reviewTicket = try ReviewTicket(next)
+                    return (edits, try CategoryReview(source, edits: edits))
+                }.value
+                try save(expected, updated, fresh)
+                saved = updated
                 if !activated { originalAdvice = advice.cache }
                 if !results.isEmpty { advice.cache.record(results, session: next.session) }
                 prompt = request
