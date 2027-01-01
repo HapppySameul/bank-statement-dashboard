@@ -101,6 +101,146 @@ function enablePositions(panel) {
   confirm.onclick=()=>submit(true);
 }
 
+function enableHoldings(panel) {
+  panel.insertAdjacentHTML('beforeend',`<section id="manualLots">
+    <h2>Manual holdings</h2><p>Saved only in this local editor. Imported broker records take precedence.</p>
+    <div id="lotList"></div><div class="round-actions"><button id="addLot">Add holding</button>
+    <button class="secondary" id="undoLot" hidden>Undo last change</button></div>
+    <form id="lotForm" hidden><fieldset style="border:0;padding:0;min-width:0">
+      <label>Find by ticker or name <input id="lotSearch" type="search" placeholder="Apple or AAPL"></label>
+      <div id="lotMatches" class="round-actions"></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px">
+        <label>Local ticker<input name="symbol" required maxlength="16"></label>
+        <label>Exchange<input name="exchange" required maxlength="32"></label>
+        <label>Currency<select name="currency"></select></label>
+        <label>Broker<input name="broker" required maxlength="80"></label>
+        <label>Purchase date<input name="date" type="date" required></label>
+        <label>Units<input name="units" inputmode="decimal" required></label>
+        <label>Cost basis<select name="basis"><option value="unit">Unit price</option><option value="total">Total cost</option></select></label>
+        <label>Purchase amount<input name="amount" inputmode="decimal" required></label>
+      </div>
+      <label id="lotFeed" hidden><input name="issuer" type="checkbox"> Betashares fund · check public daily NAV using the ticker only</label>
+      <p>Unquoted holdings retain purchase cost and are excluded from market totals.</p>
+      <button>Preview holding</button>
+    </fieldset>
+    </form>
+    <p id="lotStatus" role="status"></p>
+    <div class="round-actions"><button type="button" id="saveLot" hidden>Save holding</button>
+    <button type="button" class="secondary" id="cancelLot" hidden>Cancel</button></div></section>`);
+  const form=byId('lotForm'), fields=form.elements, status=byId('lotStatus');
+  const inputs=form.querySelector('fieldset');
+  const search=byId('lotSearch'), save=byId('saveLot'), undo=byId('undoLot');
+  const list=byId('lotList'), add=byId('addLot');
+  let state, id='', draft;
+  for(const el of form.querySelectorAll('input:not([type=checkbox]), select')) {
+    el.style.cssText='display:block;width:100%;min-height:44px;font-size:16px';
+  }
+  function describe(l) {
+    const stale=d=>Date.now()-Date.parse(d)>5*86400000?' · stale':'';
+    const value=l.price?'NAV '+l.price+' · delayed · '+l.asOf+stale(l.asOf):'Quote unavailable';
+    const fx=l.currency==='AUD'?'':l.fxDate?' · Frankfurter '+l.fxDate+stale(l.fxDate):' · FX unavailable';
+    return [l.symbol,l.exchange,l.broker,l.date,l.units+' units','Cost '+l.currency+' '+l.cost,
+      l.covered?'Covered by import · excluded':value+fx].join(' · ');
+  }
+  async function run(action, data={}, done) {
+    if(panel.inert) return;
+    if(action!=='list') panel.inert=true;
+    status.textContent='Checking holdings…';
+    try {
+      const response=await fetch('/api/manual-lots',{method:'POST',redirect:'error',
+        headers:{'Content-Type':'application/json','X-Ledger-Import':'manual'},
+        body:JSON.stringify({revision:state?.revision,...data,action})});
+      const result=await response.json();
+      if(!response.ok) {status.textContent=result.error;return;}
+      status.textContent='';
+      if(done) done(result);
+      else location.reload();
+    } catch {status.textContent='Reload and check saved holdings before retrying.';}
+    finally {if(action!=='list') panel.inert=false;}
+  }
+  function feed() {
+    const possible=['ASX','XASX'].includes(fields.exchange.value.trim().toUpperCase()) && fields.currency.value==='AUD';
+    byId('lotFeed').hidden=!possible;
+    fields.issuer.checked=false;
+  }
+  for(const key of ['exchange','symbol','currency']) fields[key].oninput=feed;
+  function matches() {
+    const host=byId('lotMatches'), term=search.value.trim().toLowerCase();
+    host.replaceChildren();
+    if(!term) return;
+    for(const [symbol,name,exchange,currency] of state.catalog) {
+      if(!(symbol+' '+name).toLowerCase().includes(term)) continue;
+      const b=document.createElement('button');
+      b.type='button'; b.className='secondary';
+      b.textContent=[symbol,name,exchange,currency].join(' · ');
+      b.onclick=()=>{
+        Object.entries({symbol,exchange,currency}).forEach(([k,v])=>fields[k].value=v);
+        feed(); fields.issuer.checked=name.startsWith('Betashares ');
+        host.replaceChildren(); search.value=name;
+      };
+      host.append(b);
+    }
+  }
+  search.oninput=matches;
+  function edit(lot) {
+    draft=null;
+    id=lot?.id||'';
+    form.reset();
+    inputs.disabled=false;
+    fields.date.max=fields.date.value=localDate(new Date());
+    if(lot) for(const k of ['symbol','exchange','currency','broker','date','units','amount','basis']) fields[k].value=lot[k];
+    feed(); matches();
+    fields.issuer.checked=!!lot?.issuer;
+    byId('cancelLot').hidden=form.hidden=false;
+    save.hidden=true;
+    add.hidden=list.hidden=undo.hidden=true;
+    status.textContent='';
+    search.focus();
+  }
+  add.onclick=()=>edit();
+  byId('cancelLot').onclick=()=>{
+    draft=null;
+    byId('cancelLot').hidden=save.hidden=form.hidden=true; add.hidden=list.hidden=false; undo.hidden=!state.undo;
+    status.textContent='Cancelled. Nothing saved.';
+  };
+  form.onsubmit=e=>{
+    e.preventDefault();
+    if(draft) return;
+    const lot=Object.fromEntries(new FormData(form));
+    lot.issuer=fields.issuer.checked;
+    run('preview',{lot,id},result=>{
+      draft=result;
+      status.textContent=describe(result.preview);
+      inputs.disabled=true;
+      save.hidden=false;
+      save.focus();
+    });
+  };
+  save.onclick=()=>run('save',draft);
+  undo.onclick=()=>run('undo');
+  add.disabled=true;
+  run('list',{},result=>{
+    state=result;
+    for(const code of state.currencies) fields.currency.add(new Option(code,code));
+    for(const lot of state.lots) {
+      const item=document.createElement('p');
+      item.textContent=describe(lot)+' ';
+      for(const [label,fn] of [['Edit',()=>edit(lot)],['Remove',()=>{
+        if(window.confirm('Remove '+lot.symbol+' at '+lot.broker+' from manual holdings?')) run('remove',{id:lot.id});
+      }]]) {
+        const b=document.createElement('button');
+        b.className='secondary'; b.textContent=label; b.onclick=fn; item.append(b);
+      }
+      list.append(item);
+    }
+    undo.hidden=!state.undo;
+    add.disabled=false;
+    const lots=manualPositions(state.lots.filter(l=>!l.covered).map(l=>({...l,units:Number(l.units),
+      price:l.price?Number(l.price):undefined})));
+    if(lots.length) drawAllocation(drawWealth(null,lots),lots);
+  });
+}
+
 function enableIntake() {
   const panel=byId('intake');
   panel.hidden=false;
@@ -116,6 +256,7 @@ function enableIntake() {
     </div><p id="importState" role="status">Up to 50 PDFs · 25 MB total</p>
     <button id="showAccounts" class="secondary">View accounts and reconciliation</button>`;
   enablePositions(panel);
+  enableHoldings(panel);
   byId('showAccounts').onclick=()=>window.selectLedgerPage('accounts');
   const status=byId('importState'), submit=byId('importSelected');
   let selected=[];

@@ -9,6 +9,7 @@ import hmac
 import secrets
 from datetime import datetime
 from contextlib import nullcontext
+from manual_holdings import LotError, operate
 from broker_csv import parse_positions, PositionError
 import json
 from functools import partial
@@ -242,10 +243,33 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
             return
         self._send_json(200, {"ok": True} if confirm else {"token": token, "statement": statement})
 
+    def _manual_lots(self):
+        if (self.headers.get("Origin") != "http://" + self.headers["Host"]
+                or not self._is_same_origin_request() or self.headers.get("X-Ledger-Import") != "manual"
+                or self.headers.get_content_type() != "application/json"):
+            self._send_json(403, {"error": "Use the local editor."})
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 16384:
+                raise LotError("Check holding details.")
+            data = json.loads(self.rfile.read(size))
+            result = operate(self.history_path, self.preview_key, data)
+        except LotError as exc:
+            self._send_json(400, {"error": str(exc)})
+            return
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, ArithmeticError):
+            self._send_json(409, {"error": "Cannot verify holdings. Reload and check the local ledger."})
+            return
+        self._send_json(200, result)
+
     def do_POST(self) -> None:
         if not self._host_is_allowed():
             return
         endpoint = urlsplit(self.path).path
+        if endpoint == "/api/manual-lots":
+            self._manual_lots()
+            return
         if endpoint in {"/api/positions/preview", "/api/positions/confirm"}:
             self._positions(endpoint.endswith("/confirm"))
             return

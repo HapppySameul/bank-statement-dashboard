@@ -13,6 +13,7 @@ bank_transactions.csv
 statement_reconciliation.json
 statement_import_log.json
 merchant_categories.json
+manual_holdings.json
 statement_password.txt
 import_report.html
 import_report.json
