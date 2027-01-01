@@ -247,7 +247,7 @@ final class LedgerStore: ObservableObject {
                 let flags = ProcessInfo.processInfo.arguments
                 let data: Data
                 if flags.contains("-ShiftedFixture") { data = ExampleStatement.shifted() }
-                else if flags.contains("-ScanFixture") { data = try ExampleStatement.rasterized(ExampleStatement.shifted(bank: "Harbour Bank")) }
+                else if flags.contains("-ScanFixture") { data = try ExampleStatement.scannedHarbourStatement() }
                 else if flags.contains("-AmbiguousFixture") { data = ExampleStatement.shifted(change: "5.00") }
                 else { data = orange ? ExampleStatement.orangeEveryday() : ExampleStatement.pdf() }
                 try data.write(to: pdf)

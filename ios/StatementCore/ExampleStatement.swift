@@ -22,15 +22,18 @@ enum ExampleStatement {
         "fx": ["CNY": ["date": "2026-03-31", "audRate": 4.65]]
     ]
 
-    private static func document(fontSize: CGFloat = 10, _ draw: (CGContext, (String, CGFloat, CGFloat) -> Void) -> Void) -> Data {
+    private static func document(fontSize: CGFloat = 10, emphasizeNumbers: Bool = false,
+                                 _ draw: (CGContext, (String, CGFloat, CGFloat) -> Void) -> Void) -> Data {
         let output = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 595, height: 842)
         let consumer = CGDataConsumer(data: output)!
         let context = CGContext(consumer: consumer, mediaBox: &box, nil)!
         let font = CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)
+        let numeric = emphasizeNumbers ? CTFontCreateWithName("Menlo-Bold" as CFString, 18, nil) : font
         func text(_ value: String, _ x: CGFloat, _ y: CGFloat) {
+            let emphasized = emphasizeNumbers && (value.hasPrefix("+") || value.hasPrefix("-") || value.hasPrefix("Page "))
             let line = CTLineCreateWithAttributedString(
-                NSAttributedString(string: value, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+                NSAttributedString(string: value, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): emphasized ? numeric : font])
             )
             context.textPosition = CGPoint(x: x, y: box.height - y)
             CTLineDraw(line, context)
@@ -55,11 +58,16 @@ enum ExampleStatement {
         return result
     }
 
+    static func scannedHarbourStatement() throws -> Data {
+        // Distinguish signs and page digits in the raster artwork on older Vision versions.
+        try rasterized(shifted(bank: "Harbour Bank", scanPrint: true))
+    }
+
     static func shifted(bank: String = "ING Bank (Australia)", change: String = "-5.00",
                         balance: String = "105.00", extra: String? = nil, pages: Int = 2,
                         duplicate: Bool = false, total: Int = 2, currency: String = "AUD", standard: Bool = false,
-                        credit: String = "+10.00") -> Data {
-        document(fontSize: 16) { context, text in
+                        credit: String = "+10.00", scanPrint: Bool = false) -> Data {
+        document(fontSize: 16, emphasizeNumbers: scanPrint) { context, text in
             for page in 1...pages {
                 context.beginPDFPage(nil)
                 let fields = ["Bank: " + bank, "Account number: 123456789", "Currency: " + currency,

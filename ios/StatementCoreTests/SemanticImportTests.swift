@@ -79,7 +79,7 @@ final class SemanticImportTests: XCTestCase {
     }
 
     func testScanNeedsReview() throws {
-        let scan = try ExampleStatement.rasterized(ExampleStatement.shifted(bank: "Harbour Bank"))
+        let scan = try ExampleStatement.scannedHarbourStatement()
         let result: StatementImporter.Reading
         do {
             result = try StatementImporter.inspect(scan, passwords: [])
