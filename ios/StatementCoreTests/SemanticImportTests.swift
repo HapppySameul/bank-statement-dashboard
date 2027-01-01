@@ -78,32 +78,63 @@ final class SemanticImportTests: XCTestCase {
         XCTAssertEqual(ledger.statements.first?.transactions.count, 2)
     }
 
-    func testScanNeedsReview() throws {
-        let scan = try ExampleStatement.scannedHarbourStatement()
-        let result: StatementImporter.Reading
-        do {
-            result = try StatementImporter.inspect(scan, passwords: [])
-        } catch {
-            #if os(macOS)
-            // Diagnose Vision differences on hosted runners using only this generated scan.
-            if let page = PDFDocument(data: scan)?.page(at: 0) {
+    #if os(macOS)
+    // Vision versions disagree on the isolated digit in "PAGE 1 OF 2". Check
+    // synthetic print legibility independently of the parser, before importing.
+    private func legibleScan() throws -> Data {
+        let styles: [(String, CGFloat)] = [("Helvetica", 16), ("Helvetica-Bold", 22),
+            ("Georgia-Bold", 20), ("AvenirNext-DemiBold", 24), ("Courier-Bold", 18),
+            ("TimesNewRomanPS-BoldMT", 26), ("Menlo", 22), ("Helvetica", 28)]
+        for (font, size) in styles {
+            let data = try ExampleStatement.scannedHarbourStatement(footerFont: font, footerSize: size)
+            let pdf = try XCTUnwrap(PDFDocument(data: data))
+            XCTAssertEqual(pdf.pageCount, 2)
+            var legible = true
+            for index in 0..<2 {
+                let page = try XCTUnwrap(pdf.page(at: index))
                 let box = page.bounds(for: .mediaBox)
-                let size = CGSize(width: 2300 * box.width / box.height, height: 2300)
-                let image = page.thumbnail(of: size, for: .mediaBox)
-                if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                    let request = ScannedStatement.literalRequest()
-                    request.recognitionLanguages = ["en-AU", "en-US"]
-                    try? VNImageRequestHandler(cgImage: cg).perform([request])
-                    for item in request.results ?? [] {
-                        if let best = item.topCandidates(1).first, best.confidence < 0.85 {
-                            print("Synthetic scan low confidence", best.confidence, item.boundingBox)
+                let target = box.applying(CGAffineTransform(scaleX: 2300 / box.height, y: 2300 / box.height)).size
+                let image = page.thumbnail(of: target, for: .mediaBox)
+                let cg = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = false
+                request.recognitionLanguages = ["en-AU", "en-US"]
+                try VNImageRequestHandler(cgImage: cg).perform([request])
+                let observations = try XCTUnwrap(request.results)
+                let footer = observations.filter { $0.boundingBox.midY < 0.15 }
+                    .sorted { $0.boundingBox.minX < $1.boundingBox.minX }
+                    .compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+                let uncertain = observations.compactMap { $0.topCandidates(1).first }
+                    .contains { $0.confidence < 0.85 && $0.string.contains(where: \.isNumber) }
+                if uncertain || footer.uppercased() != "PAGE \(index + 1) OF 2" {
+                    if uncertain && font == "Helvetica" && size == 16 {
+                        // The original print must stay pending if its digits are uncertain.
+                        XCTAssertThrowsError(try StatementImporter.inspect(data, passwords: [])) { error in
+                            guard case ImportError.missing(let reason) = error,
+                                  reason.contains("confidently readable number") else { return XCTFail("Unexpected scan error \(error)") }
                         }
                     }
+                    legible = false
+                    if uncertain { break }
                 }
             }
-            #endif
-            throw error
+            if legible {
+                print("Synthetic scan footer:", font, size)
+                return data
+            }
         }
+        throw ImportError.missing("legible synthetic page numbers")
+    }
+    #endif
+
+    func testScanNeedsReview() throws {
+        #if os(macOS)
+        let scan = try legibleScan()
+        #else
+        let scan = try ExampleStatement.scannedHarbourStatement()
+        #endif
+        let result = try StatementImporter.inspect(scan, passwords: [])
         XCTAssertEqual(result.scannedPages, [1,2])
         let check = try XCTUnwrap(result.accountCheck)
         XCTAssertFalse(check.matches("923456789"))

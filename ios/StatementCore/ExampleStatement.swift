@@ -58,15 +58,17 @@ enum ExampleStatement {
         return result
     }
 
-    static func scannedHarbourStatement() throws -> Data {
+    static func scannedHarbourStatement(footerFont: String = "Helvetica", footerSize: CGFloat = 16) throws -> Data {
         // Distinguish signs and page digits in the raster artwork on older Vision versions.
-        try rasterized(shifted(bank: "Harbour Bank", scanPrint: true))
+        try rasterized(shifted(bank: "Harbour Bank", scanPrint: true,
+                               footerFont: footerFont, footerSize: footerSize))
     }
 
     static func shifted(bank: String = "ING Bank (Australia)", change: String = "-5.00",
                         balance: String = "105.00", extra: String? = nil, pages: Int = 2,
                         duplicate: Bool = false, total: Int = 2, currency: String = "AUD", standard: Bool = false,
-                        credit: String = "+10.00", scanPrint: Bool = false) -> Data {
+                        credit: String = "+10.00", scanPrint: Bool = false,
+                        footerFont: String = "Helvetica", footerSize: CGFloat = 16) -> Data {
         document(fontSize: 16, emphasizeNumbers: scanPrint) { context, text in
             for page in 1...pages {
                 context.beginPDFPage(nil)
@@ -97,7 +99,15 @@ enum ExampleStatement {
                 }
                 if page == pages { row(["03/04/2025", "Coffee", change, balance], 430) }
                 let footer = "Page " + String(page) + " of " + String(pages)
-                text(scanPrint ? footer.uppercased() : footer, 260, 780)
+                if scanPrint {
+                    let font = CTFontCreateWithName(footerFont as CFString, footerSize, nil)
+                    let label = NSAttributedString(string: footer.uppercased(),
+                                                   attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+                    context.textPosition = CGPoint(x: 260, y: 62)
+                    CTLineDraw(CTLineCreateWithAttributedString(label), context)
+                } else {
+                    text(footer, 260, 780)
+                }
                 context.endPDFPage()
             }
         }
