@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreText
 import Foundation
+import PDFKit
 
 enum ExampleStatement {
     static let portfolio: [String: Any] = [
@@ -41,6 +42,49 @@ enum ExampleStatement {
     }
 
     #if os(macOS) || targetEnvironment(simulator)
+    static func rasterized(_ data: Data) throws -> Data {
+        guard let pdf = PDFDocument(data: data) else { throw ImportError.unreadable }
+        let raster = PDFDocument()
+        for index in 0..<pdf.pageCount {
+            guard let original = pdf.page(at: index),
+                  let page = PDFPage(image: original.thumbnail(of: CGSize(width: 1785, height: 2526), for: .mediaBox))
+            else { throw ImportError.unreadable }
+            raster.insert(page, at: index)
+        }
+        guard let result = raster.dataRepresentation() else { throw ImportError.unreadable }
+        return result
+    }
+
+    static func shifted(bank: String = "ING Bank (Australia)", change: String = "-5.00",
+                        balance: String = "105.00", extra: String? = nil, pages: Int = 2,
+                        duplicate: Bool = false, total: Int = 2, currency: String = "AUD", standard: Bool = false,
+                        credit: String = "+10.00") -> Data {
+        document(fontSize: 12) { context, text in
+            for page in 1...pages {
+                context.beginPDFPage(nil)
+                let fields = ["Bank: " + bank, "Account number: 123456789", "Currency: " + currency,
+                              "Period: 01/04/2025 to 30/04/2025", "Opening balance: 100.00",
+                              "Total credits: 10.00", "Total debits: 5.00", "Closing balance: 105.00",
+                              "Transactions: " + String(total)] + (extra.map { [$0] } ?? [])
+                if page == 1 {
+                    for (i, value) in fields.enumerated() { text(value, 40, 50 + CGFloat(i * 24)) }
+                }
+                let x: [CGFloat] = page == 1 ? [35, 153, 327, 472] : [60, 185, 380, 490]
+                func row(_ items: [String], _ y: CGFloat) {
+                    for (i, value) in items.enumerated() { text(value, x[i], y) }
+                }
+                row(standard ? ["Date", "Details", "Amount", "Balance"] : ["Date", "Memo", "Change", "Balance"], 340)
+                if page == 1 {
+                    row(["02/04/2025", "Deposit", credit, "110.00"], 380)
+                    if duplicate { row(["02/04/2025", "Deposit", credit, "110.00"], 400) }
+                }
+                if page == pages { row(["03/04/2025", "Coffee", change, balance], 430) }
+                text("Page " + String(page) + " of " + String(pages), 260, 780)
+                context.endPDFPage()
+            }
+        }
+    }
+
     static func orangeEveryday(account: String = "123456789", debit: String = "-1.25",
                                currency: String = "AUD") -> Data {
         document(fontSize: 9) { context, text in

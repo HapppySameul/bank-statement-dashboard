@@ -17,6 +17,7 @@ final class LedgerStore: ObservableObject {
         let document: ImportedStatement
         let digest: String
         let pages: [Int]
+        let accountCheck: SemanticStatement.AccountCheck?
         let password: String?
     }
     private var scanReviews: [String: ScanReview] = [:]
@@ -243,7 +244,13 @@ final class LedgerStore: ObservableObject {
             let pdf = folder.appendingPathComponent("Synthetic.pdf")
             if !FileManager.default.fileExists(atPath: pdf.path) {
                 let orange = ProcessInfo.processInfo.arguments.contains("-OrangeEverydayFixture")
-                try (orange ? ExampleStatement.orangeEveryday() : ExampleStatement.pdf()).write(to: pdf)
+                let flags = ProcessInfo.processInfo.arguments
+                let data: Data
+                if flags.contains("-ShiftedFixture") { data = ExampleStatement.shifted() }
+                else if flags.contains("-ScanFixture") { data = try ExampleStatement.rasterized(ExampleStatement.shifted(bank: "Harbour Bank")) }
+                else if flags.contains("-AmbiguousFixture") { data = ExampleStatement.shifted(change: "5.00") }
+                else { data = orange ? ExampleStatement.orangeEveryday() : ExampleStatement.pdf() }
+                try data.write(to: pdf)
                 _ = try inbox.enqueue(pdf)
                 _ = try inbox.enqueue(pdf, name: "Synthetic copy.pdf")
             }
@@ -380,9 +387,10 @@ final class LedgerStore: ObservableObject {
         }
     }
 
-    func approveScan(_ result: ImportOutcome, digest: String, checked: Set<Int>) -> Bool {
+    func approveScan(_ result: ImportOutcome, digest: String, checked: Set<Int>, account: String) -> Bool {
         guard !isImporting, let job = result.job, let (pdf, review) = scanSource(result),
               review.digest == digest, review.document.readyForScanApproval,
+              review.accountCheck?.matches(account) != false,
               checked == Set(1...pdf.pageCount) else { return false }
         let document = review.document
         do {
@@ -438,7 +446,7 @@ final class LedgerStore: ObservableObject {
                         catch { warning = "\nPassword could not be saved. Use Saved passwords to update it." }
                     }
                     if !reading.scannedPages.isEmpty {
-                        scanReviews[job.id] = ScanReview(document: document, digest: digest, pages: reading.scannedPages, password: reading.passwordUsed == nil ? nil : password)
+                        scanReviews[job.id] = ScanReview(document: document, digest: digest, pages: reading.scannedPages, accountCheck: reading.accountCheck, password: reading.passwordUsed == nil ? nil : password)
                         let message = "On-device text recognition on \(reading.scannedPages.count) page(s). Compare these values with the original before adding.\n" + document.summary + warning
                         replace(.init(file: job.name, message: message, status: .scan, job: job), previous: original.id)
                     } else if case .brokerage(let statement) = document {

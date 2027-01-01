@@ -105,7 +105,7 @@ struct ImportReportScreen: View {
 
     private func count(_ label: String, _ value: Int) -> some View {
         VStack(alignment: .leading) {
-            Text(value.formatted()).font(.title2.bold().monospacedDigit())
+            Text(value.formatted()).font(.title2.bold().monospacedDigit()).accessibilityIdentifier("import.count." + label)
             Text(label).font(.caption).foregroundStyle(.secondary).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -231,6 +231,7 @@ private struct ScanComparison: View {
     @State private var page = 1
     @State private var checked: Set<Int> = []
     @State private var confirmed = false
+    @State private var account = ""
 
     private func aud(_ cents: Decimal) -> String {
         (cents / 100).formatted(.currency(code: "AUD"))
@@ -256,19 +257,26 @@ private struct ScanComparison: View {
                                     Text("\(s.accountLabel) · \(s.start) – \(s.end)").bold()
                                     Text("Opening \(aud(Decimal(s.openingCents)))\n+ Credits \(aud(s.scanCredits))\n− Debits \(aud(s.scanDebits))\n= Closing \(aud(Decimal(s.closingCents)))")
                                     Text(s.scanReconciled ? "Reconciled" : "Mismatch · cannot import")
-                                    ForEach(s.transactions.indices, id: \.self) { i in
+                                    ForEach(s.transactions.indices.filter { (s.transactions[$0].sourcePage ?? page) == page }, id: \.self) { i in
                                         let t = s.transactions[i]
-                                        Text("\(t.date) · \(t.description) · \(aud(Decimal(t.cents)))")
+                                        Text("\(t.date) · \(t.description) · \(aud(Decimal(t.cents))) · Balance \(aud(Decimal(t.balanceCents)))")
                                     }
                                 }
                             } else { Text(row.message) }
+                            if let check = review.accountCheck {
+                                SecureField("Account number from page 1", text: $account)
+                                    .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                                if !account.isEmpty && !check.matches(account) {
+                                    Text("Account number does not match the scan. Check page 1 or leave pending.")
+                                }
+                            }
                             Toggle("All pages are present and figures match", isOn: $confirmed)
                                 .disabled(checked.count != pdf.pageCount)
                             Button("Confirm and import") {
-                                if store.approveScan(row, digest: review.digest, checked: checked) { dismiss() }
+                                if store.approveScan(row, digest: review.digest, checked: checked, account: account) { dismiss() }
                                 else { source = nil }
                             }.buttonStyle(.borderedProminent)
-                                .disabled(!confirmed || !review.document.readyForScanApproval || store.isImporting)
+                                .disabled(review.accountCheck?.matches(account) == false || !confirmed || !review.document.readyForScanApproval || store.isImporting)
                         }.font(.subheadline).monospacedDigit()
                     }
                     Button("Leave pending") { dismiss() }

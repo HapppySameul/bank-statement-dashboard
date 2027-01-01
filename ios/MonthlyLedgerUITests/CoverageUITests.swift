@@ -2,12 +2,48 @@ import XCTest
 
 final class CoverageUITests: XCTestCase {
     @MainActor func testOrangeEverydayImport() {
+        checkImport("-OrangeEverydayFixture")
+    }
+
+    @MainActor func testShiftedImport() {
+        checkImport("-ShiftedFixture")
+    }
+
+    @MainActor private func checkImport(_ fixture: String) {
         let app = XCUIApplication()
-        app.launchArguments = ["-CleanupFixture", "-OrangeEverydayFixture"]
+        app.launchArguments = ["-CleanupFixture", fixture]
         app.launch()
         XCTAssertTrue(app.staticTexts["Identical PDF already imported."].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["Imported"].exists)
+        XCTAssertEqual(app.staticTexts["import.count.Imported"].label, "1")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "ING ••6789")).firstMatch.exists)
+    }
+
+    @MainActor func testUncertainImport() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CleanupFixture", "-AmbiguousFixture"]
+        app.launch()
+        let message = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "signed amount and balance per row on page 2")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 25))
+        app.buttons["Retry"].firstMatch.tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["import.count.Imported"].label, "0")
+    }
+
+    @MainActor func testScannedImport() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CleanupFixture", "-ScanFixture"]
+        app.launch()
+        let review = app.buttons["Review PDF"].firstMatch
+        guard review.waitForExistence(timeout: 25) else { return XCTFail("Scan did not reach PDF review") }
+        XCTAssertEqual(app.staticTexts["import.count.Imported"].label, "0")
+        XCTAssertTrue(review.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        review.tap()
+        guard app.buttons["Leave pending"].waitForExistence(timeout: 10) else { return XCTFail("Missing scan comparison") }
+        XCTAssertTrue(app.secureTextFields["Account number from page 1"].exists)
+        XCTAssertFalse(app.buttons["Confirm and import"].isEnabled)
+        app.buttons["Leave pending"].tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["import.count.Imported"].label, "0")
     }
 
     @MainActor func testProcessedPDFRetry() {

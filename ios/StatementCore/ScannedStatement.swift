@@ -43,9 +43,11 @@ enum ScannedStatement {
                                    right: box.maxX * rect.width, y: box.midY * rect.height))
             }
         }
+        // Image PDFs can store a full page in pixels instead of points.
+        let lineTolerance = max(4, rect.height * 4 / 842)
         var rows: [[PDFStatementLayout.Word]] = []
         for word in words.sorted(by: { $0.y > $1.y }) {
-            if let previous = rows.last?.first, previous.y - word.y <= 4 {
+            if let previous = rows.last?.first, previous.y - word.y <= lineTolerance {
                 rows[rows.count - 1].append(word)
             } else { rows.append([word]) }
         }

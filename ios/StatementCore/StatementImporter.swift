@@ -25,6 +25,7 @@ enum StatementImporter {
         let statement: ImportedStatement
         let scannedPages: [Int]
         let passwordUsed: Int?
+        let accountCheck: SemanticStatement.AccountCheck?
     }
 
     static func inspect(_ data: Data, passwords: [String], correctingPassword: Bool = false,
@@ -45,15 +46,38 @@ enum StatementImporter {
         guard document.pageCount > 0 else { throw ImportError.unreadable }
         guard document.pageCount <= 240 else { throw ImportError.tooLarge }
         let layout = try PDFStatementLayout(document)
-        let parsed: ImportedStatement
-        do { parsed = try parse(layout) }
-        catch ImportError.unsupported where !layout.scannedPages.isEmpty {
-            throw ImportError.missing("a supported issuer and table layout in the scan on page \(layout.scannedPages[0])")
+        let known: ImportedStatement?
+        let failure: ImportError
+        do {
+            known = try parseKnown(layout)
+            failure = .unsupported
+        } catch let error as ImportError {
+            switch error {
+            case .unsupported, .missing:
+                known = nil
+                failure = error
+            default: throw error
+            }
         }
-        return Reading(statement: parsed, scannedPages: layout.scannedPages, passwordUsed: matched)
+        // A known table can share these headings but ignore the explicit row count.
+        // Require both interpretations to agree when both recognise this format.
+        if let (statement, check) = try SemanticStatement.read(layout) {
+            if let known {
+                guard case .bank(let sections) = known, sections == [statement] else { throw ImportError.unreconciled }
+            }
+            return Reading(statement: .bank([statement]), scannedPages: layout.scannedPages,
+                           passwordUsed: matched, accountCheck: check)
+        }
+        guard let known else {
+            if case .unsupported = failure, let page = layout.scannedPages.first {
+                throw ImportError.missing("a supported issuer and table layout in the scan on page \(page)")
+            }
+            throw failure
+        }
+        return Reading(statement: known, scannedPages: layout.scannedPages, passwordUsed: matched, accountCheck: nil)
     }
 
-    private static func parse(_ layout: PDFStatementLayout) throws -> ImportedStatement {
+    private static func parseKnown(_ layout: PDFStatementLayout) throws -> ImportedStatement {
         let extracted = layout.rawPages[0]
         let header = extracted.lowercased()
         if header.contains("betashares direct") && header.contains("statement") {
