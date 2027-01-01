@@ -98,12 +98,14 @@ final class LedgerStore: ObservableObject {
             _ = try example.add(StatementImporter.read(ExampleStatement.pdf()))
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-WorldwideFixture") {
+                let stemFixture = ProcessInfo.processInfo.arguments.contains("-StemFixture")
                 let kinds = ["Cinema","Bakery","Restaurant","Hotel","Cafe","Pharmacy"]
                 var names = (0..<1002).map { index -> String in
                     let letters = [index / 676, index / 26 % 26, index % 26].map { String(UnicodeScalar(97 + $0)!) }.joined()
                     return "Aurora" + letters + " " + kinds[index % kinds.count]
                 }
                 names += [names[0], "Jane Citizen", "Private Person", "Transfer Jane", "KFC refund"]
+                if stemFixture { names = ["Eurostar Ltd", "Trenitalia Ltd"] }
                 let rows = names.enumerated().map { index, merchant in
                     Transaction(date: String(format: "2026-03-%02d", index / 40 + 1), description: merchant,
                                 cents: -100, balanceCents: 200_000 - Int64(index + 1) * 100)

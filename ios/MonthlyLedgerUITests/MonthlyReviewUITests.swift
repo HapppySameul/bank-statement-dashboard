@@ -564,10 +564,14 @@ extension MonthlyReviewUITests {
 }
 
 extension MonthlyReviewUITests {
-    @MainActor func testWorldwideOperation() throws {
+    @MainActor func testWorldwideOperation() throws { try worldwide(stemFixture: false) }
+    @MainActor func testKnownStemContradiction() throws { try worldwide(stemFixture: true) }
+
+    @MainActor private func worldwide(stemFixture: Bool) throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-WorldwideFixture", "-ResetWorld"]
+        if stemFixture { app.launchArguments.append("-StemFixture") }
         func openReview() {
             app.launch()
             app.buttons["Explore sample"].tap()
@@ -596,12 +600,18 @@ extension MonthlyReviewUITests {
         let json = try XCTUnwrap(prompt.split(separator: "\n").last)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         let businesses = try XCTUnwrap(object["businesses"] as? [[String]])
-        XCTAssertEqual(businesses.count, 1002)
+        if stemFixture {
+            XCTAssertEqual(Set(businesses.map { $0[1] }), ["Eurostar Ltd", "Trenitalia Ltd"])
+        } else { XCTAssertEqual(businesses.count, 1002) }
         let batch = try XCTUnwrap(object["batch"] as? String)
         let categories = ["Cinema":"Entertainment","Bakery":"Cafes & Drinks","Restaurant":"Dining & Takeaway",
                           "Hotel":"Travel","Cafe":"Cafes & Drinks","Pharmacy":"Health"]
         let results = businesses.map { entry -> [Any] in
             let parts = entry[1].components(separatedBy: " ")
+            if stemFixture {
+                return [entry[0], parts.first == "Eurostar" ? "Health" : "Transport", 99, false,
+                        "Rail operator", "https://" + parts.first!.lowercased() + ".com"]
+            }
             let label = categories[parts.last!]!
             return [entry[0],label,parts.first == "Auroraaab" ? 89 : 90,parts.first == "Auroraaac",
                     entry[1],"https://" + parts.first!.lowercased() + ".com"]
@@ -615,6 +625,15 @@ extension MonthlyReviewUITests {
         apply.tap()
         let undo = app.buttons["Undo entire review"]
         XCTAssertTrue(undo.waitForExistence(timeout: 20))
+        if stemFixture {
+            XCTAssertTrue(app.buttons["all.copy"].waitForNonExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts["all.count"].label.contains("1 applied"))
+            XCTAssertTrue(app.staticTexts["all.coverage"].label.contains("1 need review"))
+            app.buttons["all.exceptions"].tap()
+            XCTAssertTrue(app.staticTexts["Eurostar Ltd"].waitForExistence(timeout: 8))
+            XCTAssertFalse(app.staticTexts["card.suggestion"].exists)
+            return
+        }
         func check() {
             let count = app.staticTexts["all.count"].label.replacingOccurrences(of: ",", with: "")
             XCTAssertTrue(count.contains("1000 applied") && count.contains("1001 payments"),count)
@@ -626,7 +645,8 @@ extension MonthlyReviewUITests {
         let exceptions = app.buttons["all.exceptions"]
         if !exceptions.isHittable { app.swipeUp() }
         exceptions.tap()
-        XCTAssertTrue(app.staticTexts["0 of 4 groups"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["0 of 4 groups"].waitForExistence(timeout: 8),
+                      app.staticTexts.allElementsBoundByIndex.map(\.label).filter { $0.contains("groups") }.description)
         XCTAssertFalse(app.staticTexts["card.suggestion"].exists)
         app.terminate()
         app.launchArguments = ["-WorldwideFixture"]
