@@ -154,6 +154,13 @@ final class LedgerStore: ObservableObject {
                 _ = try example.add(Statement(accountID: "First", accountLabel: "First", start: "2025-07-29",
                                               end: "2026-12-29", openingCents: 100_000, closingCents: balance, transactions: rows))
             }
+            if ProcessInfo.processInfo.arguments.contains("-StaggeredFixture") {
+                example = Ledger()
+                for (bank,end,value) in [("First","2026-07-31",10000),("Second","2026-08-31",20000),("Third","2026-09-30",30000)] {
+                    _ = try example.add(Statement(accountID: bank, accountLabel: bank, start: "2026-07-01",
+                                                  end: end, openingCents: Int64(value), closingCents: Int64(value), transactions: []))
+                }
+            }
             if ProcessInfo.processInfo.arguments.contains("-CoverageFixture") {
                 example = Ledger()
                 for (start,end) in [("2026-06-29","2026-07-29"),("2026-08-28","2026-09-29")] {

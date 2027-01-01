@@ -53,13 +53,16 @@ def test_local_snapshot(tmp_path):
         for(const rows of [[bank,{...bank,...change}],[{...bank,...change},bank]])
           check(!snapshotBanks(rows).banks.length,'unverified');
       }
-      const jan={...bank,statement_start:'2026-01-01',transaction_count:1};
-      const feb={...bank,statement_start:day,statement_end:'2026-02-28',transaction_count:1};
+      const jan={...bank,statement_start:'2026-01-01',opening_balance:20,transaction_count:1};
+      const feb={...bank,statement_start:day,statement_end:'2026-02-28',opening_balance:20,transaction_count:1};
       const warnings=(a,b)=>statementCoverage([a,b]).warnings.length;
+      const activity=r=>({...r,date:day,debit:5,credit:0,signed_amount:-5});
+      transactions.push(activity(jan),activity(feb));
       check(warnings(jan,feb)===1,'shared day');
+      transactions.pop();
       check(!warnings(jan,{...feb,opening_balance:15,transaction_count:0}),'verified shared boundary');
-      for(const r of [jan,feb]) transactions.push({...r,date:day,debit:5});
-      check(warnings(jan,{...feb,opening_balance:15})===1,'duplicate activity');
+      transactions.push(activity(feb));
+      check(warnings(jan,{...feb,opening_balance:15,closing_balance:10})===1,'duplicate activity');
       transactions.splice(-2);
       const other={...bank,coverage_id:2}, conflict={...bank,closing_balance:16};
       for(const rows of [[bank,conflict,other],[conflict,other,bank]]) {

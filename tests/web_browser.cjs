@@ -101,6 +101,7 @@ const {chromium}=require('playwright');
   await phone.evaluate(()=>{
     const rows=[{flow:'expense',category:'Food',debit:50},{flow:'refund',category:'Transport',credit:10}]
       .map(r=>({...r,month:'2026-07',date:'2026-07-10',merchant:'Sample',account:accounts[0]}));
+    rows.forEach(r=>recordedRows.add(r));
     renderCharts(rows,currentRange());
     renderOverviewCards(rows,null,{items:[],fixedTotal:0},currentRange());
   });

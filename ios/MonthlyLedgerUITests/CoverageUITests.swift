@@ -45,6 +45,28 @@ final class CoverageUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Open Data Input"].waitForExistence(timeout: 10))
     }
 
+    @MainActor func testStaggeredCloses() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-StaggeredFixture", "-ledger.displayCurrency", "AUD"]
+        app.launch()
+        app.buttons["Explore sample"].tap()
+        let web = app.webViews.firstMatch
+        func contains(_ text: String) {
+            XCTAssertTrue(web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text))
+                .firstMatch.waitForExistence(timeout: 20), text)
+        }
+        contains("Mixed dates")
+        contains("600.00")
+        let link = web.links.matching(NSPredicate(format: "label CONTAINS '2 of 3 accounts'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 6))
+        link.tap()
+        contains("1 imported")
+        contains("100.00")
+        contains("200.00")
+        contains("300.00")
+    }
+
     @MainActor func testAccountsGap() {
         let app = XCUIApplication()
         app.launchArguments = ["-CoverageFixture"]

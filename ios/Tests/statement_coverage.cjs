@@ -247,3 +247,41 @@ if(process.argv.includes('--local')) {
   check(['A','B'],null,6,69,269);
   console.log('Overview account/category choices, closes and cash flows passed');
 }
+
+// Staggered statement closes, missing periods and an orphaned legacy row.
+{
+  const accounts=['A','B','C'], transactions=[], statements=[];
+  const currentRange=()=>({start:'2026-01-01',end:'2026-03-31'});
+  function load(account,start,end,opening,amounts,currency='AUD') {
+    const s={...row(start,end),account,currency,opening_balance:opening,transaction_count:amounts.length,
+      closing_balance:opening+amounts.reduce((n,v)=>n+v,0)};
+    statements.push(s);
+    for(const v of amounts) transactions.push({...s,date:start,month:start.slice(0,7),signed_amount:v,
+      credit:Math.max(0,v),debit:Math.max(0,-v),raw_description:v>0?'From: Example Employer':'Cafe',
+      flow:v>0?'income':'expense'});
+  }
+  load('A','2026-01-01','2026-01-31',100,[500,-4,-4]);
+  load('A','2026-03-01','2026-03-31',592,[500]);
+  load('B','2026-01-01','2026-02-28',12,[-2]);
+  load('C','2026-01-01','2026-03-10',9,[]);
+  transactions.push({...transactions[0],statement_end:'2026-01-25'});
+  const api=eval(block('function addSource','const fmtMonth')+block('function statementCoverage','function renderAccounts')+
+    block('const selectedBanks','function deltaText')+'({buildBalanceHistory,recordedRows,coverageFor,latestBalances})');
+  assert.equal(api.recordedRows.size,5);
+  assert.deepEqual(api.latestBalances(accounts,'2026-03-31'),{value:1111,count:3,first:'2026-02-28',last:'2026-03-31'});
+  assert.equal(api.latestBalances(accounts,'2026-02-01').value,592);
+  assert.equal(api.latestBalances(accounts,'2025-12-31').value,null);
+  assert.deepEqual(coverage(statements.filter(s=>s.account==='A')).gaps,[['2026-02-01','2026-02-28']]);
+  load('A','2026-02-01','2026-02-28',592,[]);
+  api.buildBalanceHistory();
+  assert.equal(coverage(statements.filter(s=>s.account==='A')).ranges.length,1);
+  load('C','2026-03-11','2026-03-31',9,[800],'USD');
+  api.buildBalanceHistory();
+  assert.equal(api.latestBalances(accounts,'2026-03-31').value,1102);
+  assert.equal(api.recordedRows.size,5);
+  statements[1].closing_balance++;
+  api.buildBalanceHistory();
+  assert.equal(api.latestBalances(['A'],'2026-03-31').value,592);
+  assert.equal(api.recordedRows.size,4);
+  console.log('Staggered closes, duplicate purchases, invalid references, supplementation and currencies passed');
+}
