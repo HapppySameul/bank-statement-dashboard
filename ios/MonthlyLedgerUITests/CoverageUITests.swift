@@ -353,7 +353,7 @@ extension CoverageUITests {
         tap("Categories · All")
         tap("Clear all")
         tap("Apply")
-        XCTAssertTrue(web.buttons["$930.00"].exists)
+        XCTAssertTrue(web.buttons["$931.00"].exists)
         tap("Categories · None")
         tap("Select all")
         tap("Apply")
@@ -371,7 +371,7 @@ extension CoverageUITests {
         tap("Groceries")
         tap("Apply")
         tap("Filters")
-        XCTAssertTrue(web.buttons["$930.00"].exists)
+        XCTAssertTrue(web.buttons["$931.00"].exists)
         let chart = web.descendants(matching: .any)["Monthly cash flow preview"]
         if !chart.isHittable { web.swipeUp(velocity: .slow) }
         let july = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.69, dy: 0.5))
@@ -390,7 +390,7 @@ extension CoverageUITests {
         XCTAssertTrue(purchase.waitForExistence(timeout: 5))
         XCTAssertFalse(web.buttons.matching(NSPredicate(format: "label CONTAINS 'Salary'")).firstMatch.exists)
         web.buttons["Close"].tap()
-        XCTAssertTrue(web.buttons["$930.00"].waitForExistence(timeout: 5))
+        XCTAssertTrue(web.buttons["$931.00"].waitForExistence(timeout: 5))
     }
 
     @MainActor func testPartialMonthSelection() {

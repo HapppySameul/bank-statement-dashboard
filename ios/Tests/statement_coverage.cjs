@@ -285,3 +285,25 @@ if(process.argv.includes('--local')) {
   assert.equal(api.recordedRows.size,4);
   console.log('Staggered closes, duplicate purchases, invalid references, supplementation and currencies passed');
 }
+
+// A jump in the opening balance breaks continuity, even without missing dates.
+{
+  const accounts=['A'],transactions=[];
+  const statements=[100,1000].map((amount,i)=>({
+    ...row('2026-01-0'+(i+1),'2026-01-0'+(i+1)),account:'A',currency:'AUD',
+    opening_balance:amount,closing_balance:amount,transaction_count:0
+  }));
+  const report=eval(block('function addSource','const fmtMonth')+
+    block('function statementCoverage','function renderAccounts')+
+    block('const selectedBanks','function deltaText')+'({coverageFor,latestBalances,statementCoverage,buildBalanceHistory})');
+  const range={start:'2026-01-01',end:'2026-01-02'};
+  assert.equal(report.coverageFor(range),'Partial');
+  assert.equal(report.coverageFor({...range,start:range.end}),'Verified complete');
+  assert.equal(report.latestBalances(accounts,range.end).value,1000);
+  const result=report.statementCoverage(statements);
+  assert.equal(result.verified.length,2);
+  assert.match(result.warnings[0],/opening balance.*2026-01-02/i);
+  statements[1].opening_balance=statements[1].closing_balance=100;
+  report.buildBalanceHistory();
+  assert.equal(report.coverageFor(range),'Verified complete');
+}

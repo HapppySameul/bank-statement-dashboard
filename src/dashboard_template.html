@@ -1175,7 +1175,7 @@
         for(const s of verifiedPeriods.get(account)||[]) {
           if(s.statement_end<start || s.statement_start>end) continue;
           observed=true;
-          if(s.statement_start>next) break;
+          if(s.statement_start>next || (s.carryMismatch && start<s.statement_start)) break;
           next=addDays(s.statement_end,1);
         }
         if(next<=end) complete=false;
@@ -1533,10 +1533,12 @@
     const avatar = (name, color) => `<span class="avatar" style="background:${color}" aria-hidden="true">${esc(initials(name))}</span>`;
     function renderOverviewCards(rows, priorRows, recurring, range) {
       // Cost analysis: the biggest categories in the period plus everything else.
-      const spend=spendRows(rows), byCategory=Object.entries(groupSum(spend,row=>row.category||'Uncategorised',spendValue)).filter(x=>Math.abs(x[1])>0.005).sort((a,b)=>b[1]-a[1]);
+      const activity=rows.filter(r=>recordedRows.has(r));
+      const spend=spendRows(activity), byCategory=Object.entries(groupSum(spend,row=>row.category||'Uncategorised',spendValue)).filter(x=>Math.abs(x[1])>0.005).sort((a,b)=>b[1]-a[1]);
       const total=byCategory.reduce((t,x)=>addSource(t,x[1]),0), hasRefunds=byCategory.some(x=>x[1]<0), shown=hasRefunds?byCategory:byCategory.slice(0,6), rest=byCategory.slice(shown.length), restTotal=rest.reduce((t,x)=>addSource(t,x[1]),0);
       const parts=shown.map(([category,value])=>({category,value,color:categoryColor(category)})).concat(restTotal>0.005?[{category:'Other',value:restTotal,color:cssVar('--series-other'),other:rest.map(x=>x[0])}]:[]);
-      byId('costTotal').textContent=currency.format(total);
+      const flow=cashFlow(rows,coverageFor(range)==='Verified complete');
+      byId('costTotal').textContent=flowAmount(flow.moneyOut);
       byId('costSegments').hidden=hasRefunds;
       byId('costSegments').innerHTML=hasRefunds?'':parts.length ? parts.map(part=>`<i class="stripes" style="flex:${Math.max(part.value/total,.02).toFixed(4)} 1 0;background-color:${part.color}" title="${esc(part.category)}"></i>`).join('') : '<i style="flex:1;background:var(--panel-alt)"></i>';
       byId('costList').innerHTML=parts.map((part,index)=>`<button type="button" class="cost-row" data-index="${index}"><i style="background:${part.color}"></i><span>${esc(part.category)}</span><b>${hasRefunds?esc(currency.format(part.value)):(part.value/total*100).toFixed(0)+'%'}</b></button>`).join('') || '<p class="empty-note">No spending in this period.</p>';
@@ -1557,7 +1559,7 @@
       }
 
       // Insights: a few plain-language observations about the period.
-      const tips=[], now=totals(rows), before=priorRows ? totals(priorRows) : null;
+      const tips=[], now=totals(activity), before=priorRows ? totals(priorRows) : null;
       if (priorRows) {
         const prior=groupSum(spendRows(priorRows),row=>row.category||'Uncategorised',spendValue);
         const moves=byCategory.map(([category,value])=>[category,value-(prior[category]||0),prior[category]||0]).filter(x=>x[2]>0.005).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]));
@@ -1566,7 +1568,7 @@
       }
       if (!hasRefunds && byCategory[0] && total>0) tips.push(`<strong>${esc(byCategory[0][0])}</strong> is your biggest cost at ${(byCategory[0][1]/total*100).toFixed(0)}% of spending.`);
       if (recurring.fixedTotal>0.005) tips.push(`Fixed recurring payments come to about <strong>${currency.format(recurring.fixedTotal)}</strong> a month.`);
-      if (!activityFiltered() && cashFlow(rows,coverageFor(range)==='Verified complete').complete && now.rate!==null && before?.rate!==null && before?.rate!==undefined) tips.push(`You saved <strong>${(now.rate*100).toFixed(0)}%</strong> of money in, ${now.rate>=before.rate?'up':'down'} from ${(before.rate*100).toFixed(0)}% in the prior period.`);
+      if (!activityFiltered() && flow.complete && now.rate!==null && before?.rate!==null && before?.rate!==undefined) tips.push(`You saved <strong>${(now.rate*100).toFixed(0)}%</strong> of money in, ${now.rate>=before.rate?'up':'down'} from ${(before.rate*100).toFixed(0)}% in the prior period.`);
       const review=rows.filter(row=>row.review_status==='review').length;
       if (review) tips.push(`<strong>${integer.format(review)}</strong> transaction${review===1?'':'s'} need a category check in the review queue.`);
       byId('insightList').innerHTML=tips.slice(0,3).map(tip=>`<li>${tip}</li>`).join('') || '<li>Not enough activity in this period for insights yet.</li>';
@@ -1660,14 +1662,22 @@
       }
       const items=[...periods.values()].sort((a,b)=>a.statement_start.localeCompare(b.statement_start));
       const ranges=[], gaps=[], warnings=[], verified=[];
+      let previous;
       for(const item of items) {
         if(item.reconciled && item.account && item.closing_value==null && (item.opening_balance!=null || item.transaction_count!=null)) {
           item.activity=periodActivity(item);
           if(!item.activity) item.reconciled=false;
         }
         if(!item.reconciled) continue;
+        if(previous && item.statement_start===addDays(previous.statement_end,1) &&
+           Number.isFinite(previous.closing_balance) && Number.isFinite(item.opening_balance) &&
+           Math.round(previous.closing_balance*100)!==Math.round(item.opening_balance*100)) {
+          item.carryMismatch=true;
+          warnings.push('Opening balance on '+fmtDay(item.statement_start)+' differs from the previous close. Check both statements.');
+        }
+        previous=item;
         const last=verified.at(-1);
-        if(!last || item.statement_start>addDays(last.end,1)) verified.push({start:item.statement_start,end:item.statement_end});
+        if(!last || item.carryMismatch || item.statement_start>addDays(last.end,1)) verified.push({start:item.statement_start,end:item.statement_end});
         else if(item.statement_end>last.end) last.end=item.statement_end;
       }
       let overlap=false;
@@ -2458,7 +2468,7 @@
         const rows=currentRows.filter(row=>inMonth(row) && row.flow!=='transfer');
         openSheet({title:kind==='month'?when:netLabel(),subtitle:kind==='month'?'Money in and money out':when,rows,summary:true});
       }
-      else if (kind==='merchant') openSheet({title:label, subtitle:'Recurring payment · selected period', rows:currentRows.filter(row=>row.flow==='expense' && row.merchant===label), mode:'spend'});
+      else if (kind==='merchant') openSheet({title:label, subtitle:'Recurring payment · selected period', rows:activity.filter(row=>row.flow==='expense' && row.merchant===label), mode:'spend'});
     }
     const cashflow=byId('cashflowChart'), surface=byId('cashflowSurface');
     let press=null, lastTap=null, previewMonth=null;
@@ -3427,7 +3437,14 @@
       const prior=candidate && coverageFor(range)==='Verified complete' && coverageFor(candidate)==='Verified complete'?candidate:null;
       const rows=filteredRows(range), priorRows=prior ? filteredRows(prior) : null;
       currentRows=rows; renderChips();
-      renderKpis(rows, priorRows, range, prior); renderCharts(rows, range); renderIncomeStatement(rows, range); renderCategoryTable(rows.filter(r=>recordedRows.has(r)), priorRows?.filter(r=>recordedRows.has(r)), range); renderOverviewCards(rows, priorRows, renderRecurring(rows, range), range); renderTransfers(rows); renderAccounts(range); renderQuality(rows); renderTransactions(rows); refreshRound();
+      const recorded=rows.filter(r=>recordedRows.has(r));
+      const previous=priorRows && cashFlow(priorRows,true).complete?priorRows:null;
+      renderKpis(rows, priorRows, range, prior);
+      renderCharts(rows, range);
+      renderIncomeStatement(rows, range);
+      renderCategoryTable(recorded, previous, range);
+      renderOverviewCards(rows, previous, renderRecurring(recorded, range), range);
+      renderTransfers(rows); renderAccounts(range); renderQuality(rows); renderTransactions(rows); refreshRound();
       byId('categoryBody').querySelectorAll('tr').forEach(tr=>{
         const link=tr.querySelector('[data-drill]');
         if (!link && !tr.classList.contains('subtotal')) return;
