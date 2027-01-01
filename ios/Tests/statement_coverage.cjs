@@ -307,3 +307,17 @@ if(process.argv.includes('--local')) {
   report.buildBalanceHistory();
   assert.equal(report.coverageFor(range),'Verified complete');
 }
+
+// Applying a payroll rule can change the source kind while a saved correction remains.
+{
+  const payment={credit:125,debit:0,category_source:'dashboard_manual',category:'Groceries'};
+  for (const kind of ['unknown','income','cashback','incoming_transfer']) {
+    const credit={...payment,kind};
+    const flow=flowOf(credit);
+    assert.equal(flow,'refund');
+    assert.deepEqual(totals([{...credit,flow}]),{income:0,spend:-125,net:125,rate:null});
+    assert.equal(flowOf({...credit,category:'Transfers'}),'transfer');
+    assert.equal(flowOf({...credit,category:'Income'}),'income');
+  }
+  assert.equal(flowOf({...payment,kind:'income',category:'Income',category_source:'income_salary'}),'income');
+}

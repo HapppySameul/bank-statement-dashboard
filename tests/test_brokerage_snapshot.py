@@ -48,6 +48,13 @@ def test_local_snapshot(tmp_path):
         check(restored.flow===flow && incomeValue(restored)===0 &&
           spendValue(restored)===(flow==='transfer'?0:credit?-100:100),'cleared flow '+kind);
       }
+      const corrected={kind:'unknown',credit:25,debit:0,signed_amount:25,date:day,merchant:'Sample'};
+      updateLocalCategory(corrected,'Groceries');
+      corrected.kind='income';
+      prepare(corrected);
+      check(incomeValue(corrected)===0 && spendValue(corrected)===-25,'manual refund after salary rule');
+      updateLocalCategory(corrected,'Uncategorised');
+      check(incomeValue(corrected)===25 && spendValue(corrected)===0,'restore source income');
       const bank={account:'Bank',currency:'AUD',reconciled:true,statement_end:day,closing_balance:15,coverage_id:1};
       for(const change of [{currency:undefined},{currency:'USD'},{account_currency:'USD'},{reconciled:undefined},{reconciled:1},{reconciled:false}]) {
         for(const rows of [[bank,{...bank,...change}],[{...bank,...change},bank]])

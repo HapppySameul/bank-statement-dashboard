@@ -963,12 +963,14 @@
       const manual=!!row.category && row.category!=='Uncategorised' &&
         (row.category_source==='dashboard_manual' || row.category_source==='merchant_rule' || row.category_source==='assisted_review');
       const isCredit=Number(row.credit)>0;
-      if (!manual && isCredit && row.category==='Income' && (row.rule_id==='income_salary' || row.category_source==='income_salary')) return 'income';
-      if (row.category==='Uncategorised' && row.kind==='unknown') return 'pending';
-      if (manual && (row.category==='Transfers' || row.category==='Investments')) return 'transfer';
-      if (manual && row.category==='Income') return isCredit ? 'income' : 'expense';
-      if (row.kind==='unknown') return manual ? (isCredit ? 'refund' : 'expense') : 'pending';
-      if (TRANSFER_KINDS.has(row.kind)) return manual ? (isCredit ? 'refund' : 'expense') : 'transfer';
+      if (manual) {
+        if (row.category==='Transfers' || row.category==='Investments') return 'transfer';
+        if (!isCredit) return 'expense';
+        return row.category==='Income' ? 'income' : 'refund';
+      }
+      if (isCredit && row.category==='Income' && (row.rule_id==='income_salary' || row.category_source==='income_salary')) return 'income';
+      if (row.kind==='unknown') return 'pending';
+      if (TRANSFER_KINDS.has(row.kind)) return 'transfer';
       if (row.kind==='expense') return isCredit ? 'refund' : 'expense';
       if (row.kind==='refund') return 'refund';
       if (row.kind==='income' || row.kind==='cashback') return 'income';

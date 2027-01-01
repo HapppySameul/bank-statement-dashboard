@@ -9,7 +9,7 @@ function block(a,b) {
   return html.slice(start,end);
 }
 const check=(ok,message)=>{if(!ok) throw Error(message)};
-function projection(template,transactions,statements,netWorth,accounts) {
+function projection(template,transactions,statements,netWorth,accounts,baseline=false) {
   const segment=(a,b)=>template.slice(template.indexOf(a),template.indexOf(b,template.indexOf(a)));
   const TRANSFER_KINDS=new Set(['incoming_transfer','outgoing_transfer']), fmtDay=String;
   return eval(segment('function addSource','const fmtMonth')+segment('function flowOf','const spendRows')+
@@ -17,10 +17,18 @@ function projection(template,transactions,statements,netWorth,accounts) {
     segment('const selectedBanks','function deltaText')+
     segment('function datedObservations','function renderObservations')+
     segment('function wealthHistory','function portfolioInsights')+segment('function allocationRows','function groupAllocation')+
-    `const activity=[...recordedRows].map(r=>({...r,flow:flowOf(r)}));
+    `const activity=[...recordedRows].map(r=>{
+      const flow=flowOf(r);
+      // The old report classified a manually corrected credit by its original
+      // income kind. Only an explicit, reviewed spending correction moves it.
+      const corrected=baseline && r.category_source==='dashboard_manual' && r.review_status==='reviewed' &&
+        ['income','cashback'].includes(r.kind) && r.credit>0 && r.debit===0 && r.category &&
+        !['Uncategorised','Income','Transfers','Investments'].includes(r.category);
+      return {...r,flow:corrected?'refund':flow};
+    });
     const series=datedObservations(statements,netWorth.investmentStatements||[]);
     const history=wealthHistory(series,null,new Date().toISOString().slice(0,10));
-    JSON.stringify([accounts.length,history.map(p=>[p.day,p.total,p.broker,p.assets,p.debt,
+    JSON.stringify([activity.map(r=>[r.transaction_id,r.signed_amount,r.flow]),accounts.length,history.map(p=>[p.day,p.total,p.broker,p.assets,p.debt,
       p.rows.map(r=>[r.name,r.day,r.code,r.value,r.cents])]),activity.length,activity.reduce((n,r)=>addSource(n,r.signed_amount),0),
       activity.reduce((n,r)=>addSource(n,incomeValue(r)),0),activity.reduce((n,r)=>addSource(n,spendValue(r)),0),
       accounts.map(a=>verifiedPeriods.get(a).map(s=>[s.statement_end,s.closing_balance])),
@@ -46,7 +54,7 @@ function run(local) {
   const accounts=[...new Set(statements.map(s=>s.account))],nodes={};
   if(local) {
     const prior=require('node:child_process').execFileSync('git',['show','c17f6679735ee8dff467265b9af3226e1a7dc0a3:src/dashboard_template.html'],{cwd:root,encoding:'utf8'});
-    const project=template=>projection(template,transactions,statements,netWorth,accounts);
+    const project=template=>projection(template,transactions,statements,netWorth,accounts,template===prior);
     check(project(prior)===project(html),'Private activity or holdings totals changed');
   }
   const byId=k=>nodes[k]??={value:'',firstElementChild:{},querySelectorAll:()=>[]};
