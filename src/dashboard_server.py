@@ -4,6 +4,12 @@
 import argparse
 import base64
 import tempfile
+import hashlib
+import hmac
+import secrets
+from datetime import datetime
+from contextlib import nullcontext
+from broker_csv import parse_positions, PositionError
 import json
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -14,6 +20,7 @@ from urllib.parse import urlsplit
 from bank_statement_dashboard import (
     DASHBOARD_SECURITY_HEADERS, _previous_net_worth, ledger_lock, recover_category_edit, render_editor,
     run_import, update_transaction_category,
+    check_investment_snapshot, investment_snapshots, load_import_log, save_import_log,
 )
 
 
@@ -179,10 +186,69 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
             return
         self._send_json(200, result)
 
+    def _positions(self, confirm):
+        if (self.headers.get("Origin") != "http://" + self.headers["Host"]
+                or not self._is_same_origin_request() or self.headers.get("X-Ledger-Import") != "positions"
+                or self.headers.get_content_type() != "text/csv"):
+            self._send_json(403, {"error": "Open the local editor to import."})
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 1_000_000:
+                raise PositionError("Select a positions CSV up to 1 MB.")
+            data = self.rfile.read(size)
+            if len(data) != size:
+                raise PositionError("Incomplete upload.")
+            token = hmac.digest(self.preview_key, data, "sha256").hex()
+            supplied = self.headers.get("X-Preview", "")
+            if confirm and (not supplied.isascii() or not hmac.compare_digest(token, supplied)):
+                raise PositionError("Preview this CSV again before confirming.")
+            statement = parse_positions(data)
+            root = self.history_path.parent
+            path = root / "statement_import_log.json"
+            # Preview reads an atomic snapshot without even creating a lock file.
+            with self.update_lock, ledger_lock(self.history_path) if confirm else nullcontext():
+                if any((root / name).exists() for name in (".pending-statement-import", ".statement-import-category")):
+                    raise PositionError("Finish the pending import or edit first.")
+                log = load_import_log(path)
+                files = log["files"]
+                digest = hashlib.sha256(data).hexdigest()
+                if digest in files:
+                    raise PositionError("This CSV is already imported.")
+                snapshots = investment_snapshots(files)
+                cached = _previous_net_worth(self.output_path)
+                if self.output_path.exists() and cached is None:
+                    raise PositionError("Cannot verify saved portfolio. Rebuild the dashboard first.")
+                for row in (cached or {}).get("investmentStatements", []):
+                    key = (row.get("coverage_id"), row.get("statement_start"), row.get("statement_end"))
+                    saved = snapshots.get(key)
+                    if not saved or any(saved[k] != row.get(k) for k in
+                                        ("account_label", "currency", "closing_value")):
+                        raise PositionError("Saved broker coverage differs from the import log. Check the ledger first.")
+                try:
+                    check_investment_snapshot(statement, snapshots)
+                except ValueError as exc:
+                    raise PositionError(str(exc)) from exc
+                if confirm:
+                    files[digest] = dict(source_file="positions.csv", status="validated_investment_statement",
+                                         imported_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+                                         transaction_count=0, investment_statement=statement)
+                    save_import_log(path, log)
+        except PositionError as exc:
+            self._send_json(400, {"error": str(exc)})
+            return
+        except (ValueError, OSError, KeyError, TypeError, AttributeError):
+            self._send_json(409, {"error": "Cannot verify the local ledger. Check it before retrying."})
+            return
+        self._send_json(200, {"ok": True} if confirm else {"token": token, "statement": statement})
+
     def do_POST(self) -> None:
         if not self._host_is_allowed():
             return
         endpoint = urlsplit(self.path).path
+        if endpoint in {"/api/positions/preview", "/api/positions/confirm"}:
+            self._positions(endpoint.endswith("/confirm"))
+            return
         if endpoint == "/api/import-statements":
             self._import_pdfs()
             return
@@ -252,6 +318,7 @@ def make_server(root: Path, port: int) -> ThreadingHTTPServer:
         (DashboardRequestHandler,),
         {
             "undo": {},
+            "preview_key": secrets.token_bytes(32),
             "history_path": root / "bank_transactions.csv",
             "categories_path": root / "merchant_categories.json",
             "reconciliation_path": root / "statement_reconciliation.json",

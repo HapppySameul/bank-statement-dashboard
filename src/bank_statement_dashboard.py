@@ -2568,6 +2568,15 @@ def investment_snapshots(logged_files: dict) -> dict:
 
 
 def check_investment_snapshot(statement: dict, snapshots: dict) -> bool:
+    for other in snapshots.values():
+        if "csv" not in (statement.get("source_format"), other.get("source_format")):
+            continue
+        same_id = statement["account_id"] == other["account_id"]
+        if same_id != (statement["account_label"] == other["account_label"]):
+            raise ValueError("Ambiguous broker account identity")
+        if (same_id and statement["statement_start"] <= other["statement_end"]
+                and other["statement_start"] <= statement["statement_end"]):
+            raise ValueError("Broker statement overlaps an existing valuation")
     previous = snapshots.get(investment_key(statement))
     if previous is not None and previous != statement:
         raise ValueError("Investment statement differs from the verified snapshot for the same account and period")
