@@ -37,6 +37,70 @@ if (location.protocol==='http:' && ['localhost','127.0.0.1'].includes(location.h
   }).catch(()=>{ if (webEditor) setSaveStatus('Review unavailable. Reload the editor.','error'); });
 }
 
+function enablePositions(panel) {
+  panel.insertAdjacentHTML('beforeend', `<h2>Broker positions CSV</h2>
+    <p>One IBKR (USD) or Betashares (AUD) account · up to 1 MB. Preview before saving locally.</p>
+    <details><summary>CSV format</summary><p style="overflow-wrap:anywhere">Broker,Account,AsOf,Currency,Exchange,Symbol,Units,Price,Value,Cash,Total</p>
+      <p>Use YYYY-MM-DD. Repeat cash and total on every row. Use one row per listing.</p></details>
+    <input type="file" hidden id="positionsFile" accept=".csv,text/csv">
+    <button class="secondary" id="pickPositions">Preview CSV</button>
+    <p role="status" id="positionsStatus"></p>
+    <div id="positionsPreview" hidden>
+      <pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:15rem;overflow:auto"></pre>
+      <button id="cancelPositions" class="secondary">Cancel</button>
+      <button id="confirmPositions">Confirm import</button>
+    </div>`);
+  const file=byId('positionsFile'), pick=byId('pickPositions'), preview=byId('positionsPreview');
+  const status=byId('positionsStatus'), cancel=byId('cancelPositions'), confirm=byId('confirmPositions');
+  let token;
+  function reset(message) {
+    status.textContent=message;
+    file.value='';
+    token=null;
+    preview.hidden=true;
+    preview.querySelector('pre').textContent='';
+    pick.disabled=false;
+  }
+  async function submit(save) {
+    const csv=file.files[0];
+    if(!csv || csv.size>1000000) return reset('Select a CSV up to 1 MB.');
+    if(panel.inert) return;
+    panel.inert=true;
+    pick.disabled=confirm.disabled=cancel.disabled=true;
+    status.textContent=save?'Saving…':'Checking positions…';
+    try {
+      const headers={'Content-Type':'text/csv','X-Ledger-Import':'positions'};
+      if(save) headers['X-Preview']=token;
+      const response=await fetch('/api/positions/'+(save?'confirm':'preview'),
+        {method:'POST',redirect:'error',headers,body:csv});
+      const result=await response.json();
+      if(!response.ok) return reset(result.error);
+      if(save) {
+        try { sessionStorage.setItem('ledgerImportResult','Broker statement saved locally. View it in Wealth.'); } catch {}
+        location.reload();
+        return;
+      }
+      const s=result.statement;
+      token=result.token;
+      const amount=n=>s.currency+' '+n.toFixed(2);
+      status.textContent=[s.account_label,s.statement_end,s.holdings.length+' positions',
+        'Cash '+amount(s.cash_value),'Total '+amount(s.closing_value)].join(' · ');
+      preview.querySelector('pre').textContent=s.holdings.map(h=>
+        h.exchange+' '+h.symbol+' · '+h.quantity+' × '+h.price+' = '+amount(h.market_value)).join('\n');
+      preview.hidden=false;
+      confirm.disabled=cancel.disabled=false;
+    } catch {
+      reset(save?'Reload and check Wealth before retrying.':'Could not preview this CSV.');
+    } finally {
+      panel.inert=false;
+    }
+  }
+  pick.onclick=()=>file.click();
+  file.onchange=()=>submit(false);
+  cancel.onclick=()=>reset('Preview cancelled. Nothing saved.');
+  confirm.onclick=()=>submit(true);
+}
+
 function enableIntake() {
   const panel=byId('intake');
   panel.hidden=false;
@@ -51,6 +115,7 @@ function enableIntake() {
       <button id="importSelected" disabled>Import selected</button>
     </div><p id="importState" role="status">Up to 50 PDFs · 25 MB total</p>
     <button id="showAccounts" class="secondary">View accounts and reconciliation</button>`;
+  enablePositions(panel);
   byId('showAccounts').onclick=()=>window.selectLedgerPage('accounts');
   const status=byId('importState'), submit=byId('importSelected');
   let selected=[];
@@ -71,8 +136,8 @@ function enableIntake() {
     reader.readAsDataURL(file);
   });
   submit.onclick=async()=>{
-    const controls=panel.querySelectorAll('button');
-    controls.forEach(button=>button.disabled=true);
+    if(panel.inert) return;
+    panel.inert=true;
     status.textContent='Checking statements…';
     try {
       const response=await fetch('/api/import-statements',{method:'POST',redirect:'error',
@@ -89,7 +154,8 @@ function enableIntake() {
       location.reload();
     } catch(error) {
       status.textContent=error.message+' Check the local report before trying again.';
-      controls.forEach(button=>button.disabled=false);
+    } finally {
+      panel.inert=false;
     }
   };
   try {
