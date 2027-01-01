@@ -67,7 +67,16 @@ enum ExampleStatement {
                               "Total credits: 10.00", "Total debits: 5.00", "Closing balance: 105.00",
                               "Transactions: " + String(total)] + (extra.map { [$0] } ?? [])
                 if page == 1 {
-                    for (i, value) in fields.enumerated() { text(value, 40, 50 + CGFloat(i * 29)) }
+                    // Keep labels and numbers in distinct OCR regions on scanned summaries.
+                    for (i, field) in fields.enumerated() {
+                        let y = 48 + CGFloat(i * 29)
+                        if let colon = field.firstIndex(of: ":") {
+                            text(String(field[...colon]), 35, y)
+                            text(String(field[field.index(after: colon)...]).trimmingCharacters(in: .whitespaces), 224, y)
+                        } else {
+                            text(field, 35, y)
+                        }
+                    }
                 }
                 let x: [CGFloat] = page == 1 ? [35, 153, 327, 472] : [60, 185, 380, 490]
                 func row(_ items: [String], _ y: CGFloat) {

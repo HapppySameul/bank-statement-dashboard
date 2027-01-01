@@ -1,5 +1,6 @@
 import XCTest
 import PDFKit
+import Vision
 @testable import StatementCore
 
 final class SemanticImportTests: XCTestCase {
@@ -79,7 +80,30 @@ final class SemanticImportTests: XCTestCase {
 
     func testScanNeedsReview() throws {
         let scan = try ExampleStatement.rasterized(ExampleStatement.shifted(bank: "Harbour Bank"))
-        let result = try StatementImporter.inspect(scan, passwords: [])
+        let result: StatementImporter.Reading
+        do {
+            result = try StatementImporter.inspect(scan, passwords: [])
+        } catch {
+            #if os(macOS)
+            // Diagnose Vision differences on hosted runners using only this generated scan.
+            if let page = PDFDocument(data: scan)?.page(at: 0) {
+                let box = page.bounds(for: .mediaBox)
+                let size = CGSize(width: 2300 * box.width / box.height, height: 2300)
+                let image = page.thumbnail(of: size, for: .mediaBox)
+                if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                    let request = ScannedStatement.literalRequest()
+                    request.recognitionLanguages = ["en-AU", "en-US"]
+                    try? VNImageRequestHandler(cgImage: cg).perform([request])
+                    for item in request.results ?? [] {
+                        if let best = item.topCandidates(1).first, best.confidence < 0.85 {
+                            print("Synthetic scan low confidence", best.confidence, item.boundingBox)
+                        }
+                    }
+                }
+            }
+            #endif
+            throw error
+        }
         XCTAssertEqual(result.scannedPages, [1,2])
         let check = try XCTUnwrap(result.accountCheck)
         XCTAssertFalse(check.matches("923456789"))
