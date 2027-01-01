@@ -71,6 +71,26 @@ final class ClassificationTests: XCTestCase {
         }
     }
 
+    func testTransferReferencesRequireACompleteUnambiguousToken() throws {
+        var ledger = Ledger()
+        _ = try ledger.add(statement([
+            ("Transfer ref 123456-A", -25),
+            ("Transfer ref 234567/01", -30),
+            ("Transfer ref 345678 trace 999999", -40),
+            ("Transfer ref: 456789", -50)
+        ]))
+        _ = try ledger.add(statement([
+            ("OSKO ref 123456-B", 25),
+            ("OSKO ref 234567", 30),
+            ("OSKO ref 345678 trace 888888", 40),
+            ("OSKO reference #456789", 50)
+        ], account: "B"))
+        let rows = try DashboardPayload.local(ledger).transactionRows()
+        XCTAssertEqual(rows.filter { $0["category_source"] as? String == "paired_transfer" }
+            .compactMap { $0["signed_amount"] as? Double }, [-0.50, 0.50])
+        XCTAssertEqual(rows.filter { $0["kind"] as? String == "unknown" }.count, 6)
+    }
+
     func testUniquePairsAndAmbiguousReferences() throws {
         var ledger = Ledger()
         let sender = statement([("Transfer to A ref 123456", -25), ("Transfer to B ref 555555", -25),

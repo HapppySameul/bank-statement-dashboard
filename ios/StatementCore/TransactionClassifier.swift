@@ -325,16 +325,23 @@ extension TransactionClassifier {
             let isCredit: Bool
         }
         guard ledger.accountCount > 1 else { return [] }
+        // A word boundary also matches inside "123456-A". Never pair on a
+        // prefix or choose between competing reference and trace fields.
+        guard let label = try? NSRegularExpression(pattern: #"\b(?:ref(?:erence)?|trace)\b"#),
+              let token = try? NSRegularExpression(pattern: #"^\s*[#:-]?\s*([a-z0-9]{6,})[.,;:]?(?=\s|$)"#) else { return [] }
         var groups = [Reference: [Leg]]()
         for statement in ledger.statements {
             for (index, row) in statement.transactions.enumerated() {
                 let raw = row.description.lowercased()
                 guard raw.contains("transfer") || raw.contains("osko") || raw.contains("payid"),
-                      let range = raw.range(of: #"\b(?:ref(?:erence)?|trace)\s*[:#-]?\s*[a-z0-9]{6,}\b"#,
-                                            options: .regularExpression),
                       TransactionClassifier(row).decision.source == "possible_transfer" else { continue }
-                let ref = raw[range].split(whereSeparator: { !$0.isLetter && !$0.isNumber }).last
-                guard let ref, !ref.hasPrefix("ref"), !ref.hasPrefix("trace") else { continue }
+                let labels = label.matches(in: raw, range: NSRange(raw.startIndex..., in: raw))
+                guard labels.count == 1, let field = Range(labels[0].range, in: raw) else { continue }
+                let tail = String(raw[field.upperBound...])
+                guard let match = token.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail)),
+                      let value = Range(match.range(at: 1), in: tail) else { continue }
+                let ref = tail[value]
+                guard !ref.hasPrefix("ref"), !ref.hasPrefix("trace") else { continue }
                 let key = Reference(day: row.date, amount: row.cents.magnitude, reference: String(ref))
                 groups[key, default: []].append(Leg(id: "\(statement.id)/\(index)", account: statement.accountID,
                                                     isCredit: row.cents > 0))
