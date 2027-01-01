@@ -81,8 +81,10 @@ def test_quote(monkeypatch):
     class Response(io.BytesIO):
         status = 200
 
-    def fetch(url, timeout):
-        assert url.endswith("ticker=QLTY")
+    def fetch(request, timeout):
+        assert request.full_url == "https://www.betashares.com.au/wp-admin/admin-ajax.php?action=fund_nav_csv&ticker=QLTY"
+        assert request.get_header("User-agent").startswith("MonthlyLedger/")
+        assert request.data is None
         return Response(b"Fund,Date,NAV,Distribution,Total Fund Return\nQLTY,2025-11-06,35.28348,,0")
     monkeypatch.setattr(lots, "urlopen", fetch)
     raw = {**LOT, "symbol": "QLTY", "exchange": "ASX", "currency": "AUD", "issuer": True}

@@ -7,7 +7,7 @@ import unicodedata
 from datetime import date
 from decimal import Decimal, localcontext
 from http.client import HTTPException
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from broker_csv import ALIASES
 from display_rates import CODES, read_rates
@@ -56,7 +56,8 @@ def day(text):
 def nav(symbol):
     url = "https://www.betashares.com.au/wp-admin/admin-ajax.php?action=fund_nav_csv&ticker=" + symbol
     try:
-        with urlopen(url, timeout=8) as response:
+        request = Request(url, headers={"User-Agent": "MonthlyLedger/1.0 (public fund NAV reader)"})
+        with urlopen(request, timeout=8) as response:
             data = response.read(2_000_001)
             if response.status != 200 or len(data) > 2_000_000:
                 return None
