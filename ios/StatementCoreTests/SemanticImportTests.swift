@@ -82,14 +82,12 @@ final class SemanticImportTests: XCTestCase {
     // Vision versions disagree on the isolated digit in "PAGE 1 OF 2". Check
     // synthetic print legibility independently of the parser, before importing.
     private func legibleScan() throws -> Data {
-        let styles: [(String, CGFloat)] = [("Helvetica", 16), ("Helvetica-Bold", 22),
-            ("Georgia-Bold", 20), ("AvenirNext-DemiBold", 24), ("Courier-Bold", 18),
-            ("TimesNewRomanPS-BoldMT", 26), ("Menlo", 22), ("Helvetica", 28)]
-        for (font, size) in styles {
-            let data = try ExampleStatement.scannedHarbourStatement(footerFont: font, footerSize: size)
+        for gap: CGFloat in [0, 60, 32, 18, 12] {
+            let data = try ExampleStatement.scannedHarbourStatement(footerGap: gap)
             let pdf = try XCTUnwrap(PDFDocument(data: data))
             XCTAssertEqual(pdf.pageCount, 2)
             var legible = true
+            var uncertainDigits = false
             for index in 0..<2 {
                 let page = try XCTUnwrap(pdf.page(at: index))
                 let box = page.bounds(for: .mediaBox)
@@ -108,19 +106,23 @@ final class SemanticImportTests: XCTestCase {
                 let uncertain = observations.compactMap { $0.topCandidates(1).first }
                     .contains { $0.confidence < 0.85 && $0.string.contains(where: \.isNumber) }
                 if uncertain || footer.uppercased() != "PAGE \(index + 1) OF 2" {
-                    if uncertain && font == "Helvetica" && size == 16 {
-                        // The original print must stay pending if its digits are uncertain.
-                        XCTAssertThrowsError(try StatementImporter.inspect(data, passwords: [])) { error in
-                            guard case ImportError.missing(let reason) = error,
-                                  reason.contains("confidently readable number") else { return XCTFail("Unexpected scan error \(error)") }
-                        }
+                    print("Synthetic footer gap", gap, "page", index + 1, "footer", footer)
+                    for item in observations where (item.topCandidates(1).first?.confidence ?? 1) < 0.85 {
+                        print("Synthetic low confidence region", item.boundingBox)
                     }
+                    uncertainDigits = uncertainDigits || uncertain
                     legible = false
-                    if uncertain { break }
+                }
+            }
+            if uncertainDigits && gap == 0 {
+                // The original print must stay pending if its digits are uncertain.
+                XCTAssertThrowsError(try StatementImporter.inspect(data, passwords: [])) { error in
+                    guard case ImportError.missing(let reason) = error,
+                          reason.contains("confidently readable number") else { return XCTFail("Unexpected scan error \(error)") }
                 }
             }
             if legible {
-                print("Synthetic scan footer:", font, size)
+                print("Synthetic scan footer gap:", gap)
                 return data
             }
         }

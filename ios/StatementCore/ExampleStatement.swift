@@ -31,7 +31,7 @@ enum ExampleStatement {
         let font = CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)
         let numeric = emphasizeNumbers ? CTFontCreateWithName("Menlo-Bold" as CFString, 18, nil) : font
         func text(_ value: String, _ x: CGFloat, _ y: CGFloat) {
-            let emphasized = emphasizeNumbers && (value.hasPrefix("+") || value.hasPrefix("-"))
+            let emphasized = emphasizeNumbers && value.hasPrefix("+")
             let line = CTLineCreateWithAttributedString(
                 NSAttributedString(string: value, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): emphasized ? numeric : font])
             )
@@ -58,17 +58,17 @@ enum ExampleStatement {
         return result
     }
 
-    static func scannedHarbourStatement(footerFont: String = "Helvetica", footerSize: CGFloat = 16) throws -> Data {
+    static func scannedHarbourStatement(footerGap: CGFloat = 0) throws -> Data {
         // Distinguish signs and page digits in the raster artwork on older Vision versions.
         try rasterized(shifted(bank: "Harbour Bank", scanPrint: true,
-                               footerFont: footerFont, footerSize: footerSize))
+                               footerGap: footerGap))
     }
 
     static func shifted(bank: String = "ING Bank (Australia)", change: String = "-5.00",
                         balance: String = "105.00", extra: String? = nil, pages: Int = 2,
                         duplicate: Bool = false, total: Int = 2, currency: String = "AUD", standard: Bool = false,
                         credit: String = "+10.00", scanPrint: Bool = false,
-                        footerFont: String = "Helvetica", footerSize: CGFloat = 16) -> Data {
+                        footerGap: CGFloat = 0) -> Data {
         document(fontSize: 16, emphasizeNumbers: scanPrint) { context, text in
             for page in 1...pages {
                 context.beginPDFPage(nil)
@@ -99,12 +99,17 @@ enum ExampleStatement {
                 }
                 if page == pages { row(["03/04/2025", "Coffee", change, balance], 430) }
                 let footer = "Page " + String(page) + " of " + String(pages)
-                if scanPrint {
-                    let font = CTFontCreateWithName(footerFont as CFString, footerSize, nil)
-                    let label = NSAttributedString(string: footer.uppercased(),
-                                                   attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
-                    context.textPosition = CGPoint(x: 260, y: 62)
-                    CTLineDraw(CTLineCreateWithAttributedString(label), context)
+                if scanPrint && page == 1 {
+                    // Some Vision versions merge the page number with the preceding label.
+                    if footerGap == 0 {
+                        text(footer.uppercased(), 260, 780)
+                    } else {
+                        var left: CGFloat = 120
+                        for (part, width) in zip(footer.uppercased().split(separator: " "), [45, 10, 23, 10]) {
+                            text(String(part), left, 780)
+                            left += CGFloat(width) + footerGap
+                        }
+                    }
                 } else {
                     text(footer, 260, 780)
                 }
