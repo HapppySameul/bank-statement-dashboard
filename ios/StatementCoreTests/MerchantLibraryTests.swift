@@ -28,6 +28,28 @@ final class MerchantLibraryTests: XCTestCase {
         return try DashboardPayload.local(ledger, library: rules)
     }
 
+    func testPrivateSalaryRulesCountOnlyUnresolvedCredits() throws {
+        let config = #"{"version":2,"rule_patterns":{"income_salary":["\\bExample Employer\\b","\\b.*\\b","\\bfrom\\b"]}}"#
+        let rules = try MerchantLibrary.read(Data(config.utf8))
+        let lines: [(String, Int64)] = [
+            ("From: Example Employer Pty 100 Jan 9X1", 75000),
+            ("From: Example Employer Pty 110 Feb 3X2", 82000),
+            ("From: Example Employers", 100),
+            ("From: Own Account Example Employer", 300),
+            ("From: Example Employer", -500),
+            ("Refund Example Employer", 50),
+            ("From: Example Employer IBKR", 100)
+        ]
+        let baseline = try report(lines, rules: nil).transactionRows()
+        XCTAssertEqual(baseline[0]["kind"] as? String, "unknown")
+        let saved = try JSONDecoder().decode(MerchantLibrary.self, from: JSONEncoder().encode(rules))
+        let rows = try report(lines, rules: saved).transactionRows()
+        XCTAssertEqual(rows.compactMap { $0["kind"] as? String },
+                       ["income", "income", "unknown", "incoming_transfer", "unknown", "refund", "incoming_transfer"])
+        XCTAssertEqual(rows[0]["subcategory"] as? String, "Salary")
+        XCTAssertEqual(rows[0]["category_source"] as? String, "income_salary")
+    }
+
     func testExplicitImportAndScope() throws {
         let rules = try MerchantLibrary.read(Data(config.utf8))
         XCTAssertEqual(rules.overrideCount, 1)

@@ -24,6 +24,9 @@ struct MerchantLibrary: Codable, Sendable {
     private let overrides: [String: String]
     private let aliases: [String: [Rule]]
 
+    private var salaryPayers: Set<String>?
+    var salaryCount: Int { salaryPayers?.count ?? 0 }
+    var expensesOnly: Self { Self(overrides: overrides, aliases: aliases) }
     var overrideCount: Int { overrides.count }
     var aliasCount: Int { aliases.values.reduce(0) { $0 + $1.count } }
     var overridesOnly: Self { Self(overrides: overrides, aliases: [:]) }
@@ -32,6 +35,8 @@ struct MerchantLibrary: Codable, Sendable {
         let version: Int
         let manual_overrides: [String: Entry]?
         let aliases: [Entry]?
+        struct Patterns: Decodable { let income_salary: [String]? }
+        let rule_patterns: Patterns?
     }
 
     private struct Entry: Decodable {
@@ -79,11 +84,23 @@ struct MerchantLibrary: Codable, Sendable {
             groups[String(first), default: []].append(Rule(phrase: phrase, category: alias.category,
                                                           qualifiers: qualifiers, confidence: score))
         }
-        guard !exact.isEmpty || !groups.isEmpty else { throw ReadError.empty }
-        return Self(overrides: exact, aliases: groups)
+        // Accept only bounded, literal multi-word payers. Never run imported regular expressions.
+        let payers = Set((file.rule_patterns?.income_salary ?? []).compactMap { pattern -> String? in
+            guard pattern.hasPrefix(#"\b"#), pattern.hasSuffix(#"\b"#), (10...100).contains(pattern.count) else { return nil }
+            let name = String(pattern.dropFirst(2).dropLast(2))
+            guard name.range(of: #"^[\p{L}\p{N}]+(?: [\p{L}\p{N}]+)+$"#, options: .regularExpression) != nil,
+                  usable(TransactionClassifier.normalise(name)) else { return nil }
+            return TransactionClassifier.normalise(name)
+        })
+        guard !exact.isEmpty || !groups.isEmpty || !payers.isEmpty else { throw ReadError.empty }
+        return Self(overrides: exact, aliases: groups, salaryPayers: payers)
     }
 
-    func decision(for key: String, text: String, fallback: Classification) -> Classification? {
+    func decision(for key: String, text: String, fallback: Classification, credit: Bool = false) -> Classification? {
+        if credit, fallback.kind == "unknown",
+           salaryPayers?.contains(where: { text.contains(" " + $0 + " ") }) == true {
+            return Classification("income", "Income", "Salary", 1, source: "income_salary")
+        }
         guard !key.isEmpty, fallback.kind == "expense",
               ["merchant_alias", "category_rule", "unmatched"].contains(fallback.source) else { return nil }
         if let category = overrides[key] {

@@ -247,7 +247,7 @@ struct TransactionClassifier {
         let usable = !Self.genericMerchants.contains(key) && key.contains(where: \.isLetter)
             && !["paypal ", "visa debit ", "mastercard debit ", "sq ", "stripe "].contains(where: key.hasPrefix)
         ruleKey = usable ? Self.normalise(merchant) : ""
-        decision = library?.decision(for: usable ? key : "", text: text, fallback: base) ?? base
+        decision = library?.decision(for: usable ? key : "", text: text, fallback: base, credit: row.cents > 0) ?? base
     }
 
     private static func classify(_ text: String, credit: Bool, brand: Brand?, name: String,

@@ -454,7 +454,7 @@ struct DashboardScreen: View {
                     catch { problem = error.localizedDescription }
                 }
             }
-            .confirmationDialog("Apply desktop rules to expenses on all device accounts?",
+            .confirmationDialog("Apply desktop rules to all device accounts?",
                                 isPresented: Binding(get: { proposedRules != nil }, set: { if !$0 { proposedRules = nil } }),
                                 titleVisibility: .visible, presenting: proposedRules) { rules in
                 if rules.overrideCount > 0 {
@@ -464,12 +464,17 @@ struct DashboardScreen: View {
                 }
                 if rules.aliasCount > 0 {
                     Button("Also apply \(rules.aliasCount) aliases automatically") {
+                        replaceRules(rules.expensesOnly)
+                    }
+                }
+                if rules.salaryCount > 0 {
+                    Button("Apply all including \(rules.salaryCount) salary payer rule(s)") {
                         replaceRules(rules)
                     }
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text("Saved choices appear as suggestions for review. Aliases can categorise matching expenses automatically. This replaces the previous import and keeps your corrections and account rules.")
+            } message: { rules in
+                Text((rules.salaryCount > 0 ? "Salary rules count matching unresolved credits as income. " : "") + "Saved choices appear as suggestions for review. Aliases can categorise matching expenses automatically. This replaces the previous import and keeps your corrections and account rules.")
             }
             .confirmationDialog("Copy confirmed categories from the desktop snapshot?",
                                 isPresented: Binding(get: { categoryCopy != nil }, set: { if !$0 { categoryCopy = nil } }),
