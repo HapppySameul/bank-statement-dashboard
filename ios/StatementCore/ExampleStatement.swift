@@ -31,7 +31,7 @@ enum ExampleStatement {
         let font = CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)
         let numeric = emphasizeNumbers ? CTFontCreateWithName("Menlo-Bold" as CFString, 18, nil) : font
         func text(_ value: String, _ x: CGFloat, _ y: CGFloat) {
-            let emphasized = emphasizeNumbers && (value.hasPrefix("+") || value.hasPrefix("-") || value.hasPrefix("Page "))
+            let emphasized = emphasizeNumbers && (value.hasPrefix("+") || value.hasPrefix("-"))
             let line = CTLineCreateWithAttributedString(
                 NSAttributedString(string: value, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): emphasized ? numeric : font])
             )
@@ -96,7 +96,8 @@ enum ExampleStatement {
                     if duplicate { row(["02/04/2025", "Deposit", credit, "110.00"], 400) }
                 }
                 if page == pages { row(["03/04/2025", "Coffee", change, balance], 430) }
-                text("Page " + String(page) + " of " + String(pages), 260, 780)
+                let footer = "Page " + String(page) + " of " + String(pages)
+                text(scanPrint ? footer.uppercased() : footer, 260, 780)
                 context.endPDFPage()
             }
         }
