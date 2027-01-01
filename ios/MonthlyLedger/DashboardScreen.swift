@@ -327,7 +327,14 @@ struct DashboardScreen: View {
                     isSample ? sampleEdits : store.dashboard.deviceEdits
                 guard expected == current, !report.isDesktop || report.payload.generatedAt == store.dashboard.desktop?.generatedAt else { throw DashboardError.missingTransaction }
                 guard report.key == reportKey else { throw DashboardError.missingTransaction }
-                if isSample { sampleEdits = updated }
+                if isSample {
+                    sampleEdits = updated
+                    #if targetEnvironment(simulator)
+                    if ProcessInfo.processInfo.arguments.contains("-WorldwideFixture") {
+                        UserDefaults.standard.set(try JSONEncoder().encode(updated), forKey: "synthetic.review.fixture")
+                    }
+                    #endif
+                }
                 else { try store.saveCategoryReview(updated, desktop: report.isDesktop) }
                 changedCategories = true
             }
@@ -410,7 +417,19 @@ struct DashboardScreen: View {
             }
             .onChange(of: source) { _, _ in select(.overview) }
             .onChange(of: store.ledgerRevision) { _, _ in source = .device }
-            .onChange(of: store.sample != nil) { _, _ in sampleEdits = DashboardEdits() }
+            .onChange(of: store.sample != nil) { _, _ in
+                sampleEdits = DashboardEdits()
+                #if targetEnvironment(simulator)
+                let args = ProcessInfo.processInfo.arguments
+                if args.contains("-WorldwideFixture") {
+                    if args.contains("-ResetWorld") { UserDefaults.standard.removeObject(forKey: "synthetic.review.fixture") }
+                    if let data = UserDefaults.standard.data(forKey: "synthetic.review.fixture"),
+                       let restored = try? JSONDecoder().decode(DashboardEdits.self, from: data) {
+                        sampleEdits = restored
+                    }
+                }
+                #endif
+            }
             .sheet(isPresented: $showingReview) {
                 NavigationStack { ReviewScreen(store: store) }
                     .environment(\.displayMoney, DisplayMoney(code: displayCode, table: rates))

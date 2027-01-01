@@ -23,7 +23,7 @@ enum BusinessNumber {
 }
 
 struct CategoryReview: Sendable {
-    enum Tier: String, CaseIterable, Identifiable, Sendable {
+    enum Tier: String, Codable, CaseIterable, Identifiable, Sendable {
         case high = "High confidence"
         case check = "Check suggestion"
         case manual = "Choose a category"
@@ -37,7 +37,7 @@ struct CategoryReview: Sendable {
         var id: Self { self }
     }
 
-    struct Item: Identifiable, Sendable, Equatable {
+    struct Item: Codable, Identifiable, Sendable, Equatable {
         let id: String
         let merchant: String
         let description: String

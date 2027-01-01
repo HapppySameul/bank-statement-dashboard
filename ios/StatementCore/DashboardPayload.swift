@@ -209,6 +209,23 @@ struct DashboardPayload: Codable, Sendable {
 
 struct DashboardEdits: Codable, Sendable, Equatable {
     var cardRound: ReviewRound?
+    var reviewTicket: ReviewTicket?
+
+    // Human corrections clear assistedIDs. Never undo one, even if its label is unchanged.
+    func undoReview(in payload: DashboardPayload) throws -> DashboardEdits {
+        guard let ticket = reviewTicket else { throw MerchantBatch.Failure.stale }
+        var result = self
+        let rows = try payload.transactionRows()
+        for row in rows {
+            guard let id = row["transaction_id"] as? String, let label = ticket.applied[id] else { continue }
+            let key = Self.identity(row)
+            guard assistedIDs?.contains(key) == true, byTransaction[key] == label else { continue }
+            result.assistedIDs?.remove(key)
+            result.byTransaction[key] = nil
+        }
+        result.reviewTicket = nil
+        return result
+    }
     struct Change {
         let ids: [String]
         let futureRuleSaved: Bool

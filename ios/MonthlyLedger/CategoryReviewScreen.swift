@@ -13,10 +13,15 @@ struct CategoryReviewScreen: View {
     @State private var error: String?
     @State private var order = CategoryReview.Order.merchant
     @State private var showingQueue = false
+    @State private var exceptions: Set<String>?
     @State private var openLocal = false
     @State private var showingBatch = false
     @State private var returningHome = false
-    @State private var showingCards = false
+    private struct CardRoute: Identifiable {
+        let id = UUID()
+        var filter: Set<String>? = nil
+    }
+    @State private var cardRoute: CardRoute?
     @State private var tier: CategoryReview.Tier?
     @State private var skipped = Set<String>()
     @State private var single = false
@@ -60,9 +65,13 @@ struct CategoryReviewScreen: View {
         }
         .fullScreenCover(isPresented: $showingBatch, onDismiss: {
             if openLocal { openLocal = false; open(nil) }
+            else if let exceptions {
+                cardRoute = CardRoute(filter: exceptions)
+                self.exceptions = nil
+            }
         }) {
             if let review {
-                BatchReviewScreen(payload: payload, initial: edits, review: review, manual: { openLocal = true }) { previous, updated, refreshed in
+                BatchReviewScreen(payload: payload, initial: edits, review: review, manual: { exceptions = $0; openLocal = $0 == nil }) { previous, updated, refreshed in
                     guard edits == previous else { throw DashboardError.missingTransaction }
                     try save(edits, updated)
                     undo = nil
@@ -71,15 +80,15 @@ struct CategoryReviewScreen: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: $showingCards, onDismiss: {
+        .fullScreenCover(item: $cardRoute, onDismiss: {
             if returningHome {
                 onDashboard()
             }
-        }) {
+        }) { route in
             if let review {
-                ReviewCardsScreen(payload: payload, edits: edits, review: review, order: order, dashboard: {
+                ReviewCardsScreen(payload: payload, edits: edits, review: review, order: route.filter == nil ? order : .merchant, filter: route.filter, dashboard: {
                     returningHome = true
-                    showingCards = false
+                    cardRoute = nil
                 }) { previous, updated, refreshed in
                     guard edits == previous else { throw DashboardError.missingTransaction }
                     try save(edits, updated)
@@ -130,16 +139,18 @@ struct CategoryReviewScreen: View {
                         .font(.subheadline)
                 }.padding(.vertical, 6)
                 grouping
-                if cardRows.isEmpty && resume {
-                    Button("Review session summary") { showingCards = true }
+                if cardRows.isEmpty && edits.cardRound != nil {
+                    Button("Review session summary") { cardRoute = CardRoute() }
                 }
                 if !cardRows.isEmpty {
-                    Button { showingCards = true } label: {
+                    Button { cardRoute = CardRoute() } label: {
                         Label(resume ? "Resume Manual Review" : "Manual Review", systemImage: "rectangle.stack")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 38)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(red: 0.07, green: 0.38, blue: 0.29))
+                }
+                if !cardRows.isEmpty || edits.reviewTicket != nil {
                     Button { showingBatch = true } label: {
                         Label("Start AI Review", systemImage: "sparkles")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 38)
