@@ -21,12 +21,12 @@ enum ExampleStatement {
         "fx": ["CNY": ["date": "2026-03-31", "audRate": 4.65]]
     ]
 
-    static func pdf(mismatchedBalance: Bool = false, account: String = "99001234") -> Data {
+    private static func document(fontSize: CGFloat = 10, _ draw: (CGContext, (String, CGFloat, CGFloat) -> Void) -> Void) -> Data {
         let output = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 595, height: 842)
         let consumer = CGDataConsumer(data: output)!
         let context = CGContext(consumer: consumer, mediaBox: &box, nil)!
-        let font = CTFontCreateWithName("Helvetica" as CFString, 10, nil)
+        let font = CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)
         func text(_ value: String, _ x: CGFloat, _ y: CGFloat) {
             let line = CTLineCreateWithAttributedString(
                 NSAttributedString(string: value, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
@@ -35,43 +35,89 @@ enum ExampleStatement {
             CTLineDraw(line, context)
         }
 
-        context.beginPDFPage(nil)
-        let summary = [
-            "Everyday Account Statement", "Statement period", "01 Mar 2026 - 31 Mar 2026",
-            "Account summary", "Opening balance", "Total credits", "Total debits", "Closing balance",
-            "$1,000.00", "$750.00", "$185.00", "$1,565.00",
-            "Everyday Account", "Account name", "Account BSB", "Account number", "000-000", account,
-            "Bank of Queensland Limited (BOQ)"
-        ]
-        for (index, line) in summary.enumerated() { text(line, 43, 60 + CGFloat(index) * 14) }
-        text("Page 1 of 2", 43, 813)
-        context.endPDFPage()
-
-        context.beginPDFPage(nil)
-        text("Date", 52, 100)
-        text("Processed", 104, 100)
-        text("Description", 180, 100)
-        text("Debits ($)", 288, 100)
-        text("Credits ($)", 388, 100)
-        text("Balance ($)", 489, 100)
-
-        let rows = [
-            ("03-Mar", "Salary deposit", "", "750.00", "1,750.00"),
-            ("05-Mar", "Neighbourhood Grocer", "-85.00", "", mismatchedBalance ? "1,664.99" : "1,665.00"),
-            ("12-Mar", "Train and transport", "-100.00", "", "1,565.00")
-        ]
-        for (index, row) in rows.enumerated() {
-            let y = 150 + CGFloat(index) * 30
-            text(row.0, 52, y)
-            text(row.0, 104, y)
-            text(row.1, 180, y)
-            text(row.2, 320, y)
-            text(row.3, 420, y)
-            text(row.4, 500, y)
-        }
-        text("Page 2 of 2", 43, 813)
-        context.endPDFPage()
+        draw(context, text)
         context.closePDF()
         return output as Data
+    }
+
+    #if os(macOS) || targetEnvironment(simulator)
+    static func orangeEveryday(account: String = "123456789", debit: String = "-1.25",
+                               currency: String = "AUD") -> Data {
+        document(fontSize: 9) { context, text in
+            for page in 1...2 {
+                context.beginPDFPage(nil)
+                if page == 1 {
+                    text("Client number: 44444444", 345, 40)
+                    text("BSB number: 923 100", 345, 55)
+                    text("Orange Everyday number: " + account, 345, 70)
+                    text("Statement from: 01/04/2025 to 30/04/2025", 345, 85)
+                    text("Currency: " + currency, 345, 100)
+                    for (x, label, value) in [(39, "Opening balance", "$10.00"), (182, "Total money in", "$150.00"),
+                                               (324, "Total money out", "$-2.50"), (471, "Closing balance", "$157.50")] {
+                        text(label, CGFloat(x), 120)
+                        text(value, CGFloat(x), 140)
+                    }
+                    text("Account name: Orange Everyday", 39, 170)
+                }
+                for (x, label) in [(39,"Date"), (104,"Details"), (294,"Money out $"), (390,"Money in $"), (478,"Balance $")] {
+                    text(label, CGFloat(x), 200)
+                }
+                if page == 1 {
+                    text("02/04/2025", 39, 230)
+                    text("Salary deposit", 104, 230)
+                    text("150.00", 390, 230)
+                    text("160.00", 478, 230)
+                }
+                text("03/04/2025", 39, 250)
+                text("Sample coffee", 104, 250)
+                text(debit, 294, 250)
+                text(page == 1 ? "158.75" : "157.50", 478, 250)
+                text("Date 03/04/25 Card 0000", 104, 265)
+                text("Page " + String(page) + " of 2", 39, 810)
+                context.endPDFPage()
+            }
+        }
+    }
+    #endif
+
+    static func pdf(mismatchedBalance: Bool = false, account: String = "99001234") -> Data {
+        document { context, text in
+            context.beginPDFPage(nil)
+            let summary = [
+                "Everyday Account Statement", "Statement period", "01 Mar 2026 - 31 Mar 2026",
+                "Account summary", "Opening balance", "Total credits", "Total debits", "Closing balance",
+                "$1,000.00", "$750.00", "$185.00", "$1,565.00",
+                "Everyday Account", "Account name", "Account BSB", "Account number", "000-000", account,
+                "Bank of Queensland Limited (BOQ)"
+            ]
+            for (index, line) in summary.enumerated() { text(line, 43, 60 + CGFloat(index) * 14) }
+            text("Page 1 of 2", 43, 813)
+            context.endPDFPage()
+
+            context.beginPDFPage(nil)
+            text("Date", 52, 100)
+            text("Processed", 104, 100)
+            text("Description", 180, 100)
+            text("Debits ($)", 288, 100)
+            text("Credits ($)", 388, 100)
+            text("Balance ($)", 489, 100)
+
+            let rows = [
+                ("03-Mar", "Salary deposit", "", "750.00", "1,750.00"),
+                ("05-Mar", "Neighbourhood Grocer", "-85.00", "", mismatchedBalance ? "1,664.99" : "1,665.00"),
+                ("12-Mar", "Train and transport", "-100.00", "", "1,565.00")
+            ]
+            for (index, row) in rows.enumerated() {
+                let y = 150 + CGFloat(index) * 30
+                text(row.0, 52, y)
+                text(row.0, 104, y)
+                text(row.1, 180, y)
+                text(row.2, 320, y)
+                text(row.3, 420, y)
+                text(row.4, 500, y)
+            }
+            text("Page 2 of 2", 43, 813)
+            context.endPDFPage()
+        }
     }
 }

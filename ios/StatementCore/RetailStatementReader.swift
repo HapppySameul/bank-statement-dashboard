@@ -36,10 +36,10 @@ enum RetailStatementReader {
                 if token == "account" && next == "activity" { anchors["description"] = word.left }
                 if token == "money" && next == "in" { anchors["credit"] = word.left }
                 if token == "money" && next == "out" { anchors["debit"] = word.left }
-                if token.range(of: #"^(?:debits?(?:/withdrawals?)?|withdrawals?|out|dr|amount)(?:\(\$\))?$"#, options: .regularExpression) != nil {
+                if anchors["debit"] == nil, token.range(of: #"^(?:debits?(?:/withdrawals?)?|withdrawals?|out|dr|amount)(?:\(\$\))?$"#, options: .regularExpression) != nil {
                     anchors["debit"] = word.left
                 }
-                if token.range(of: #"^(?:credits?(?:/deposits?)?|deposits?|in|cr)(?:\(\$\))?$"#, options: .regularExpression) != nil {
+                if anchors["credit"] == nil, token.range(of: #"^(?:credits?(?:/deposits?)?|deposits?|in|cr)(?:\(\$\))?$"#, options: .regularExpression) != nil {
                     anchors["credit"] = word.left
                 }
                 if token.range(of: #"^balance(?:\(\$\))?$"#, options: .regularExpression) != nil { anchors["balance"] = word.left }
@@ -98,12 +98,25 @@ enum RetailStatementReader {
         let period: Layout.Period
         do { period = try Layout.period(first, monthlyUp: bank == "UP") }
         catch { period = try Layout.period(layout.pages[0].map(\.text).joined(separator: "\n"), monthlyUp: bank == "UP") }
-        let number = try layout.accountNumber(for: bank, allowUnnamed: bank == "ING")
+        let number: String
+        let orange = bank == "ING" && first.localizedCaseInsensitiveContains("Orange Everyday number")
+        if orange {
+            // The client number identifies the customer, not the Orange Everyday account.
+            let numbers = Set(Layout.matches(#"\bOrange Everyday number:\s*(\d{9})\b"#, in: layout.rawPages.joined(separator: "\n"))
+                .map { $0.groups[1] })
+            guard numbers.count == 1, let account = numbers.first,
+                  !Layout.matches(#"\bBSB number:\s*923[ -]?100\b"#, in: first).isEmpty else {
+                throw ImportError.missing("the ING Orange Everyday number and Australian BSB on page 1")
+            }
+            number = account
+        } else {
+            number = try layout.accountNumber(for: bank, allowUnnamed: bank == "ING")
+        }
         let pages = layout.pages.enumerated().map { Page(index: $0.offset + 1, lines: $0.element) }
         if bank == "UP" && !pages.contains(where: { $0.lines.contains(where: { Table($0) != nil }) }) {
             return [try readGroupedUp(pages, period: period, account: number)]
         }
-        return [try readTables(pages, period: period, bank: bank, account: number)]
+        return [try readTables(pages, period: period, bank: bank, account: number, orange: orange)]
     }
 
     private static func readHSBC(_ layout: Layout) throws -> [Statement] {
@@ -199,7 +212,7 @@ enum RetailStatementReader {
         return totals
     }
 
-    private static func readTables(_ pages: [Page], period: Layout.Period, bank: String, account: String) throws -> Statement {
+    private static func readTables(_ pages: [Page], period: Layout.Period, bank: String, account: String, orange: Bool = false) throws -> Statement {
         var totals = readTotals(pages)
         var transactions: [Transaction] = []
         var opening = totals[.opening]?.first
@@ -392,7 +405,10 @@ enum RetailStatementReader {
         let debit = transactions.reduce(0) { $0 + max(-$1.cents, 0) }
         let credit = transactions.reduce(0) { $0 + max($1.cents, 0) }
         let expected: [Total: Int64] = [.opening: opening, .closing: closing, .debits: debit, .credits: credit]
-        if (verified < transactions.count && bank != "ING") || bank == "HSBC" {
+        if orange && verified != transactions.count {
+            throw ImportError.missing("a running balance for every ING Orange Everyday transaction")
+        }
+        if orange || (verified < transactions.count && bank != "ING") || bank == "HSBC" {
             guard totals[.debits]?.isEmpty == false, totals[.credits]?.isEmpty == false else { throw ImportError.missing("\(bank) printed debit and credit totals") }
         }
         for (key, values) in totals {

@@ -72,7 +72,8 @@ enum StatementImporter {
             (header.contains("statement period from") && header.contains("debits/withdrawals")) {
             bank = "HSBC"
         } else if header.contains("ing is a business name") || header.contains("ing bank (australia)") ||
-                    header.contains("ing orange everyday") {
+                    header.contains("ing orange everyday") ||
+                    (header.contains("orange everyday number") && header.contains("account name: orange everyday")) {
             bank = "ING"
         } else if let retail {
             bank = retail

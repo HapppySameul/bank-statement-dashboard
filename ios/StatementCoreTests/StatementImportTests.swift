@@ -2,6 +2,30 @@ import XCTest
 @testable import StatementCore
 
 final class StatementImportTests: XCTestCase {
+    func testOrangeEverydayStatementAndDuplicate() throws {
+        let statement = try StatementImporter.read(ExampleStatement.orangeEveryday())
+        XCTAssertEqual(statement.accountID, PDFStatementLayout.identity("ING", "123456789").id)
+        XCTAssertEqual(statement.accountLabel, "ING ••6789")
+        XCTAssertEqual(statement.start, "2025-04-01")
+        XCTAssertEqual(statement.end, "2025-04-30")
+        XCTAssertEqual(statement.transactions.map(\.cents), [15000, -125, -125])
+        XCTAssertEqual(statement.transactions.map(\.balanceCents), [16000, 15875, 15750])
+        XCTAssertEqual(statement.transactions.map(\.sourcePage), [1, 1, 2])
+        XCTAssertEqual(statement.openingCents, 1000)
+        XCTAssertEqual(statement.closingCents, 15750)
+        var ledger = Ledger()
+        XCTAssertEqual(try ledger.add(statement), .added)
+        XCTAssertEqual(try ledger.add(statement), .duplicate)
+        let payload = try DashboardPayload.local(ledger)
+        let reports = try XCTUnwrap(JSONSerialization.jsonObject(with: payload.statements) as? [[String: Any]])
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertEqual(reports.first?["currency"] as? String, "AUD")
+        XCTAssertEqual(reports.first?["reconciled"] as? Bool, true)
+        XCTAssertThrowsError(try StatementImporter.read(ExampleStatement.orangeEveryday(account: "")))
+        XCTAssertThrowsError(try StatementImporter.read(ExampleStatement.orangeEveryday(debit: "-1.20")))
+        XCTAssertThrowsError(try StatementImporter.read(ExampleStatement.orangeEveryday(currency: "USD")))
+    }
+
     func testReconciledPDFProducesMonthlyTotals() throws {
         var ledger = Ledger()
         let statement = try StatementImporter.read(ExampleStatement.pdf())

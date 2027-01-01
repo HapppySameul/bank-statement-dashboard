@@ -217,7 +217,8 @@ final class LedgerStore: ObservableObject {
             let inbox = try StatementInbox(root: folder.appendingPathComponent("Inbox"))
             let pdf = folder.appendingPathComponent("Synthetic.pdf")
             if !FileManager.default.fileExists(atPath: pdf.path) {
-                try ExampleStatement.pdf().write(to: pdf)
+                let orange = ProcessInfo.processInfo.arguments.contains("-OrangeEverydayFixture")
+                try (orange ? ExampleStatement.orangeEveryday() : ExampleStatement.pdf()).write(to: pdf)
                 _ = try inbox.enqueue(pdf)
                 _ = try inbox.enqueue(pdf, name: "Synthetic copy.pdf")
             }

@@ -1,6 +1,15 @@
 import XCTest
 
 final class CoverageUITests: XCTestCase {
+    @MainActor func testOrangeEverydayImport() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CleanupFixture", "-OrangeEverydayFixture"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Identical PDF already imported."].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Imported"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "ING ••6789")).firstMatch.exists)
+    }
+
     @MainActor func testProcessedPDFRetry() {
         let app = XCUIApplication()
         app.launchArguments = ["-CleanupFixture"]
