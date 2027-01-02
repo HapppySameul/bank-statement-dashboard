@@ -187,7 +187,7 @@ def test_boq_statement_reconciles_every_row_and_resolves_the_year(tmp_path):
     assert summary["reconciled"] and summary["mismatched_rows"] == 0
     assert summary["closing_balance"] == pytest.approx(3762.34)
     assert [row["date"] for row in records] == ["2025-12-14", "2025-12-20", "2025-12-31", "2026-01-05"]
-    assert [row["kind"] for row in records] == ["income", "outgoing_transfer", "income", "incoming_transfer"]
+    assert [row["kind"] for row in records] == ["income", "unknown", "income", "unknown"]
     assert (records[0]["category"], records[0]["subcategory"]) == ("Income", "Salary")
     assert (records[2]["category"], records[2]["subcategory"]) == ("Income", "Interest")
     # Continuation lines join the description; notes further down the page do not.
@@ -447,3 +447,105 @@ def test_boq_blank_running_balance_only_valid_at_zero(tmp_path, blank_rows, reco
     assert len(rows) == 2
     assert summary["blank_zero_balances"] == 1
     assert summary["reconciled"] is reconciled
+
+
+def test_boq_reciprocal_import_and_edit(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["bank_statement_dashboard.py", "--archive"])
+    period = "01 Jan 2026 - 31 Jan 2026"
+    ledger = tmp_path / "bank_transactions.csv"
+    reports = tmp_path / "statement_reconciliation.json"
+    output = tmp_path / "index.html"
+    write_boq_statement(tmp_path / "a.pdf", period, 100,
+                        [("05-Jan", "To: Everyday Account\n987654321", "10.01", None),
+                         ("06-Jan", "Base Interest", None, "0.01")], account_number="123456789")
+    bank_statement_dashboard.main()
+    first = pd.read_csv(ledger)
+    assert first.kind.tolist() == ["unknown", "income"]
+    assert first.subcategory.tolist() == ["Check transfer", "Interest"]
+    write_boq_statement(tmp_path / "b.pdf", period, 0,
+                        [("05-Jan", "From: Future Saver\n123456789", None, "10.01")],
+                        account_name="Everyday Account", account_number="987654321")
+    bank_statement_dashboard.main()
+    history = pd.read_csv(ledger)
+    assert history.kind.tolist() == ["outgoing_transfer", "income", "incoming_transfer"]
+    assert history.signed_amount.tolist() == [-10.01, 0.01, 10.01]
+    assert history.transaction_id[:2].tolist() == first.transaction_id.tolist()
+    summaries = json.loads(reports.read_text())
+    assert len(summaries) == 2 and all(s["reconciled"] for s in summaries)
+    assert sorted(s["closing_balance"] for s in summaries) == [10.01, 90.0]
+    paths = ledger, tmp_path / "merchant_categories.json", reports, output
+    undo = {}
+    change = bank_statement_dashboard.update_transaction_category(
+        *paths, history.transaction_id[2], "Income", undo=undo)
+    assert change["updated_count"] == 1
+    peer, = change["transfer_updates"]
+    assert peer["transaction_id"] == history.transaction_id[0] and peer["kind"] == "unknown"
+    bank_statement_dashboard.main()
+    edited = pd.read_csv(ledger)
+    assert edited.kind[0] == "unknown"
+    assert edited.category[2] == "Income" and edited.category_source[2] == "dashboard_manual"
+    assert json.loads(reports.read_text()) == summaries
+    restored = bank_statement_dashboard.update_transaction_category(
+        *paths, "", "", undo=undo, undo_token=change["undo_token"])
+    assert {r["kind"] for r in restored["rows"]} == {"incoming_transfer", "outgoing_transfer"}
+    pd.testing.assert_frame_equal(history, pd.read_csv(ledger))
+    bank_statement_dashboard.update_transaction_category(*paths, history.transaction_id[2], "Uncategorised")
+    assert pd.read_csv(ledger).kind.tolist() == ["unknown", "income", "unknown"]
+
+
+def test_boq_pending_merchant_edit_respects_direction(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["bank_statement_dashboard.py", "--archive"])
+    write_boq_statement(tmp_path / "a.pdf", "01 Jan 2026 - 31 Jan 2026", 100,
+                        [("05-Jan", "To: OTHER", "10.01", None), ("06-Jan", "From: OTHER", None, "10.01")],
+                        account_number="123456789")
+    bank_statement_dashboard.main()
+    ledger = tmp_path / "bank_transactions.csv"
+    result = bank_statement_dashboard.update_transaction_category(
+        ledger, tmp_path / "merchant_categories.json", tmp_path / "statement_reconciliation.json",
+        tmp_path / "index.html", pd.read_csv(ledger).transaction_id[1], "Income", apply_to_merchant=True)
+    assert result["updated_count"] == 1
+    assert pd.read_csv(ledger).category.tolist() == ["Uncategorised", "Income"]
+
+
+@pytest.mark.parametrize("case", ["same", "date", "amount", "direction", "suffix", "duplicate",
+                                  "salary_competitor", "reference", "reference_conflict", "manual"])
+def test_boq_legacy_ambiguity_is_pending(case):
+    account = lambda number: bank_statement_dashboard.account_details("BOQ", number)["account_id"]
+    sender, recipient = account("123456789"), account("987654321")
+    statements = [dict(bank="BOQ", account_id=a, account_label="Test", statement_start="2026-01-01",
+                       statement_end="2026-01-31", reconciled=True) for a in (sender, recipient)]
+    debit = dict(account_id=sender, raw_description="To: Everyday Account 987654321",
+                 transaction_id="a", date="2026-01-05", signed_amount=-10, kind="outgoing_transfer",
+                 category="Transfers", category_source="system", rule_id="transaction_direction", review_status="auto")
+    credit = dict(debit, account_id=recipient, raw_description="From: Future Saver 123456789",
+                  transaction_id="b", signed_amount=10, kind="incoming_transfer")
+    rows = [debit, credit]
+    if case == "same":
+        credit["account_id"] = sender
+        debit["raw_description"] = "To: Everyday Account 123456789"
+    elif case == "date":
+        credit["date"] = "2026-01-06"
+    elif case == "amount":
+        credit["signed_amount"] = 10.01
+    elif case == "direction":
+        credit["signed_amount"] = -10
+    elif case == "suffix":
+        credit["raw_description"] = "From: Future Saver 999996789"
+    elif case in ("duplicate", "salary_competitor"):
+        rows.append(dict(credit, transaction_id="c"))
+        if case == "salary_competitor":
+            rows[-1].update(category="Income", category_source="local_rule", rule_id="income_salary", kind="income")
+    elif case.startswith("reference"):
+        for row in rows:
+            row["raw_description"] += " Ref ABC123-A" if case == "reference" else " Ref ABC123 Trace XYZ789"
+    else:
+        credit.update(category="Income", category_source="dashboard_manual", review_status="reviewed")
+    result = bank_statement_dashboard._dashboard_records(pd.DataFrame(rows), statements)
+    for original, row in zip(rows, result):
+        if original["category_source"] == "system":
+            assert (row["kind"], row["review_status"]) == ("unknown", "review")
+        else:
+            assert row["category"] == "Income"
+        assert row["signed_amount"] == original["signed_amount"]

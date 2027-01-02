@@ -1988,6 +1988,12 @@
         }
         const updatedIds=new Set(result.updated_transaction_ids.map(String));
         transactions.filter(item=>updatedIds.has(String(item.transaction_id))).forEach(item=>updateLocalCategory(item,category));
+        if (result.transfer_updates) {
+          const labels=new Map(result.transfer_updates.map(update=>[update.transaction_id,update]));
+          for (const item of transactions) {
+            if (labels.has(item.transaction_id)) prepare(Object.assign(item,labels.get(item.transaction_id)));
+          }
+        }
         byId('applyMerchantRule').checked=false;
         byId('applyFutureRule').checked=false;
         savingCategory=false; render();

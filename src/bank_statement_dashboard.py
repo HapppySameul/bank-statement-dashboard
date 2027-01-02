@@ -832,6 +832,71 @@ def _boq_merchant(raw_description: str) -> str:
     return body.strip() or raw_description
 
 
+def _pending_boq_transfer(merchant):
+    return _category_result(merchant, "Uncategorised", "Check transfer", "system",
+                            "possible_transfer", 0.4, "review")
+
+
+def _resolve_boq_transfers(records, statements):
+    """Re-evaluate both new and legacy automatic labels against the complete ledger."""
+    accounts = {s["account_id"] for s in statements if s.get("bank") == "BOQ"
+                and s.get("account_id") and s.get("account_currency", "AUD") == "AUD"}
+    groups = defaultdict(list)
+    automatic = {}
+    for index, row in enumerate(records):
+        account = row["account_id"]
+        raw = row["raw_description"].lower()
+        if account not in accounts or not raw.startswith(("to:", "from:")):
+            continue
+        if row["category_source"] == "dashboard_manual" and row["rule_id"] == "manual_review":
+            row["kind"] = "unknown"
+        if (row["category_source"] == "system" and row["review_status"] in ("auto", "review")
+                and row["rule_id"] in ("possible_transfer", "transaction_direction", "boq_pair", "credit_income")):
+            automatic[index] = "unknown"
+
+        # Full account identities only. Extra text, references and partial numbers
+        # cannot establish a reciprocal BOQ movement.
+        match = re.fullmatch(r"(to|from): +(?:everyday account|future saver) +([0-9]{9})", raw)
+        cents = round(float(row["signed_amount"]) * 100)
+        if not match or not cents or not row["date"] or (match[1] == "from") != (cents > 0):
+            continue
+        other = account_details("BOQ", match[2])["account_id"]
+        if account == other:
+            continue
+        sender, recipient = (other, account) if cents > 0 else (account, other)
+        groups[row["date"], abs(cents), sender, recipient].append(index)
+
+    # Count competitors before excluding saved choices or salary rules.
+    for legs in groups.values():
+        if len(legs) != 2 or not all(i in automatic for i in legs):
+            continue
+        if records[legs[0]]["account_id"] == records[legs[1]]["account_id"]:
+            continue
+        for i in legs:
+            automatic[i] = "incoming_transfer" if float(records[i]["signed_amount"]) > 0 else "outgoing_transfer"
+
+    for i, kind in automatic.items():
+        row = records[i]
+        pending = kind == "unknown"
+        if pending:
+            label = _pending_boq_transfer(row["merchant"])
+        else:
+            label = _category_result(row["merchant"], "Transfers", "Own account", "system", "boq_pair", 1.0, "auto")
+        row.update(label, kind=kind, quality_flag=_review_flags(row["quality_flag"], pending))
+
+
+BOQ_LABEL_FIELDS = ("kind", "category", "subcategory", "category_source", "rule_id", "confidence",
+                    "review_status", "quality_flag")
+
+
+def _refresh_boq_history(history, statements):
+    records = history.to_dict(orient="records")
+    _resolve_boq_transfers(records, statements)
+    for field in BOQ_LABEL_FIELDS:
+        history[field] = [row[field] for row in records]
+    return records
+
+
 def _parse_boq_open_statement_document(
     path: Path,
     known_map: Dict[str, object],
@@ -945,13 +1010,13 @@ def _parse_boq_open_statement_document(
         is_salary = credit > 0 and any(
             re.search(pattern, raw_description, re.I) for pattern in _rule_patterns(known_map, "income_salary", [])
         )
-        if is_salary:
-            kind = "income"
-        elif credit > 0:
-            kind = "incoming_transfer" if upper.startswith("FROM:") else "income"
+        merchant = _boq_merchant(raw_description)
+        if not is_salary and upper.startswith(("FROM:", "TO:")):
+            kind = "unknown"
+            category = _pending_boq_transfer(merchant)
         else:
-            kind = "outgoing_transfer" if upper.startswith("TO:") else "expense"
-        category = infer_category(_boq_merchant(raw_description), max(debit, credit), raw_description, known_map, kind)
+            kind = "income" if credit > 0 else "expense"
+            category = infer_category(merchant, max(debit, credit), raw_description, known_map, kind)
         if is_salary:
             category.update(category="Income", subcategory="Salary", category_source="local_rule", rule_id="income_salary", confidence=1.0, review_status="auto")
         elif "INTEREST" in upper and kind == "income":
@@ -1649,6 +1714,7 @@ def _edit_indices(rows, lookup, transaction_id, category, selected_expenses, gro
             raise ValueError("Cannot group an unknown merchant")
         affected = [i for i, row in enumerate(rows) if _group_key(row, "merchant") == _group_key(first, "merchant")
                     and (row["kind"] == first["kind"] or {first["kind"], row["kind"]} <= {"expense", "refund"})
+                    and (first["kind"] != "unknown" or (row["signed_amount"] > 0) == (first["signed_amount"] > 0))
                     and (row["review_status"] != "reviewed" or row == first)]
     else:
         affected = [lookup[transaction_id]]
@@ -1744,6 +1810,9 @@ def update_transaction_category(
                 for index in affected if group_ids is not None else [lookup[transaction_id]]:
                     config.setdefault("expense_rules", {})[_rule_key(rows[index], grouping)] = category
             after[categories_path] = (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode()
+        refreshed = _refresh_boq_history(history, statements)
+        # A manual edit can also invalidate the automatic label on its opposite leg.
+        changed = [i for i, row in enumerate(refreshed) if row["kind"] != rows[i]["kind"]]
         after[history_path] = history.to_csv(index=False).encode()
         with tempfile.NamedTemporaryFile(dir=output_path.parent, suffix=".tmp", delete=False) as handle:
             stage = Path(handle.name)
@@ -1755,10 +1824,13 @@ def update_transaction_category(
         result = dict(transaction_id=transaction_id, category=category, merchant=first["merchant"],
                       updated_count=len(affected), updated_transaction_ids=[rows[i]["transaction_id"] for i in affected],
                       apply_to_merchant=apply_to_merchant, apply_to_future=apply_to_future)
+        if changed:
+            result["transfer_updates"] = [
+                {key: refreshed[i][key] for key in ("transaction_id", *BOQ_LABEL_FIELDS)} for i in changed]
         _commit_category_edit(before, after)
         if undo is not None:
             token = os.urandom(24).hex()
-            undo.update(token=token, revision=_revision(after), before=before, rows=[rows[i] for i in affected])
+            undo.update(token=token, revision=_revision(after), before=before, rows=[rows[i] for i in dict.fromkeys(affected + changed)])
             result["undo_token"] = token
         return result
 
@@ -2426,6 +2498,7 @@ def _dashboard_records(df, reconciliation):
     data["account"] = transaction_accounts(data, statements)
 
     records = data.to_dict(orient="records")
+    _resolve_boq_transfers(records, statements)
     prior = defaultdict(set)
     for row in records:
         row.update(_review_metadata(row))
@@ -2936,6 +3009,8 @@ def run_import(args: argparse.Namespace, *, previous_portfolio=None) -> bool:
         history = pd.concat([history, new_frame], ignore_index=True)
 
     summaries = deduplicate_statement_summaries(reconciliation + new_summaries)
+    if not new_frame.empty:
+        _refresh_boq_history(history, summaries)
     save_import_bundle(
         history_path, reconciliation_path, import_log_path,
         history if not new_frame.empty or migrated or (new_summaries and not history_path.exists()) else None,
