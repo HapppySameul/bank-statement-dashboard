@@ -64,7 +64,7 @@ final class MonthlyReviewUITests: XCTestCase {
     @MainActor
     private func launchFirstRunSample() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-ManualFixture", "-WelcomeFixture"]
+        app.launchArguments = ["-ManualFixture", "-WelcomeFixture", "-ledger.displayCurrency", "AUD"]
         app.launchEnvironment["ManualFixtureID"] = UUID().uuidString
         app.launch()
         let sample = app.buttons["Try sample data"]
@@ -80,13 +80,18 @@ final class MonthlyReviewUITests: XCTestCase {
         let title = web.staticTexts["Bank Statement Dashboard"]
         XCTAssertTrue(title.waitForExistence(timeout: 20))
         // Start on headings, outside the search field, charts and horizontally scrollable tables.
-        let right = title.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        right.press(forDuration: 0.05, thenDragTo: right.withOffset(CGVector(dx: -120, dy: 0)))
+        let wealth = web.staticTexts["Estimated net worth · partial"]
         let accounts = web.staticTexts["Accounts & reconciliation"]
-        XCTAssertTrue(accounts.waitForExistence(timeout: 5))
-        let left = accounts.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
-        left.press(forDuration: 0.05, thenDragTo: left.withOffset(CGVector(dx: 120, dy: 0)))
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        func swipe(from heading: XCUIElement, to next: XCUIElement, tab: String, forward: Bool) {
+            let start = heading.coordinate(withNormalizedOffset: CGVector(dx: forward ? 0.9 : 0.1, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: forward ? -120 : 120, dy: 0)))
+            XCTAssertTrue(next.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons[tab].isSelected)
+        }
+        swipe(from: title, to: wealth, tab: "Wealth", forward: true)
+        swipe(from: wealth, to: accounts, tab: "Accounts", forward: true)
+        swipe(from: accounts, to: wealth, tab: "Wealth", forward: false)
+        swipe(from: wealth, to: title, tab: "Overview", forward: false)
     }
 
     @MainActor
@@ -219,7 +224,9 @@ final class MonthlyReviewUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Explore sample"].waitForExistence(timeout: 5))
         app.buttons["Data Input"].tap()
         XCTAssertTrue(app.buttons["Import folder"].exists)
-        XCTAssertTrue(app.buttons["Import Desktop Dashboard"].exists)
+        XCTAssertFalse(app.buttons["Import Desktop Dashboard"].exists)
+        XCTAssertTrue(app.buttons["Import brokerage statement"].exists)
+        XCTAssertTrue(app.buttons["Manage bank statements & backups"].exists)
         XCTAssertTrue(app.buttons["Import results"].exists)
         app.buttons["Import results"].tap()
         XCTAssertTrue(app.navigationBars["Import results"].waitForExistence(timeout: 5))
@@ -278,24 +285,28 @@ final class MonthlyReviewUITests: XCTestCase {
         guard app.staticTexts["Bank Statement Dashboard"].waitForExistence(timeout: 20) else {
             return XCTFail("The dashboard title did not appear.")
         }
-        for name in ["Overview", "Accounts", "Data Input", "Review", "Settings"] {
+        for name in ["Overview", "Wealth", "Accounts", "Data Input", "Review", "Settings"] {
             XCTAssertTrue(app.buttons[name].isHittable)
         }
         XCTAssertFalse(app.buttons["More"].exists)
         XCTAssertFalse(app.buttons["Review categories"].exists)
         app.buttons["Accounts"].tap()
-        // The dashboard exposes each holding as a drill-down button.
+        XCTAssertTrue(app.webViews.staticTexts["Accounts & reconciliation"].waitForExistence(timeout: 10))
+        app.buttons["Wealth"].tap()
+        // Wealth groups positions by listing. Individual names are on the detail sheet.
         let fund = app.webViews.buttons.matching(NSPredicate(
-            format: "label CONTAINS %@ AND label CONTAINS %@", "DEMO", "Sample index fund"
+            format: "label CONTAINS %@ AND label CONTAINS %@", "DEMO", "25 units"
         )).firstMatch
         guard fund.waitForExistence(timeout: 10) else {
-            return XCTFail("The holding symbol and display name were missing from the investment controls.")
+            return XCTFail("The holding symbol and quantity were missing from the investment controls.")
         }
+        XCTAssertTrue(fund.label.contains("2,575.00"))
         XCTAssertTrue(app.staticTexts["$4,140.00"].exists)
         fund.tap()
         let close = app.webViews.buttons["Close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Example broker"].exists)
+        XCTAssertTrue(app.webViews.staticTexts["Sample index fund"].exists)
+        XCTAssertTrue(app.webViews.staticTexts["Example broker · 2026-03-31"].exists)
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
 
@@ -308,7 +319,7 @@ final class MonthlyReviewUITests: XCTestCase {
         let history = app.buttons["Transactions"]
         XCTAssertTrue(history.exists)
         history.tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "3 matching transactions")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "3 matching transactions")).firstMatch.waitForExistence(timeout: 10))
         let controls = app.webViews.descendants(matching: .any)
         let review = controls.matching(NSPredicate(format: "label CONTAINS[c] %@", "Show review queue")).firstMatch
         XCTAssertTrue(review.waitForExistence(timeout: 10))
