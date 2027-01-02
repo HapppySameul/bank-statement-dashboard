@@ -62,10 +62,20 @@ final class MonthlyReviewUITests: XCTestCase {
     }
 
     @MainActor
-    func testDashboardSwipeReturn() {
+    private func launchFirstRunSample() -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchArguments = ["-ManualFixture", "-WelcomeFixture"]
+        app.launchEnvironment["ManualFixtureID"] = UUID().uuidString
         app.launch()
-        app.buttons["Explore sample"].tap()
+        let sample = app.buttons["Try sample data"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 10))
+        sample.tap()
+        return app
+    }
+
+    @MainActor
+    func testDashboardSwipeReturn() {
+        let app = launchFirstRunSample()
         let web = app.webViews.firstMatch
         let title = web.staticTexts["Bank Statement Dashboard"]
         XCTAssertTrue(title.waitForExistence(timeout: 20))
@@ -153,9 +163,7 @@ final class MonthlyReviewUITests: XCTestCase {
 
     @MainActor
     func testGroupedCategoryReviewAdvancesAndPersistsSample() throws {
-        let app = XCUIApplication()
-        app.launch()
-        app.buttons["Explore sample"].tap()
+        let app = launchFirstRunSample()
         let queue = app.buttons["Review"]
         XCTAssertTrue(queue.waitForExistence(timeout: 15))
         queue.tap()
@@ -189,12 +197,7 @@ final class MonthlyReviewUITests: XCTestCase {
 
     @MainActor
     func testSampleShowsReconciledMonthlyReview() {
-        let app = XCUIApplication()
-        app.launch()
-
-        let sample = app.buttons["Explore sample"]
-        XCTAssertTrue(sample.waitForExistence(timeout: 10))
-        sample.tap()
+        let app = launchFirstRunSample()
 
         XCTAssertTrue(app.staticTexts["Bank Statement Dashboard"].waitForExistence(timeout: 20))
         app.buttons["Settings"].tap()
@@ -213,7 +216,7 @@ final class MonthlyReviewUITests: XCTestCase {
 
         app.buttons["Done"].tap()
         app.buttons["Exit sample"].tap()
-        XCTAssertTrue(sample.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Explore sample"].waitForExistence(timeout: 5))
         app.buttons["Data Input"].tap()
         XCTAssertTrue(app.buttons["Import folder"].exists)
         XCTAssertTrue(app.buttons["Import Desktop Dashboard"].exists)
@@ -229,9 +232,7 @@ final class MonthlyReviewUITests: XCTestCase {
 
     @MainActor
     func testOverviewMonthPreviewAndNavigation() {
-        let app = XCUIApplication()
-        app.launch()
-        app.buttons["Explore sample"].tap()
+        let app = launchFirstRunSample()
         let web = app.webViews.firstMatch
         let hint = web.staticTexts["Tap or drag to preview. Double-tap a month for transactions."]
         XCTAssertTrue(hint.waitForExistence(timeout: 20))
@@ -272,9 +273,7 @@ final class MonthlyReviewUITests: XCTestCase {
 
     @MainActor
     func testSampleOpensInteractiveWebDashboard() throws {
-        let app = XCUIApplication()
-        app.launch()
-        app.buttons["Explore sample"].tap()
+        let app = launchFirstRunSample()
 
         guard app.staticTexts["Bank Statement Dashboard"].waitForExistence(timeout: 20) else {
             return XCTFail("The dashboard title did not appear.")
