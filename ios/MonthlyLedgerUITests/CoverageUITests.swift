@@ -1,6 +1,80 @@
 import XCTest
 
 final class CoverageUITests: XCTestCase {
+    @MainActor private func freshLedger() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ManualFixture", "-WelcomeFixture", "-ledger.displayCurrency", "AUD"]
+        app.launchEnvironment["ManualFixtureID"] = UUID().uuidString
+        app.launch()
+        return app
+    }
+
+    @MainActor func testWelcomeSkip() {
+        let app = freshLedger()
+        XCTAssertTrue(app.staticTexts["Welcome to Monthly Ledger"].waitForExistence(timeout: 6))
+        app.buttons["Import statements"].tap()
+        XCTAssertTrue(app.buttons["Import folder"].waitForExistence(timeout: 4))
+        app.buttons["Import PDFs"].tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 6))
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Skip"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.buttons["Skip"].tap()
+        XCTAssertTrue(app.buttons["Open Data Input"].waitForExistence(timeout: 4))
+        app.terminate()
+        app.launch()
+        XCTAssertFalse(app.buttons["Skip"].exists)
+        app.buttons["Import statements"].tap()
+        XCTAssertTrue(app.buttons["Import PDFs"].waitForExistence(timeout: 4))
+        app.buttons["Import folder"].tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Settings"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.buttons["Settings"].tap()
+        app.buttons["Welcome guide"].tap()
+        app.buttons["Try sample data"].tap()
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 12))
+        app.buttons["Settings"].tap()
+        app.buttons["Exit sample"].tap()
+        XCTAssertTrue(app.buttons["Open Data Input"].waitForExistence(timeout: 6))
+    }
+
+    @MainActor func testWelcomeExistingLedger() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-ManualFixture", "-WelcomeFixture", "-PortableSeed"]
+        app.launchEnvironment["ManualFixtureID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Skip"].exists)
+        app.buttons["Settings"].tap()
+        app.buttons["Welcome guide"].tap()
+        app.buttons["Skip"].tap()
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 12))
+    }
+
+    @MainActor func testWelcomeImport() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-CleanupFixture", "-WelcomeFixture", "-ledger.displayCurrency", "AUD"]
+        app.launchEnvironment["ManualFixtureID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Identical PDF already imported."].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.staticTexts["import.count.Accounts"].label, "1")
+        XCTAssertEqual(app.staticTexts["import.count.Statements"].label, "1")
+        XCTAssertEqual(app.staticTexts["import.count.Transactions"].label, "3")
+        app.buttons["View Overview"].tap()
+        let balance = app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label CONTAINS '1,565.00' AND label CONTAINS 'BOQ'")).firstMatch
+        XCTAssertTrue(balance.waitForExistence(timeout: 12))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(balance.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["Skip"].exists)
+    }
+
     @MainActor func testOrangeEverydayImport() {
         checkImport("-OrangeEverydayFixture")
     }
@@ -20,13 +94,16 @@ final class CoverageUITests: XCTestCase {
 
     @MainActor func testUncertainImport() {
         let app = XCUIApplication()
-        app.launchArguments = ["-CleanupFixture", "-AmbiguousFixture"]
+        app.launchArguments = ["-CleanupFixture", "-AmbiguousFixture", "-WelcomeFixture"]
         app.launch()
         let message = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "signed amount and balance per row on page 2")).firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 25))
         app.buttons["Retry"].firstMatch.tap()
         XCTAssertTrue(message.waitForExistence(timeout: 10))
         XCTAssertEqual(app.staticTexts["import.count.Imported"].label, "0")
+        XCTAssertFalse(app.buttons["View Overview"].exists)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Skip"].waitForExistence(timeout: 5))
     }
 
     @MainActor func testScannedImport() {

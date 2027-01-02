@@ -3,6 +3,7 @@ import PDFKit
 
 struct ImportReportScreen: View {
     @ObservedObject var store: LedgerStore
+    let openOverview: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var checking: LedgerStore.ImportOutcome?
     @State private var unlocking: LedgerStore.ImportOutcome?
@@ -34,6 +35,20 @@ struct ImportReportScreen: View {
                 } footer: {
                     if rows.contains(where: { $0.job?.queued != nil }) {
                         Text("PDFs awaiting review stay in the protected inbox on this device until imported or removed.")
+                    }
+                }
+                if !store.isImporting, rows.contains(where: { $0.status == .imported }) {
+                    Section("On-device ledger totals") {
+                        let ledger = store.ledger
+                        HStack {
+                            count("Accounts", ledger.accountCount + Set(ledger.brokerageStatements.map(\.accountID)).count)
+                            count("Statements", ledger.statements.count + ledger.brokerageStatements.count)
+                            count("Transactions", ledger.statements.reduce(0) { $0 + $1.transactions.count })
+                        }
+                        Button("View Overview") {
+                            openOverview()
+                            dismiss()
+                        }
                     }
                 }
                 Section {

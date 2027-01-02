@@ -73,7 +73,37 @@ struct DashboardScreen: View {
     @StateObject private var advice = ReviewAdviceStore()
     @State private var sampleEdits = DashboardEdits()
 
+    @State private var showingGuide: Bool
+    @State private var choosingStatements = false
+
+    private static let guideKey: String = {
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-WelcomeFixture") {
+            return "ledger.guide." + (ProcessInfo.processInfo.environment["ManualFixtureID"] ?? UUID().uuidString)
+        }
+        #endif
+        return "ledger.guide.completed"
+    }()
+
+    private static func needsGuide(_ store: LedgerStore) -> Bool {
+        #if targetEnvironment(simulator)
+        // Older synthetic journeys start on the post-skip dashboard.
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains(where: { $0.hasSuffix("Fixture") }) && !arguments.contains("-WelcomeFixture") {
+            return false
+        }
+        #endif
+        return !UserDefaults.standard.bool(forKey: guideKey) && store.archive.isEmpty &&
+            store.storageError == nil && store.dashboardStorageError == nil
+    }
+
+    private func finishGuide() {
+        UserDefaults.standard.set(true, forKey: Self.guideKey)
+        showingGuide = false
+    }
+
     init(store: LedgerStore) {
+        _showingGuide = State(initialValue: Self.needsGuide(store))
         self.store = store
         _source = State(initialValue: store.dashboard.desktop != nil && !store.hasStatements ? .desktop : .device)
     }
@@ -105,9 +135,66 @@ struct DashboardScreen: View {
         }
     }
 
+    private var importButton: some View {
+        Button("Import statements") { choosingStatements = true }
+            .buttonStyle(.borderedProminent)
+            .disabled(store.isImporting || store.storageError != nil)
+            .confirmationDialog("Import statements", isPresented: $choosingStatements) {
+                Button("Import PDFs") { isPickingFiles = true }
+                Button("Import folder") { isPickingFolder = true }
+                Button("Cancel", role: .cancel) {}
+            }
+    }
+
+    private var guide: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                Image(systemName: "chart.bar.xaxis")
+                    .font(.system(size: 48)).foregroundStyle(.tint).accessibilityHidden(true)
+                Text("Welcome to Monthly Ledger")
+                    .font(.largeTitle.bold()).multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 18) {
+                    Label("Import statement PDFs or a folder from Files.", systemImage: "doc.badge.plus")
+                    Label("Monthly Ledger automatically organises transactions by account and category.", systemImage: "tray.full")
+                    Label("See your income, spending and balances in Overview.", systemImage: "chart.pie")
+                }
+                .labelStyle(.titleAndIcon)
+                .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 12) {
+                    importButton
+                    Button("Try sample data") {
+                        if store.sample == nil { store.showSample() }
+                        guard store.sample != nil else { return }
+                        source = .device
+                        finishGuide()
+                        select(.overview)
+                    }
+                    .buttonStyle(.bordered)
+                    Button {
+                        finishGuide()
+                        select(.overview)
+                    } label: {
+                        Text("Skip").frame(minWidth: 64, minHeight: 44).contentShape(Rectangle())
+                    }
+                }
+                .controlSize(.large)
+                .disabled(store.isImporting)
+            }
+            .frame(maxWidth: 440)
+            .padding(28)
+            .frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(.center)
+        .tint(Color(red: 0.08, green: 0.38, blue: 0.29))
+    }
+
     private var settings: some View {
         List {
             Section("Dashboard") {
+                Button { showingGuide = true } label: {
+                    Label("Welcome guide", systemImage: "book")
+                }
                 if store.dashboard.desktop != nil {
                     Picker("Report source", selection: $source) {
                         ForEach(Source.allCases) { source in Text(source.rawValue).tag(source) }
@@ -269,8 +356,8 @@ struct DashboardScreen: View {
                         .font(.title.bold())
                         .accessibilityAddTraits(.isHeader)
                     Text("Import statements or add a holding to get started.")
+                    importButton
                     Button("Open Data Input") { panel = .statements }
-                        .buttonStyle(.borderedProminent)
                     Button("Explore sample") { store.showSample() }
                 }
                 .multilineTextAlignment(.center)
@@ -343,43 +430,52 @@ struct DashboardScreen: View {
         }
     }
 
+    private var workspace: some View {
+        VStack(spacing: 0) {
+            if let error = store.storageError ?? store.dashboardStorageError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .padding()
+            }
+            ZStack {
+                if panel == nil || reportKey != .empty {
+                    dashboard
+                        .opacity(panel == nil ? 1 : 0)
+                        .accessibilityHidden(panel != nil)
+                        .allowsHitTesting(panel == nil)
+                }
+                if panel == .review {
+                    reviewRoot
+                        .transition(panelTransition)
+                } else if let panel {
+                    VStack(spacing: 0) {
+                        Text(panel == .settings ? "Settings" : "Data Input")
+                            .font(.largeTitle.bold())
+                            .accessibilityAddTraits(.isHeader)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20).padding(.top, 12)
+                        switch panel {
+                        case .settings: settings
+                        case .statements: statements
+                        case .review: EmptyView()
+                        }
+                    }
+                    .background(Color(uiColor: .systemGroupedBackground))
+                    .transition(panelTransition)
+                }
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.42), value: panel)
+            navigation.disabled(savingReview)
+        }
+    }
+
     var body: some View {
         Group {
-            VStack(spacing: 0) {
-                if let error = store.storageError ?? store.dashboardStorageError {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .padding()
-                }
-                ZStack {
-                    if panel == nil || reportKey != .empty {
-                        dashboard
-                            .opacity(panel == nil ? 1 : 0)
-                            .accessibilityHidden(panel != nil)
-                            .allowsHitTesting(panel == nil)
-                    }
-                    if panel == .review {
-                        reviewRoot
-                            .transition(panelTransition)
-                    } else if let panel {
-                        VStack(spacing: 0) {
-                            Text(panel == .settings ? "Settings" : "Data Input")
-                                .font(.largeTitle.bold())
-                                .accessibilityAddTraits(.isHeader)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 20).padding(.top, 12)
-                            switch panel {
-                            case .settings: settings
-                            case .statements: statements
-                            case .review: EmptyView()
-                            }
-                        }
-                        .background(Color(uiColor: .systemGroupedBackground))
-                        .transition(panelTransition)
-                    }
-                }
-                .animation(reduceMotion ? nil : .smooth(duration: 0.42), value: panel)
-                navigation.disabled(savingReview)
+            Group {
+                if showingGuide { guide } else { workspace }
+            }
+            .onChange(of: store.importResults.filter { $0.status == .imported }.map(\.id)) { previous, current in
+                if showingGuide && !Set(current).isSubset(of: previous) { finishGuide() }
             }
             .sheet(isPresented: $recovery) { BankRecovery(store: store) }
             .sheet(isPresented: $showingCurrency) {
@@ -457,7 +553,14 @@ struct DashboardScreen: View {
                 case .failure(let error): store.reportPickerFailure(error)
                 }
             }
-            .sheet(isPresented: $store.presentingResults) { ImportReportScreen(store: store) }
+            .sheet(isPresented: $store.presentingResults) {
+                ImportReportScreen(store: store) {
+                    finishGuide()
+                    store.hideSample()
+                    source = .device
+                    select(.overview)
+                }
+            }
             .sheet(isPresented: $managingPasswords) { SavedPasswordsScreen() }
             .task { await store.drainInbox() }
             .onChange(of: scenePhase) { _, phase in

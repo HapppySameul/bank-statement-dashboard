@@ -217,6 +217,7 @@ final class LedgerStore: ObservableObject {
     func hideSample() { sample = nil }
 
     func reportPickerFailure(_ error: Error) {
+        if !isImporting { importResults.removeAll { !$0.needsAttention } }
         importResults.append(.init(file: "Files", message: ImportError.fileAccess.localizedDescription))
         presentingResults = true
     }
@@ -243,13 +244,13 @@ final class LedgerStore: ObservableObject {
     }
 
     #if targetEnvironment(simulator)
-    static let manualFixture: URL? = {
-        guard ProcessInfo.processInfo.arguments.contains("-ManualFixture") else { return nil }
+    private static func fixtureDirectory(_ flag: String) -> URL? {
+        guard ProcessInfo.processInfo.arguments.contains(flag) else { return nil }
         let id = UUID(uuidString: ProcessInfo.processInfo.environment["ManualFixtureID"] ?? "") ?? UUID()
         return FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
-    }()
-    private static let cleanupFixture = ProcessInfo.processInfo.arguments.contains("-CleanupFixture")
-        ? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true) : nil
+    }
+    static let manualFixture = fixtureDirectory("-ManualFixture")
+    private static let cleanupFixture = fixtureDirectory("-CleanupFixture")
     private var denyRemoval = true
     #endif
 
