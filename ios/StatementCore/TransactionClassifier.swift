@@ -265,7 +265,8 @@ struct TransactionClassifier {
             if credit && has("salary", "payroll", "wages", "pay run", "payrun") {
                 return Classification("income", "Income", "Salary")
             }
-            if has("interest paid", "credit interest", "debit interest", "interest earned", "interest charged", "bonus interest", "interest payment") || text == " interest " {
+            if has("interest paid", "credit interest", "debit interest", "interest earned", "interest charged", "bonus interest", "interest payment") || text == " interest "
+                || (credit && text == " base interest ") {
                 return Classification(credit ? "income" : "expense", credit ? "Income" : "Government & Fees", "Interest")
             }
             if credit && has("dividend", "distribution payment") {
@@ -313,7 +314,7 @@ struct TransactionClassifier {
 extension TransactionClassifier {
     /// Both legs must have transfer evidence. Equal amounts on their own are
     /// common for unrelated purchases and deposits, especially on payday.
-    static func pairedTransfers(in ledger: Ledger) -> Set<String> {
+    static func pairedTransfers(in ledger: Ledger, library: MerchantLibrary? = nil) -> Set<String> {
         struct Reference: Hashable {
             let day: String
             let amount: UInt64
@@ -323,16 +324,38 @@ extension TransactionClassifier {
             let id: String
             let account: String
             let isCredit: Bool
+            let row: Transaction
         }
         guard ledger.accountCount > 1 else { return [] }
         // A word boundary also matches inside "123456-A". Never pair on a
         // prefix or choose between competing reference and trace fields.
         guard let label = try? NSRegularExpression(pattern: #"\b(?:ref(?:erence)?|trace)\b"#),
               let token = try? NSRegularExpression(pattern: #"^\s*[#:-]?\s*([a-z0-9]{6,})[.,;:]?(?=\s|$)"#) else { return [] }
+        // BOQ's To:/From: rows identify the opposite account without a trace.
+        // Match both full identities using the importer, never the display suffix.
+        struct Movement: Hashable {
+            let day: String
+            let amount: UInt64
+            let sender: String
+            let recipient: String
+        }
+        var movements = [Movement: [Leg]]()
         var groups = [Reference: [Leg]]()
         for statement in ledger.statements {
             for (index, row) in statement.transactions.enumerated() {
                 let raw = row.description.lowercased()
+                let credit = row.cents > 0
+                if row.cents != 0, raw.hasPrefix(credit ? "from:" : "to:"),
+                   raw.range(of: #"\A(?:to|from): +(?:everyday account|future saver) +[0-9]{9}\z"#, options: .regularExpression) != nil,
+                   TransactionClassifier(row).decision.source == "possible_transfer" {
+                    let other = PDFStatementLayout.identity("BOQ", String(raw.suffix(9))).id
+                    let key = Movement(day: row.date, amount: row.cents.magnitude,
+                                       sender: credit ? other : statement.accountID,
+                                       recipient: credit ? statement.accountID : other)
+                    movements[key, default: []].append(Leg(id: "\(statement.id)/\(index)",
+                                                            account: statement.accountID, isCredit: credit, row: row))
+                    continue
+                }
                 guard raw.contains("transfer") || raw.contains("osko") || raw.contains("payid"),
                       TransactionClassifier(row).decision.source == "possible_transfer" else { continue }
                 let labels = label.matches(in: raw, range: NSRange(raw.startIndex..., in: raw))
@@ -344,12 +367,16 @@ extension TransactionClassifier {
                 guard !ref.hasPrefix("ref"), !ref.hasPrefix("trace") else { continue }
                 let key = Reference(day: row.date, amount: row.cents.magnitude, reference: String(ref))
                 groups[key, default: []].append(Leg(id: "\(statement.id)/\(index)", account: statement.accountID,
-                                                    isCredit: row.cents > 0))
+                                                    isCredit: credit, row: row))
             }
         }
         var paired = Set<String>()
-        for legs in groups.values where legs.count == 2 {
+        for legs in Array(groups.values) + Array(movements.values) where legs.count == 2 {
             guard legs[0].account != legs[1].account, legs[0].isCredit != legs[1].isCredit else { continue }
+            // Count competing legs before applying a saved salary rule.
+            if let library, legs.contains(where: {
+                TransactionClassifier($0.row, library: library).decision.source != "possible_transfer"
+            }) { continue }
             paired.formUnion(legs.map(\.id))
         }
         return paired

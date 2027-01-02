@@ -82,7 +82,7 @@ struct DashboardPayload: Codable, Sendable {
 
     static func local(_ ledger: Ledger, sample: Bool = false, library: MerchantLibrary? = nil, displayRates: DisplayRates? = nil) throws -> Self {
         let snapshots = Dictionary(grouping: ledger.cashSnapshots, by: \.id)
-        let paired = TransactionClassifier.pairedTransfers(in: ledger)
+        let paired = TransactionClassifier.pairedTransfers(in: ledger, library: library)
         let rows = ledger.statements.flatMap { statement in
             let prefix = ledger.editPrefix(for: statement)
             let earlier = (snapshots[statement.accountID] ?? []).filter {

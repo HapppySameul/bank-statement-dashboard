@@ -185,9 +185,26 @@ struct MerchantSession {
 
     static func known(_ label: String) -> Bool { byName[label.lowercased()] != nil }
 
+    // Only for the opt-in preview. Preserve original grouping and saved rule keys.
+    private static func researchName(_ item: CategoryReview.Item) -> String? {
+        tradingName(item.merchant) ?? terminalName(item)
+    }
+
+    fileprivate static func terminalName(_ item: CategoryReview.Item) -> String? {
+        let prefix = "EFTPOS VISA AUD "
+        guard item.description.hasPrefix(prefix),
+              item.description == prefix + item.merchant + " AU",
+              let terminal = item.merchant.range(of: #" [0-9]{6}[A-Za-z]{3,16}\z"#, options: .regularExpression),
+              let name = tradingName(String(item.merchant[..<terminal.lowerBound])),
+              !known(name) else { return nil }
+        let suffix = item.merchant[terminal].dropFirst(7).lowercased()
+        guard !sensitiveWords.contains(suffix), CategoryReview.Item.safeNarrative(suffix) else { return nil }
+        return name
+    }
+
     static func publicBrand(_ group: CategoryReview.Group) -> String? {
-        guard !group.first.key.isEmpty, let name = tradingName(group.first.merchant),
-              group.items.allSatisfy({ tradingName($0.merchant)?.lowercased() == name.lowercased() }) else { return nil }
+        guard !group.first.key.isEmpty, let name = researchName(group.first),
+              group.items.allSatisfy({ researchName($0)?.lowercased() == name.lowercased() }) else { return nil }
         return name
     }
 
@@ -441,6 +458,7 @@ extension MerchantBatch {
 
 extension CategoryReview.Item {
     var exactBusiness: Bool {
+        if MerchantSession.terminalName(self) != nil { return true }
         guard let cleaned = TransactionClassifier.previousRuleKey(MerchantEvidence.extractCode(from: description).name) else { return false }
         let expected = TransactionClassifier.normalise(merchant)
         if cleaned == expected { return true }
@@ -453,7 +471,10 @@ extension CategoryReview.Item {
         guard isExpense, !protected.contains(category), !protected.contains(suggestion ?? ""),
               !["dashboard_manual", "imported_override", "merchant_rule", "paired_transfer", "possible_transfer", "ambiguous"].contains(source)
         else { return false }
-        let text = TransactionClassifier.normalise(description)
+        return Self.safeNarrative(TransactionClassifier.normalise(description))
+    }
+
+    static func safeNarrative(_ text: String) -> Bool {
         guard !["转账","轉帳","退款","送金","振込","송금","ギフト","礼品卡","禮品卡"].contains(where: text.contains) else { return false }
         let tokens = Set(text.split(separator: " "))
         return tokens.isDisjoint(with: ["transfer","payid","osko","refund","chargeback","reversal","atm","cash",

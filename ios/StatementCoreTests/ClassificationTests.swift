@@ -211,3 +211,66 @@ final class ClassificationTests: XCTestCase {
         XCTAssertEqual(edits.applying(to: row)["confidence"] as? Int, 0)
     }
 }
+
+extension ClassificationTests {
+    func testReciprocalBOQAccountsAndBaseInterest() throws {
+        var ledger = Ledger()
+        let a = PDFStatementLayout.identity("BOQ", "111111111").id
+        let b = PDFStatementLayout.identity("BOQ", "222222222").id
+        let out = "To: Everyday Account 222222222", incoming = "From: Future Saver 111111111"
+        _ = try ledger.add(statement([(out,-10),(out,-20),(out,-20),(out,-30),(out,-40),
+                                      ("To: Transfer ref 222222222", -50), ("To: Transfer ref 123456789", -60),
+                                      ("Base Interest", 15), ("Base Interest adjustment", 16)], account: a))
+        _ = try ledger.add(statement([(incoming,10),(incoming,20),("From: Future Saver 333331111",30),
+                                      ("From: Future Saver 111111111 ref 123456",40),
+                                      ("From: Transfer trace 111111111",50), ("From: Transfer ref 123456789",60)], account: b))
+        let payload = try DashboardPayload.local(ledger)
+        let review = try CategoryReview(payload, edits: DashboardEdits())
+        XCTAssertEqual(review.items.filter { $0.source == "paired_transfer" }.map(\.amount).sorted(), [-0.60,-0.10,0.10,0.60])
+        XCTAssertEqual(review.items.filter { $0.kind == "income" }.map(\.amount), [0.15])
+        XCTAssertEqual(MerchantSession(review, automatic: true).pendingCount, 10)
+    }
+
+    func testSalaryRuleCannotResolveCompetingTransferLegs() throws {
+        let rules = #"{"version":2,"rule_patterns":{"income_salary":["\\bExample Employer\\b"]}}"#
+        let library = try MerchantLibrary.read(Data(rules.utf8))
+        var ledger = Ledger()
+        _ = try ledger.add(statement([("Transfer ref 123456",-10),("Transfer ref 234567",-20)]))
+        _ = try ledger.add(statement([("OSKO ref 123456",10), ("OSKO Example Employer ref 123456",10),
+                                      ("OSKO Example Employer ref 234567",20)], account: "B"))
+        let payload = try DashboardPayload.local(ledger, library: library)
+        let review = try CategoryReview(payload, edits: DashboardEdits())
+        XCTAssertEqual(review.items.filter { $0.kind == "income" }.count, 2)
+        XCTAssertEqual(review.items.filter { $0.kind == "unknown" }.count, 3)
+    }
+
+    func testTerminalJoinedToLocationNeedsPublicLabelConsent() throws {
+        var ledger = Ledger()
+        let names = ["EFTPOS VISA AUD Silverfern Cinema 123456Sydney AU",
+                     "EFTPOS VISA AUD Jane Citizen 123456SYDNEY AU",
+                     "EFTPOS VISA AUD Jane Cinema 1234567SYDNEY AU",
+                     "EFTPOS VISA AUD Jane Cinema 123456SYDNEY REF AU",
+                     "EFTPOS VISA AUD North Cinema 123456TRANSFER AU",
+                     "EFTPOS VISA AUD East Cinema 123456PRIVATE AU",
+                     "EFTPOS VISA AUD West Cinema 123456VOUCHER AU",
+                     "Other Cinema 123456SYDNEY AU"]
+        _ = try ledger.add(statement(names.map { ($0, -10) }))
+        let review = try CategoryReview(DashboardPayload.local(ledger), edits: DashboardEdits())
+        let session = MerchantSession(review, automatic: true)
+        var run = AutomaticReview(session, cache: MerchantAdvice())
+        XCTAssertEqual(run.labels.map(\.name), ["Silverfern Cinema"])
+        XCTAssertEqual(session.excluded.count, 7)
+        XCTAssertEqual(run.payments, 0)
+        var accepted = run
+        let business = try XCTUnwrap(run.labels.first)
+        let prompt = try run.request.compactPrompt()
+        XCTAssertFalse(prompt.contains("123456Sydney"))
+        XCTAssertFalse(prompt.contains("Jane"))
+        _ = try accepted.receive("""
+        {"version":2,"batch":"\(run.request.batch)","results":[["\(MerchantBatch.short(business.id))","Entertainment",90,false,"Cinema tickets","https://silverfern.com/movies"]]}
+        """)
+        XCTAssertEqual(accepted.payments, 1)
+        run.exclude(Set(run.labels.map(\.id)))
+        XCTAssertTrue(run.request.businesses.isEmpty)
+    }
+}
