@@ -24,7 +24,7 @@ struct PortableRecovery: View {
     @State private var filename = "MonthlyLedger-" + UUID().uuidString.prefix(8) + ".mlbackup"
 
     private var omissions: String {
-        "Excludes PDFs, passwords, desktop and legacy portfolio snapshots, review sessions, display settings and cached display rates. Currency conversions can differ."
+        "Excludes original files, PDF passwords, desktop and legacy portfolio snapshots, review sessions, display settings and cached display rates. Currency conversions can differ."
     }
 
     var body: some View {
@@ -138,7 +138,11 @@ struct PortableRecovery: View {
         }
         Section {
             Text(omissions).font(.footnote)
-            if !store.archive.isEmpty { Text(RecoveryFailure.conflict.localizedDescription) }
+            if store.archive.isEmpty {
+                Text("Restore requires an empty installation. Existing records cannot be overwritten.")
+            } else {
+                Text(RecoveryFailure.conflict.localizedDescription)
+            }
             Button("Confirm restore") {
                 do {
                     try store.restorePortable(backup)

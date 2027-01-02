@@ -69,6 +69,13 @@ final class PortableRecoveryUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["1 bank account · 3 transactions"].waitForExistence(timeout: 8))
             XCTAssertTrue(app.staticTexts["1 brokerage close · 1 position"].exists)
             XCTAssertTrue(app.staticTexts["1 manual holding"].exists)
+            let restriction = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'requires an empty installation'")).firstMatch
+            XCTAssertTrue(restriction.exists)
+            let exclusions = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Excludes original files'")).firstMatch
+            XCTAssertTrue(exclusions.exists)
+            for detail in ["PDF passwords", "desktop and legacy portfolio snapshots", "review sessions", "cached display rates"] {
+                XCTAssertTrue(exclusions.label.contains(detail))
+            }
         }
         preview(tryWrong: true)
         app.staticTexts["1 bank account · 3 transactions"].tap()
