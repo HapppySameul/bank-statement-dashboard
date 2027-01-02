@@ -8,8 +8,26 @@ from pathlib import Path
 import pandas as pd
 
 from bank_statement_dashboard import build_dashboard
-from statement_fixtures import write_boq_statement
+from statement_fixtures import write_boq_statement, write_sample_ing_statement, write_unrelated_pdf
 
+
+
+def welcome(root):
+    ledger = root / "ledger"
+    ledger.mkdir()
+    pdf = write_sample_ing_statement(root / "ING.pdf")
+    invalid = write_unrelated_pdf(root / "invoice.pdf")
+    for mode in ("welcome", "relaunch"):
+        with subprocess.Popen([sys.executable, "-u", "src/dashboard_server.py", "--directory", str(ledger),
+                               "--port", "0"], stdout=subprocess.PIPE, text=True) as server:
+            try:
+                url = next(line.split()[-1] for line in server.stdout if line.startswith("Dashboard available at "))
+                subprocess.run(["node", Path(__file__).with_name("web_welcome.cjs"), url, str(pdf), mode, str(invalid)], check=True)
+            finally:
+                server.terminate()
+        if mode == "welcome":
+            assert not (ledger / "bank_transactions.csv").exists()
+            assert not (ledger / "statement_reconciliation.json").exists()
 
 
 def main(root):
@@ -47,4 +65,5 @@ def main(root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
+        welcome(Path(directory))
         main(Path(directory))

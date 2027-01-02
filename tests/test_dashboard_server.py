@@ -153,3 +153,28 @@ def test_local_import_is_scoped_and_duplicate_safe(tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_editor_welcome_uses_saved_state_and_protects_preference(tmp_path):
+    with make_server(tmp_path, 0) as httpd:
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = httpd.server_port
+            def welcome():
+                return json.loads(request(port, "GET", "/api/editor")[1]).get("welcome", False)
+
+            assert welcome()
+            lots = tmp_path / "manual_holdings.json"
+            lots.write_text("[]")
+            assert not welcome()
+            lots.unlink()
+            headers = {"Origin": "https://outside.invalid", "X-Ledger-Guide": "dismiss"}
+            assert request(port, "POST", "/api/dismiss-welcome", headers=headers)[0].status == 403
+            assert welcome()
+            headers["Origin"] = f"http://127.0.0.1:{port}"
+            for _ in range(2):
+                assert request(port, "POST", "/api/dismiss-welcome", headers=headers)[0].status == 200
+                assert not welcome()
+        finally:
+            httpd.shutdown()

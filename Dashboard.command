@@ -210,10 +210,7 @@ publish() {
 
 # Serve the dashboard on localhost so category edits save back to data/.
 edit() {
-    if [ ! -f "$DATA/index.html" ]; then
-        echo "data/index.html not found. Run the dashboard update first." >&2
-        return 1
-    fi
+    mkdir -p "$DATA" || return 1
     # Ask the OS for a free local port so an old dashboard process cannot block
     # a new launch. The server is still bound to localhost only.
     PORT=$("$PYTHON" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()' 2>/dev/null)

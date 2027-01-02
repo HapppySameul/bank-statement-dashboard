@@ -19,10 +19,30 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from bank_statement_dashboard import (
-    DASHBOARD_SECURITY_HEADERS, _previous_net_worth, ledger_lock, recover_category_edit, render_editor,
+    DASHBOARD_SECURITY_HEADERS, _render_dashboard, _previous_net_worth, ledger_lock, recover_category_edit, render_editor,
     run_import, update_transaction_category,
     check_investment_snapshot, investment_snapshots, load_import_log, save_import_log,
 )
+
+
+def sample_dashboard() -> str:
+    """Render fictional records in memory, without reading the local ledger."""
+    import pandas as pd
+
+    period = dict(account_id="demo", statement_start="2026-03-01", statement_end="2026-03-31")
+    rows = [("03", "Salary", 750, "Income"), ("05", "Corner Market", -85, "Groceries"),
+            ("12", "Train pass", -100, "Transport")]
+    frame = pd.DataFrame([
+        dict(**period, transaction_id="demo-" + day, merchant=name, raw_description=name,
+             date="2026-03-" + day, debit=max(-amount, 0), credit=max(amount, 0),
+             amount=abs(amount), signed_amount=amount, category=category,
+             kind="income" if amount > 0 else "expense", review_status="reviewed")
+        for day, name, amount, category in rows
+    ])
+    statement = dict(**period, account_label="Sample bank", account_currency="AUD", reconciled=True,
+                     opening_balance=1000, closing_balance=1565, transaction_count=3,
+                     computed_credits=750, computed_debits=185, balance_difference=0)
+    return _render_dashboard(frame, None, [statement], None)
 
 
 class DashboardRequestHandler(SimpleHTTPRequestHandler):
@@ -79,9 +99,16 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
             self.wfile.write(body)
             return
         if urlsplit(self.path).path == "/api/editor":
-            self._send_json(200, {"ok": True})
+            state = {"ok": True}
+            root = self.history_path.parent
+            if not any((root / name).exists() for name in (
+                ".welcome-dismissed", "bank_transactions.csv", "statement_reconciliation.json",
+                "statement_import_log.json", "merchant_categories.json", "manual_holdings.json"
+            )):
+                state["welcome"] = True
+            self._send_json(200, state)
             return
-        if urlsplit(self.path).path not in {"/", "/index.html"}:
+        if urlsplit(self.path).path not in {"/", "/index.html", "/sample"}:
             self.send_error(404)
             return
         self._serve_editor(head=False)
@@ -89,7 +116,7 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
     def do_HEAD(self) -> None:
         if not self._host_is_allowed():
             return
-        if urlsplit(self.path).path not in {"/", "/index.html"}:
+        if urlsplit(self.path).path not in {"/", "/index.html", "/sample"}:
             self.send_error(404)
             return
         self._serve_editor(head=True)
@@ -97,7 +124,10 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
     def _serve_editor(self, head: bool) -> None:
         try:
             with self.update_lock:
-                body = render_editor(self.history_path, self.reconciliation_path, self.output_path).encode("utf-8")
+                if urlsplit(self.path).path == "/sample":
+                    body = sample_dashboard().encode("utf-8")
+                else:
+                    body = render_editor(self.history_path, self.reconciliation_path, self.output_path).encode("utf-8")
         except (OSError, ValueError, KeyError, TypeError):
             self.send_error(503, "Cannot load the ledger. Check the local data and retry.")
             return
@@ -267,6 +297,20 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
         if not self._host_is_allowed():
             return
         endpoint = urlsplit(self.path).path
+        if endpoint == "/api/dismiss-welcome":
+            if (not self._is_same_origin_request() or not self.headers.get("Origin")
+                    or self.headers.get("X-Ledger-Guide") != "dismiss"):
+                self._send_json(403, {"ok": False})
+                return
+            try:
+                (self.history_path.parent / ".welcome-dismissed").touch(mode=0o600, exist_ok=False)
+            except FileExistsError:
+                pass
+            except OSError:
+                self._send_json(500, {"ok": False})
+                return
+            self._send_json(200, {"ok": True})
+            return
         if endpoint == "/api/manual-lots":
             self._manual_lots()
             return

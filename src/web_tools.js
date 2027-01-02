@@ -1,4 +1,5 @@
 // Embedded only in Python-generated reports. Static snapshots never opt into writes.
+const samplePage=location.pathname==='/sample';
 const picker=byId('currencySwitch'), rates=displayTable.rates;
 picker.hidden=false;
 picker.innerHTML='<select aria-label="Display currency" id="fxCode"></select>';
@@ -15,19 +16,28 @@ byId('rateDate').textContent=displayTable.date ?
 function chooseCurrency(code) {
   setLedgerCurrency(code,BigInt(rates[code]),BigInt(rates.AUD));
   fx.value=settingsCurrency.value=code;
-  try { localStorage.setItem('displayCurrency',code); } catch {}
+  if (!samplePage) { try { localStorage.setItem('displayCurrency',code); } catch {} }
 }
 try {
-  const saved=localStorage.getItem('displayCurrency');
+  const saved=samplePage ? null : localStorage.getItem('displayCurrency');
   if (Object.hasOwn(rates,saved)) chooseCurrency(saved);
 } catch {}
 const rules=['applyMerchantRule','applyFutureRule'].map(byId);
 rules.forEach(input=>input.parentElement.style.display='none');
-if (location.protocol==='http:' && ['localhost','127.0.0.1'].includes(location.hostname)) {
+const localEditor=location.protocol==='http:' && ['localhost','127.0.0.1'].includes(location.hostname);
+if (localEditor && samplePage) {
+  const exit=document.querySelector('.status');
+  exit.outerHTML='<button id="exitSample">Exit sample</button>';
+  byId('exitSample').onclick=()=>location.replace('/index.html');
+  document.querySelector('#overview h1').textContent='Sample ledger · fictional data';
+} else if (localEditor) {
   fetch('/api/editor',{cache:'no-store',redirect:'error'}).then(async response=>{
-    if (!response.ok || !(await response.json()).ok) return;
+    if (!response.ok) return;
+    const editor=await response.json();
+    if (!editor.ok) return;
     webEditor=true;
     enableIntake();
+    enableWelcome(editor.welcome);
     byId('editMode').textContent='Local editor · all accounts';
     rules.forEach(input=>input.parentElement.style.display='');
     rules[0].nextSibling.textContent=' Also update matching unreviewed transactions across accounts';
@@ -241,6 +251,54 @@ function enableHoldings(panel) {
   });
 }
 
+function enableWelcome(firstVisit) {
+  const guide=document.createElement('dialog');
+  guide.className='choice-dialog';
+  guide.setAttribute('aria-labelledby','welcomeTitle');
+  guide.innerHTML=`<h2 id="welcomeTitle">Welcome to Monthly Ledger</h2>
+    <p>Import statement PDFs or a folder. Monthly Ledger automatically organises transactions by account and category.</p>
+    <p>See your income, spending and balances in Overview.</p>
+    <button id="guideImport">Import statements</button>
+    <button id="guideSample" class="secondary">Try sample data</button>
+    <button id="guideSkip" class="secondary">Skip</button>`;
+  guide.querySelectorAll('p').forEach(p=>{ p.style.color='inherit'; p.style.lineHeight='1.45'; });
+  document.body.append(guide);
+  byId('settings').insertAdjacentHTML('beforeend','<button class="secondary" id="guideOpen">Welcome guide</button>');
+  byId('guideOpen').onclick=()=>guide.showModal();
+  const intake=()=>{
+    guide.close();
+    window.selectLedgerPage('income-statement');
+    byId('pickFiles').focus();
+  };
+  byId('guideImport').onclick=intake;
+  async function dismiss(sample) {
+    if (firstVisit) {
+      try {
+        const response=await fetch('/api/dismiss-welcome',{method:'POST',redirect:'error',headers:{'X-Ledger-Guide':'dismiss'}});
+        if (!response.ok) throw Error();
+        firstVisit=false;
+      } catch { setSaveStatus('Could not save your welcome preference.','error'); }
+    }
+    guide.close();
+    if (sample) location.replace('/sample');
+    else window.selectLedgerPage('overview');
+  }
+  guide.oncancel=event=>{event.preventDefault(); dismiss(false);};
+  byId('guideSample').onclick=()=>dismiss(true);
+  byId('guideSkip').onclick=()=>dismiss(false);
+  if (!statements.length && !transactions.length && !netWorth.available && !netWorth.investmentStatements?.length) {
+    const status=document.querySelector('.status');
+    status.title=status.querySelector('.status-text').textContent='No statements yet';
+    status.classList.remove('warn');
+    byId('overview').querySelectorAll(':scope > .page-head, :scope > .overview').forEach(el=>el.style.display='none');
+    byId('overview').insertAdjacentHTML('afterbegin',`<article class="card">
+      <h2>Start with a statement</h2><p>Choose PDFs or a folder from this computer.</p>
+      <button id="emptyImport" style="margin-top:12px">Import statements</button></article>`);
+    byId('emptyImport').onclick=intake;
+    if (firstVisit && !byId('importState').textContent.startsWith('Import results')) guide.showModal();
+  }
+}
+
 function enableIntake() {
   const panel=byId('intake');
   panel.hidden=false;
@@ -288,7 +346,8 @@ function enableIntake() {
       if(!response.ok || !result.ok) throw Error(result.error || 'Check the import report.');
       const text='Import results · '+result.added+' transactions added · '+
         Object.entries(result.counts).map(([key,count])=>count+' '+key).join(' · ');
-      try { sessionStorage.setItem('ledgerImportResult',text); } catch {
+      const saved=!!(result.counts.added || result.counts.mixed || result.counts.investment);
+      try { sessionStorage.setItem('ledgerImportResult',JSON.stringify({text,saved})); } catch {
         status.textContent=text+' · Reload to see changes.';
         return;
       }
@@ -301,7 +360,21 @@ function enableIntake() {
   };
   try {
     const result=sessionStorage.getItem('ledgerImportResult');
-    if(result) { status.textContent=result; sessionStorage.removeItem('ledgerImportResult'); }
+    if (result) {
+      sessionStorage.removeItem('ledgerImportResult');
+      const {text,saved}=result.startsWith('{') ? JSON.parse(result) : {text:result};
+      status.textContent=text;
+      if (saved) {
+        const periods=[...statements,...(netWorth.investmentStatements || [])];
+        const accounts=new Set(periods.map(s=>s.account_id || s.coverage_id || s.account_label || s.account));
+        const count=(n,label)=>n+' '+label+(n===1?'':'s');
+        status.textContent+=' · Ledger totals · '+[count(accounts.size,'account'),count(periods.length,'statement'),
+          count(transactions.length,'transaction')].join(' · ');
+        status.insertAdjacentHTML('afterend','<button id="viewOverview">View Overview</button>');
+        byId('viewOverview').onclick=()=>window.selectLedgerPage('overview');
+      }
+      window.selectLedgerPage('income-statement');
+    }
   } catch {}
 }
 
