@@ -76,7 +76,7 @@ enum BrokerageCSV {
         let identity = PDFStatementLayout.identity(broker, first[1])
         return BrokerageStatement(accountID: identity.id, accountLabel: identity.label, start: first[2], end: first[2],
                                   currency: first[3], openingCents: total, closingCents: total, cashCents: cash,
-                                  holdings: holdings, checks: ["CSV point-in-time valuation", "Units × price", "Positions + cash"])
+                                  holdings: holdings, checks: BrokerageStatement.csvChecks)
     }
 }
 

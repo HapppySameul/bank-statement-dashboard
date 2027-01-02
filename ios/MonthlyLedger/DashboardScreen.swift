@@ -778,7 +778,7 @@ private struct DashboardWebView: UIViewRepresentable {
     }
 }
 
-private struct BankFile: FileDocument {
+struct BankFile: FileDocument {
     static var readableContentTypes: [UTType] { [.data] }
     let data: Data
     init(_ data: Data) { self.data = data }
@@ -789,6 +789,7 @@ private struct BankFile: FileDocument {
 private struct BankRecovery: View {
     @ObservedObject var store: LedgerStore
     @Environment(\.dismiss) var dismiss
+    @State private var portable: PortableRecovery.Mode?
     @State private var removing: Statement?
     @State private var backup: Ledger?
     @State private var revision = 0
@@ -814,12 +815,18 @@ private struct BankRecovery: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Recovery") {
-                    Text("Encrypted ledger exports open only in this app installation. Save to On My iPhone. Restore adds missing bank periods only. Brokerage, rules and reviews stay unchanged.")
-                    Button("Export encrypted ledger") {
+                Section("Portable backup") {
+                    Button("Create portable backup") { portable = .create }
+                        .disabled(store.archive.isEmpty)
+                    Button("Restore portable backup") { portable = .restore }
+                }
+                .disabled(!store.recoveryAvailable)
+                Section("Same-install recovery") {
+                    Text("These bank exports work only in this installation. Use a portable backup before changing phones or reinstalling. Bank recovery adds missing periods only.")
+                    Button("Export for this installation only") {
                         perform { file = BankFile(try store.bankBackup()); exporting = true }
                     }.disabled(store.ledger.statements.isEmpty)
-                    Button("Preview saved backup") { importing = true }
+                    Button("Preview older bank backup") { importing = true }
                     Button("Preview last removal") { preview(nil) }
                     if let backup {
                         let missing = backup.statements.filter { !store.ledger.statements.contains($0) }
@@ -841,6 +848,9 @@ private struct BankRecovery: View {
                 }
             }
             .disabled(store.isImporting || store.storageError != nil)
+            .sheet(item: $portable) { mode in
+                PortableRecovery(store: store, mode: mode) { dismiss() }
+            }
             .navigationTitle("Bank statements")
             .toolbar { Button("Done") { dismiss() } }
             .confirmationDialog("Remove bank period?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { s in

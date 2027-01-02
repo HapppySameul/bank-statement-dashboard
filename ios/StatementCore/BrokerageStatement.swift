@@ -25,6 +25,9 @@ struct BrokerageStatement: Codable, Equatable, Sendable {
     let cashCents: Int64
     let holdings: [BrokerageHolding]
     let checks: [String]
+    static let ibkrChecks = ["NAV asset totals", "NAV movement reconciliation", "Consolidated stock positions"]
+    static let betaChecks = ["Account value movement", "Closing holdings plus cash", "Transaction totals and transfers"]
+    static let csvChecks = ["CSV point-in-time valuation", "Units × price", "Positions + cash"]
 }
 
 enum BrokerageStatementReader {
@@ -114,7 +117,7 @@ enum BrokerageStatementReader {
         return BrokerageStatement(accountID: identity.id, accountLabel: identity.label, start: period.start,
                                   end: period.end, currency: "AUD", openingCents: opening, closingCents: closing,
                                   cashCents: cash[0], holdings: holdings,
-                                  checks: ["Account value movement", "Closing holdings plus cash", "Transaction totals and transfers"])
+                                  checks: BrokerageStatement.betaChecks)
     }
 
     static func readIBKR(_ layout: Layout) throws -> BrokerageStatement {
@@ -252,7 +255,7 @@ enum BrokerageStatementReader {
         return BrokerageStatement(accountID: identity.id, accountLabel: identity.label, start: iso.string(from: dates[0]),
                                   end: iso.string(from: dates[1]), currency: "USD", openingCents: total.prior,
                                   closingCents: total.current, cashCents: cash.current, holdings: holdings,
-                                  checks: ["NAV asset totals", "NAV movement reconciliation", "Consolidated stock positions"])
+                                  checks: BrokerageStatement.ibkrChecks)
     }
 
     private static func amounts(_ row: Layout.Line, from: CGFloat) -> [Int64] {

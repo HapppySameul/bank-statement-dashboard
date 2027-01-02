@@ -132,3 +132,17 @@ struct MerchantLibrary: Codable, Sendable {
                               source: "imported_alias")
     }
 }
+
+extension MerchantLibrary {
+    var validForRecovery: Bool {
+        let allowed = Set(DashboardPayload.deviceCategories).subtracting(["Transfers", "Investments", "Uncategorised", "Income"])
+        return overrides.allSatisfy { !$0.key.isEmpty && allowed.contains($0.value) } &&
+            aliases.allSatisfy { key, rules in
+                rules.allSatisfy { rule in
+                    rule.phrase.split(separator: " ").first.map(String.init) == key &&
+                    allowed.contains(rule.category) && (0.9...1).contains(rule.confidence) &&
+                    rule.qualifiers.count <= 8 && rule.qualifiers.allSatisfy { (1...80).contains($0.count) }
+                }
+            } && (salaryPayers ?? []).allSatisfy { !$0.isEmpty }
+    }
+}

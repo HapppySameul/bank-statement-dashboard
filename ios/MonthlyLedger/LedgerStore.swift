@@ -42,13 +42,8 @@ final class LedgerStore: ObservableObject {
     @Published private(set) var dashboard = DashboardArchive()
     @Published private(set) var dashboardStorageError: String?
 
-    struct DashboardArchive: Codable, Sendable {
-        var brokerageOverlay: String?
-        var desktop: DashboardPayload?
-        var desktopEdits = DashboardEdits()
-        var deviceEdits = DashboardEdits()
-        var merchantLibrary: MerchantLibrary?
-    }
+    private var combinedURL: URL?
+    var archive: LedgerArchive { LedgerArchive(ledger: ledger, dashboard: dashboard) }
 
     enum Status: String {
         case preview = "Check brokerage", imported = "Imported", duplicate = "Skipped", locked = "Locked", review = "Review", scan = "Check scan"
@@ -76,18 +71,42 @@ final class LedgerStore: ObservableObject {
 
     init() {
         do {
-            let file = try Self.protectedFile("Ledger.json")
-            if FileManager.default.fileExists(atPath: file.path) {
-                ledger = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: file))
+            let url = try Self.protectedFile("Recovered.json")
+            do {
+                let restored = try LedgerArchive.load(from: url)
+                combinedURL = url
+                ledger = restored.ledger
+                dashboard = restored.dashboard
+                return
+            } catch CocoaError.fileReadNoSuchFile {
+                // Pre-recovery installations still use separate files.
             }
+            #if targetEnvironment(simulator)
+            if Self.manualFixture != nil, ProcessInfo.processInfo.arguments.contains("-PortableSeed") {
+                let seed = try LedgerArchive.syntheticRecovery()
+                ledger = seed.ledger
+                dashboard = seed.dashboard
+                return
+            }
+            #endif
+        } catch {
+            storageError = "The recovered ledger could not be opened. Existing records have been kept."
+            dashboardStorageError = storageError
+            return
+        }
+        do {
+            let file = try Self.protectedFile("Ledger.json")
+            ledger = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: file))
+        } catch CocoaError.fileReadNoSuchFile {
+            // No ledger yet.
         } catch {
             storageError = "The ledger could not be opened. Existing records have been kept."
         }
         do {
             let file = try Self.protectedFile("Dashboard.json")
-            if FileManager.default.fileExists(atPath: file.path) {
-                dashboard = try JSONDecoder().decode(DashboardArchive.self, from: Data(contentsOf: file))
-            }
+            dashboard = try JSONDecoder().decode(DashboardArchive.self, from: Data(contentsOf: file))
+        } catch CocoaError.fileReadNoSuchFile {
+            // No dashboard yet.
         } catch {
             dashboardStorageError = "Saved dashboard data could not be opened. Existing records have been kept."
         }
@@ -522,8 +541,12 @@ final class LedgerStore: ObservableObject {
 
     private func saveLedger(_ updated: Ledger) throws {
         if storageError != nil { throw CocoaError(.fileWriteUnknown) }
-        let data = try JSONEncoder().encode(updated)
-        try data.write(to: Self.protectedFile("Ledger.json"), options: [.atomic, .completeFileProtection])
+        if let combinedURL {
+            try LedgerArchive(ledger: updated, dashboard: dashboard).save(to: combinedURL)
+        } else {
+            let data = try JSONEncoder().encode(updated)
+            try data.write(to: Self.protectedFile("Ledger.json"), options: [.atomic, .completeFileProtection])
+        }
         ledger = updated
         ledgerRevision += 1
     }
@@ -592,8 +615,12 @@ final class LedgerStore: ObservableObject {
 
     private func saveDashboard(_ updated: DashboardArchive) throws {
         if let dashboardStorageError { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: dashboardStorageError]) }
-        let url = try Self.protectedFile("Dashboard.json")
-        try JSONEncoder().encode(updated).write(to: url, options: [.atomic, .completeFileProtection])
+        if let combinedURL {
+            try LedgerArchive(ledger: ledger, dashboard: updated).save(to: combinedURL)
+        } else {
+            let url = try Self.protectedFile("Dashboard.json")
+            try JSONEncoder().encode(updated).write(to: url, options: [.atomic, .completeFileProtection])
+        }
         dashboard = updated
     }
 
@@ -677,5 +704,26 @@ extension LedgerStore {
         var updated = ledger
         _ = try updated.recoverBanks(from: backup)
         try saveLedger(updated)
+    }
+}
+
+extension LedgerStore {
+    var recoveryAvailable: Bool {
+        !isImporting && storageError == nil && dashboardStorageError == nil && sample == nil
+    }
+
+    nonisolated static func readPortable(_ url: URL, passphrase: String) throws -> PortableBackup {
+        try PortableBackup.open(readFile(at: url, limit: PortableBackup.limit), passphrase: passphrase)
+    }
+
+    func restorePortable(_ backup: PortableBackup) throws {
+        guard recoveryAvailable else { throw RecoveryFailure.conflict }
+        var next = archive
+        let url = try Self.protectedFile("Recovered.json")
+        try next.restore(backup) { try $0.save(to: url) }
+        combinedURL = url
+        ledger = next.ledger
+        dashboard = next.dashboard
+        ledgerRevision += 1
     }
 }

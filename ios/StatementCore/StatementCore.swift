@@ -305,3 +305,79 @@ extension Ledger {
         return count
     }
 }
+
+extension StatementDate {
+    static func validDay(_ text: String) -> Bool {
+        let format = formatter("yyyy-MM-dd")
+        guard text.utf8.count == 10, let date = format.date(from: text) else { return false }
+        return format.string(from: date) == text
+    }
+}
+
+extension Ledger {
+    var isPristine: Bool {
+        statements.isEmpty && brokerageStatements.isEmpty && (corrections ?? [:]).isEmpty &&
+        (importedPDFs ?? []).isEmpty && (bankSources ?? [:]).isEmpty &&
+        (interimClosings ?? []).isEmpty && (usdToAUDByDate ?? [:]).isEmpty
+    }
+
+    func validatePortable() throws {
+        try validatedRecovery()
+        let format = StatementDate.formatter("yyyy-MM-dd")
+        var dates = Set<String>()
+        func valid(_ day: String) -> Bool {
+            if dates.contains(day) { return true }
+            guard day.utf8.count == 10, let date = format.date(from: day), format.string(from: date) == day else { return false }
+            dates.insert(day)
+            return true
+        }
+        var magnitude = Decimal.zero
+        for s in statements {
+            guard valid(s.start), valid(s.end), !s.accountLabel.isEmpty else { throw RecoveryFailure.invalid }
+            magnitude += abs(Decimal(s.openingCents)) + abs(Decimal(s.closingCents))
+            var running = Decimal(s.openingCents)
+            for t in s.transactions {
+                running += Decimal(t.cents)
+                guard valid(t.date), !t.description.isEmpty, running == Decimal(t.balanceCents)
+                else { throw RecoveryFailure.invalid }
+                magnitude += abs(Decimal(t.cents)) + abs(Decimal(t.balanceCents))
+            }
+        }
+        for close in interimClosings ?? [] {
+            guard valid(close.date), statements.contains(where: { s in
+                s.accountID == close.id && s.start <= close.date && close.date <= s.end &&
+                (s.transactions.last(where: { $0.date <= close.date })?.balanceCents ?? s.openingCents) == close.cents
+            }) else { throw RecoveryFailure.invalid }
+        }
+        var checked = Ledger()
+        for broker in brokerageStatements {
+            try broker.validateImport(against: checked)
+            guard valid(broker.start), !broker.accountLabel.isEmpty, ["AUD", "USD"].contains(broker.currency)
+            else { throw RecoveryFailure.invalid }
+            magnitude += abs(Decimal(broker.openingCents)) + abs(Decimal(broker.closingCents)) + abs(Decimal(broker.cashCents))
+            var value = Decimal(broker.cashCents)
+            for item in broker.holdings {
+                guard !item.symbol.isEmpty, item.price.map({ $0 >= 0 &&
+                    abs($0 * item.quantity * 100 - Decimal(item.marketValueCents)) <= 1 }) ?? true
+                else { throw RecoveryFailure.invalid }
+                value += Decimal(item.marketValueCents)
+                magnitude += abs(Decimal(item.marketValueCents))
+            }
+            // PDFs retain only one set of positions. Betashares can close on net
+            // rather than gross value, and IBKR NAV can include other accruals.
+            switch broker.checks {
+            case BrokerageStatement.csvChecks:
+                guard value == Decimal(broker.closingCents), broker.start == broker.end,
+                      !broker.holdings.isEmpty, broker.holdings.allSatisfy({ $0.price != nil && $0.exchange != nil })
+                else { throw RecoveryFailure.invalid }
+            case BrokerageStatement.betaChecks where broker.currency == "AUD",
+                 BrokerageStatement.ibkrChecks where broker.currency == "USD": break
+            default: throw RecoveryFailure.invalid
+            }
+            _ = try checked.add(.brokerage(broker))
+        }
+        guard magnitude < Decimal(Int64.max),
+              (importedPDFs ?? []).allSatisfy({ $0.utf8.count == 64 && $0.allSatisfy(\.isHexDigit) }),
+              (bankSources ?? [:]).keys.allSatisfy(hasImported) else { throw RecoveryFailure.invalid }
+    }
+}

@@ -61,6 +61,16 @@ To bring merchant settings over, use **Import → Import merchant rules** on the
 
 The ledger is stored in the app's protected local storage and excluded from cloud backup. Import uses a local App Group inbox with complete file protection and backup exclusion. The extension copies each attachment while it is available, then atomically publishes that copy. The app removes the queued PDF after a successful save or verified duplicate. PDFs awaiting attention remain in the inbox across restarts until retried or removed. Original documents in Files stay under control of their provider. The saved ledger contains reconciled records and local file fingerprints. Saved PDF passwords use the app’s private, non-synchronising, device-only Keychain while unlocked. The app tries saved entries locally on locked PDFs because account identifiers can be inside the encrypted document. The share extension has no password access. Monthly money in and out are credits and debits from accepted statements, including transfers. The review flags months where the imported periods do not cover every tracked account.
 
+## Moving your on-device ledger
+
+Open **Data Input → Manage bank statements & backups → Create portable backup**. Choose a long, unique recovery passphrase, confirm it and use **Save to Files**. Keep the encrypted `.mlbackup` file outside the app and save the passphrase separately. Keep a copy somewhere accessible after losing the phone. **A lost passphrase cannot be recovered.** Anyone with the file and passphrase can read its contents.
+
+On an empty installation, choose **Restore portable backup**, open the local file and enter the passphrase. Expand the bank, brokerage and holding rows to check the dates, signed transactions, balances and saved prices before **Confirm restore**. Cancellation leaves existing data alone. The app blocks merges and repeat restores. Same-install recovery still handles older bank exports and the last period removal.
+
+Portable backups include on-device statements, import fingerprints, interim closes, manual holdings with saved quotes and FX, category edits, future rules and the merchant library. They exclude original documents, PDF passwords, pending imports, desktop and legacy portfolio snapshots, review sessions, settings and cached display rates. Converted totals can change with display rates. The size limit is 64 MiB.
+
+Version 1 uses the ASCII magic `MonthlyLedger`, version byte `01`, a fresh 16-byte salt and a combined AES-256-GCM box. The entire header is authenticated. The key comes from the NFC-normalized UTF-8 passphrase via PBKDF2-HMAC-SHA256 with 600,000 rounds. No installation key is required. A successful restore and all later saves on that installation atomically write one protected `Recovered.json` file containing both stores.
+
 ## Full dashboard
 
 Monthly Ledger opens directly on the dashboard once you have imported statements or a desktop snapshot. Use **More → Monthly review** for monthly totals including transfers and statement coverage in the on-device bank ledger. Browse Overview, Net worth, Income statement, Spending, Accounts and reconciliation, and Transactions. They use the same charts, filters, drill-downs and tables as the desktop dashboard. The transaction table saves category edits on the phone. CSV exports and printing use the iOS share and print interfaces.

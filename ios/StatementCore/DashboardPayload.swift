@@ -208,6 +208,16 @@ struct DashboardPayload: Codable, Sendable {
 }
 
 struct DashboardEdits: Codable, Sendable, Equatable {
+    var correctionCount: Int { byTransaction.count }
+    var ruleCount: Int { futureByMerchant.count + (scopedRules?.count ?? 0) }
+    var validForRecovery: Bool {
+        let names = Set(DashboardPayload.deviceCategories)
+        return cardRound == nil && reviewTicket == nil &&
+            byTransaction.allSatisfy { !$0.key.isEmpty && names.contains($0.value) } &&
+            futureByMerchant.values.allSatisfy { names.contains($0.category) } &&
+            (scopedRules ?? [:]).values.allSatisfy { names.contains($0.category) }
+    }
+
     var cardRound: ReviewRound?
     var reviewTicket: ReviewTicket?
 
